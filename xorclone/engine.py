@@ -23,20 +23,20 @@ SIZE = W * H
 # ---------------------------------------------------------------------------
 SPACE = 0
 WALL = 1
-H_FIELD = 2      # allows horizontal movement, blocks vertical
-V_FIELD = 3      # allows vertical movement, blocks horizontal
+H_FIELD = 2
+V_FIELD = 3
 MASK = 4
 FISH = 5
 CHICKEN = 6
-H_BOMB = 7       # falls down, explodes horizontally
-V_BOMB = 8       # runs left, explodes vertically
+H_BOMB = 7
+V_BOMB = 8
 DOLL = 9
-SWITCH = 10      # sad mask: toggles wall visibility
+SWITCH = 10
 MAP_PIECE = 11
 EXIT = 12
 TELEPORT = 13
-PLAYER0 = 14     # Questor (tile 'B' in XOR.png)
-PLAYER1 = 15     # Magus   (tile 'A' in XOR.png)
+PLAYER0 = 14
+PLAYER1 = 15
 
 PLAYER_NAMES = {0: "Questor", 1: "Magus"}
 
@@ -140,18 +140,9 @@ STATUS_OUT_OF_MOVES = "out_of_moves"
 
 
 class Move:
-    """One entry in a gravity chain (mirrors the original ``xor_move``)."""
-
     __slots__ = (
-        "from_x",
-        "from_y",
-        "from_obj",
-        "dir",
-        "to_x",
-        "to_y",
-        "to_obj",
-        "moves_count",
-        "chain",
+        "from_x", "from_y", "from_obj", "dir",
+        "to_x", "to_y", "to_obj", "moves_count", "chain",
     )
 
     def __init__(self, from_x=0, from_y=0, from_obj=0, direction=0):
@@ -165,7 +156,7 @@ class Move:
         self.moves_count = 0
         self.chain: Optional["Move"] = None
 
-    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+    def __repr__(self) -> str:
         return (
             f"Move(obj={self.from_obj} from=({self.from_x},{self.from_y}) "
             f"to=({self.to_x},{self.to_y}) dir={self.dir} n={self.moves_count})"
@@ -182,8 +173,6 @@ class _Link:
 
 
 class _MoveList:
-    """Doubly linked list of chains with a 'current' cursor."""
-
     def __init__(self) -> None:
         self.first: Optional[_Link] = None
         self.last: Optional[_Link] = None
@@ -195,7 +184,7 @@ class _MoveList:
             self.first = self.last = self.current = lnk
             return lnk
         lnk.prev = self.last
-        self.last.next = lnk  # type: ignore[union-attr]
+        self.last.next = lnk
         self.last = lnk
         return lnk
 
@@ -221,23 +210,22 @@ class _MoveList:
             if self.current is lnk:
                 self.current = lnk.next
             self.first = lnk.next
-            self.first.prev = None  # type: ignore[union-attr]
+            self.first.prev = None
             return xmv
         if lnk is self.last:
             if self.current is lnk:
                 self.current = self.first
             self.last = lnk.prev
-            self.last.next = None  # type: ignore[union-attr]
+            self.last.next = None
             return xmv
         tmp = lnk.next
         if self.current is lnk:
             self.current = tmp
-        tmp.prev = lnk.prev  # type: ignore[union-attr]
-        lnk.prev.next = lnk.next  # type: ignore[union-attr]
+        tmp.prev = lnk.prev
+        lnk.prev.next = lnk.next
         return xmv
 
     def contains_coord(self, x: int, y: int, stop_at: Optional[_Link] = None) -> bool:
-        """True if (x, y) is covered by a cell of any chain in the list."""
         tmp = self.current
         self.current = self.first
         found = False
@@ -277,7 +265,7 @@ def rows_to_grid(rows: Iterable[str]) -> bytearray:
         for x, ch in enumerate(row):
             try:
                 grid[y * W + x] = CHAR_TO_ICON[ch]
-            except KeyError as exc:  # pragma: no cover - defensive
+            except KeyError as exc:
                 raise ValueError(f"unknown map character {ch!r} at ({x},{y})") from exc
         count += 1
     if count != H:
@@ -290,8 +278,6 @@ def grid_to_rows(grid: bytearray) -> list[str]:
 
 
 class GameState:
-    """Complete mutable state of one level plus the rules to advance it."""
-
     MAX_MOVES = 2000
 
     def __init__(self, rows: Iterable[str], max_moves: int = MAX_MOVES):
@@ -337,7 +323,6 @@ class GameState:
 
     # ------------------------------------------------------------------
     def clone(self) -> "GameState":
-        """Return an independent copy with the same position and undo history."""
         other = GameState.__new__(GameState)
         other.initial_rows = self.initial_rows
         other.grid = bytearray(self.grid)
@@ -380,6 +365,15 @@ class GameState:
     @property
     def moves_used(self) -> int:
         return self.max_moves - self.moves_remaining
+
+    @property
+    def masks_destroyed(self) -> int:
+        """Сколько масок уничтожено взрывом (не собрано).
+
+        Считается по разнице: всего − собрано − ещё лежит на поле.
+        Автоматически корректно после undo (grid восстанавливается).
+        """
+        return self.mask_total - self.masks_collected - self.grid.count(MASK)
 
     @property
     def can_undo(self) -> bool:
@@ -642,7 +636,7 @@ class GameState:
         if detmv.chain is not None:
             detlnk.xmv = detmv.chain
         else:
-            self._mvlist.unlink(detlnk)  # type: ignore[union-attr]
+            self._mvlist.unlink(detlnk)
 
         if bomb == H_BOMB:
             self._explode_process_h_blast(bombx, bomby, detdir)

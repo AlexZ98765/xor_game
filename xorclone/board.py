@@ -29,6 +29,7 @@ from .engine import (
     H_BOMB,
     H_FIELD,
     ICON_TO_CHAR,
+    MASK,
     PLAYER0,
     PLAYER1,
     TELEPORT,
@@ -54,6 +55,19 @@ def _ease_out(k: float) -> float:
     return 1.0 - (1.0 - k) ** 2.4
 
 
+def _blend(c1: str | QColor, c2: str | QColor, t: float) -> QColor:
+    """Линейная интерполяция цвета: t=0 → c1, t=1 → c2."""
+    a = QColor(c1)
+    b = QColor(c2)
+    t = max(0.0, min(1.0, t))
+    return QColor(
+        int(a.red() + (b.red() - a.red()) * t),
+        int(a.green() + (b.green() - a.green()) * t),
+        int(a.blue() + (b.blue() - a.blue()) * t),
+        int(a.alpha() + (b.alpha() - a.alpha()) * t),
+    )
+
+
 def _particles(seed: int, n: int, speed_lo: float, speed_hi: float,
                size_lo: float, size_hi: float, colors: list[str]):
     rng = random.Random(seed)
@@ -69,13 +83,6 @@ def _particles(seed: int, n: int, speed_lo: float, speed_hi: float,
 
 
 class BoardView(QWidget):
-    """Renders a :class:`GameState` as a neon glass board.
-
-    Static terrain is cached in a pixmap; force fields, portals, shields and
-    transient effects (explosions, pickups, teleports) are painted on top on
-    every animation tick.
-    """
-
     slide_ended = Signal()
 
     PAD = 8.0
@@ -103,9 +110,6 @@ class BoardView(QWidget):
         self._timer.timeout.connect(self._tick)
         self._animating_cells: set[tuple[int, int]] = set()
 
-    # ------------------------------------------------------------------
-    # State / lifecycle
-    # ------------------------------------------------------------------
     def set_state(self, state: GameState | None, reset: bool = False) -> None:
         self.state = state
         if reset:
@@ -115,12 +119,10 @@ class BoardView(QWidget):
         self.update()
 
     def refresh(self) -> None:
-        """Force the cached terrain to be rebuilt (grid edited outside)."""
         self._invalidate()
         self.update()
 
     def clear_effects(self) -> None:
-        """Drop transient effects (used after undo / restart)."""
         self._effects.clear()
         self._animating_cells.clear()
         self._invalidate()
@@ -149,12 +151,12 @@ class BoardView(QWidget):
             elif icon == EXIT:
                 self._exits.append((idx % W, idx // W))
 
-    def showEvent(self, event):  # noqa: N802 - Qt API
+    def showEvent(self, event):
         self._last_wall = time.monotonic()
         self._timer.start()
         super().showEvent(event)
 
-    def hideEvent(self, event):  # noqa: N802 - Qt API
+    def hideEvent(self, event):
         self._timer.stop()
         super().hideEvent(event)
 
@@ -172,8 +174,6 @@ class BoardView(QWidget):
                 self._rebuild_animating_cells()
                 self._invalidate()
                 slides_after = sum(1 for e in self._effects if e["kind"] == "slide")
-                # один сигнал на каждый исчезнувший слайд — чтобы game.py
-                # мог корректно декрементить счётчик длинных слайдов
                 for _ in range(slides_before - slides_after):
                     self.slide_ended.emit()
         self.update()
@@ -185,9 +185,6 @@ class BoardView(QWidget):
                 self._animating_cells.add((e["fx"], e["fy"]))
                 self._animating_cells.add((e["tx"], e["ty"]))
 
-    # ------------------------------------------------------------------
-    # Events -> visual effects
-    # ------------------------------------------------------------------
     def notify_events(self, events: list[tuple],
                       moves_used: int | None = None) -> list[dict]:
         self._invalidate()
@@ -203,6 +200,7 @@ class BoardView(QWidget):
                 cell_xy = [(c[0], c[1]) for c in cells]
                 if not cell_xy and 0 < bx < W and 0 < by < H:
                     cell_xy = [(bx, by)]
+                has_mask = any(c[2] == MASK for c in cells)
                 self._effects.append({
                     "kind": "explosion",
                     "t0": t0,
@@ -210,6 +208,7 @@ class BoardView(QWidget):
                     "cells": cell_xy,
                     "bx": bx,
                     "by": by,
+                    "has_mask": has_mask,
                     "embers": _particles(seed, 16, 2.0, 6.2, 1.4, 3.4,
                                          ["#fff1b8", "#ffd166", "#ff9a4d", "#ff6b3d"]),
                 })
@@ -295,7 +294,6 @@ class BoardView(QWidget):
                                       "x": tx, "y": ty, "color": "#5dffa0",
                                       "max_cells": 2.6, "width": 0.14})
 
-        # --- анимация «полёта» предметов из событий move ---
         slides: list[dict] = []
         prev: dict | None = None
         for ev in events:
@@ -338,9 +336,6 @@ class BoardView(QWidget):
         self.update()
         return slides
 
-    # ------------------------------------------------------------------
-    # Geometry / caching
-    # ------------------------------------------------------------------
     def board_rect(self) -> QRectF:
         side = max(64.0, min(self.width(), self.height()) - 2.0 * self.PAD)
         x = (self.width() - side) / 2.0
@@ -415,10 +410,7 @@ class BoardView(QWidget):
         self._base_key = key
         return px
 
-    # ------------------------------------------------------------------
-    # Painting
-    # ------------------------------------------------------------------
-    def paintEvent(self, event):  # noqa: N802 - Qt API
+    def paintEvent(self, event):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.BG))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -586,11 +578,26 @@ class BoardView(QWidget):
 
         if kind == "explosion":
             cells = eff["cells"]
+            has_mask = eff.get("has_mask", False)
             bcx = bx + (eff["bx"] + 0.5) * cs
             bcy = by + (eff["by"] + 0.5) * cs
             shock = cs * (0.5 + 3.0 * _ease_out(k))
+            if has_mask:
+                t_red = max(0.0, min(1.0, (k - 0.15) / 0.85))
+                col_shock = _blend("#ffd166", "#ff2244", t_red)
+                col_center = _blend("#fffbe8", "#ffe0e0", t_red)
+                col_28 = _blend("#ffd166", "#ff3355", t_red)
+                col_62 = _blend("#ff7a3d", "#cc0033", t_red)
+                col_inner = _blend("#fff1c2", "#ff8899", t_red)
+            else:
+                col_shock = QColor("#ffd166")
+                col_center = QColor("#fffbe8")
+                col_28 = QColor("#ffd166")
+                col_62 = QColor("#ff7a3d")
+                col_inner = QColor("#fff1c2")
+
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(_c("#ffd166", 0.55 * fade * fade), max(1.2, cs * 0.10)))
+            p.setPen(QPen(_c(col_shock, 0.55 * fade * fade), max(1.2, cs * 0.10)))
             p.drawEllipse(QPointF(bcx, bcy), shock, shock)
             for gx, gy in cells:
                 cx = bx + (gx + 0.5) * cs
@@ -599,15 +606,15 @@ class BoardView(QWidget):
                 rad = cs * (0.45 + 1.15 * eo)
                 a = fade ** 0.8
                 gr = QRadialGradient(QPointF(cx, cy), rad)
-                gr.setColorAt(0.0, _c("#fffbe8", 0.95 * a))
-                gr.setColorAt(0.28, _c("#ffd166", 0.88 * a))
-                gr.setColorAt(0.62, _c("#ff7a3d", 0.55 * a))
+                gr.setColorAt(0.0, _c(col_center, 0.95 * a))
+                gr.setColorAt(0.28, _c(col_28, 0.88 * a))
+                gr.setColorAt(0.62, _c(col_62, 0.55 * a))
                 gr.setColorAt(1.0, _c("#ff4d2e", 0.0))
                 p.setPen(NO_PEN)
                 p.setBrush(QBrush(gr))
                 p.drawEllipse(QPointF(cx, cy), rad, rad)
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(_c("#fff1c2", 0.65 * a), max(1.0, cs * 0.075)))
+                p.setPen(QPen(_c(col_inner, 0.65 * a), max(1.0, cs * 0.075)))
                 p.drawEllipse(QPointF(cx, cy), cs * (0.25 + 0.95 * eo), cs * (0.25 + 0.95 * eo))
             eo = _ease_out(k)
             for ang, speed, size, col in eff.get("embers", ()):

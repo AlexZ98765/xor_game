@@ -95,7 +95,7 @@ def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
     if ghost:
         r = QRectF(1.0, 1.0, 22.0, 22.0)
         path = QPainterPath()
-        path.addRoundedRect(r, 3.4, 3.4)
+        # path.addRoundedRect(r, 3.4, 3.4)
         p.setPen(NO_PEN)
         p.setBrush(_c("#5f7ac8", 0.045 if not cracked else 0.075))
         p.drawPath(path)

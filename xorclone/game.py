@@ -130,8 +130,6 @@ def _bar(p: QPainter, rect: QRectF, fraction: float, color_from: str,
 
 
 # ---------------------------------------------------------------------------
-# Minimap
-# ---------------------------------------------------------------------------
 def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -204,8 +202,6 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
     p.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), 12.0, 12.0)
 
 
-# ---------------------------------------------------------------------------
-# Sidebar cards
 # ---------------------------------------------------------------------------
 class ShieldCard(QWidget):
     swap_requested = Signal()
@@ -352,6 +348,7 @@ class RadarCard(QWidget):
             _small_caps(p, QRectF(left_x, 12.0, left_w, 16.0), "МАСКИ", theme.MUTED)
             col = st.masks_collected
             total = st.mask_total
+            destroyed = st.masks_destroyed
             done = col >= total
             num_font = theme.mono_font(26, QFont.Weight.Bold)
             p.setFont(num_font)
@@ -364,9 +361,19 @@ class RadarCard(QWidget):
                        AMP.AlignLeft | AMP.AlignVCenter, num)
             rest_font = theme.mono_font(16, QFont.Weight.DemiBold)
             p.setFont(rest_font)
+            fm_rest = p.fontMetrics()
+            total_text = f"/ {total}"
+            total_w = fm_rest.horizontalAdvance(total_text)
+            x_after = left_x + num_w + 6.0
             p.setPen(QColor(theme.MUTED))
-            p.drawText(QRectF(left_x + num_w + 6.0, base_y, left_w - num_w - 6.0, 32.0),
-                       AMP.AlignLeft | AMP.AlignVCenter, f"/ {total}")
+            p.drawText(QRectF(x_after, base_y, total_w + 4.0, 32.0),
+                       AMP.AlignLeft | AMP.AlignVCenter, total_text)
+            if destroyed > 0:
+                destroyed_text = f"−{destroyed}"
+                destroyed_w = fm_rest.horizontalAdvance(destroyed_text)
+                p.setPen(QColor(theme.RED))
+                p.drawText(QRectF(x_after + total_w + 6.0, base_y, destroyed_w + 4.0, 32.0),
+                           AMP.AlignLeft | AMP.AlignVCenter, destroyed_text)
             frac = (col / total) if total else 0.0
             _bar(p, QRectF(left_x, 68.0, left_w, 7.0), frac,
                  theme.AMBER, theme.GREEN)
@@ -448,8 +455,6 @@ class MovesCard(QWidget):
         p.end()
 
 
-# ---------------------------------------------------------------------------
-# Game page
 # ---------------------------------------------------------------------------
 class GamePage(QWidget):
     levels_requested = Signal()
@@ -592,9 +597,10 @@ class GamePage(QWidget):
         self.btn_walls = self._make_button("Стены: призрак", "ghost",
                                            "Переключить вид стен (V)", None, 54,
                                            self.toggle_walls)
-        right_col.addWidget(self.btn_undo)
         right_col.addWidget(self.btn_restart)
-        right_col.addWidget(self.btn_walls)
+        right_col.addWidget(self.btn_undo)
+        # right_col.addWidget(self.btn_walls)
+        right_col.addWidget(QLabel())
         controls.addLayout(right_col)
         side.addLayout(controls)
 
@@ -1121,8 +1127,8 @@ class GamePage(QWidget):
             self.undo()
         elif key == Qt.Key.Key_R:
             self.restart()
-        elif key == Qt.Key.Key_V:
-            self.toggle_walls()
+        # elif key == Qt.Key.Key_V:
+        #     self.toggle_walls()
         elif key == Qt.Key.Key_F5:
             self.quick_save()
         elif key == Qt.Key.Key_F9:
