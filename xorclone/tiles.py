@@ -454,40 +454,145 @@ def _draw_vbomb(p: QPainter, t: float) -> None:
     _draw_bomb_common(p, 12.0, 12.0, 5.0, "#d4b8ff", (16.3, 4.5), t + 0.4)
 
 
-def _draw_doll(p: QPainter, t: float) -> None:
-    _glow(p, 12.0, 12.4, 12.0, "#3fe0c4", 0.26)
-    # body
-    bg = QLinearGradient(0.0, 9.5, 0.0, 22.5)
-    bg.setColorAt(0.0, QColor("#a6fbe3"))
-    bg.setColorAt(1.0, QColor("#1f9d8c"))
-    body = QPainterPath()
-    body.addEllipse(QPointF(12.0, 16.3), 5.3, 6.0)
-    p.setBrush(QBrush(bg))
-    p.setPen(_pen("#d8fff4", 0.9, 0.6))
-    p.drawPath(body)
-    # head
-    hg = QLinearGradient(0.0, 4.0, 0.0, 12.0)
-    hg.setColorAt(0.0, QColor("#c2ffef"))
-    hg.setColorAt(1.0, QColor("#35bfa8"))
-    head = QPainterPath()
-    head.addEllipse(QPointF(12.0, 8.1), 3.7, 3.7)
-    p.setBrush(QBrush(hg))
-    p.drawPath(head)
-    # scarf knot
-    p.setPen(NO_PEN)
-    p.setBrush(QColor("#ffd166"))
-    p.drawEllipse(QPointF(12.0, 11.7), 2.2, 1.05)
-    # face
-    p.setBrush(QColor("#0d3b3c"))
-    p.drawEllipse(QPointF(10.7, 8.0), 0.55, 0.62)
-    p.drawEllipse(QPointF(13.3, 8.0), 0.55, 0.62)
-    p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#0d3b3c", 0.85, 0.9))
-    p.drawArc(QRectF(10.7, 8.4, 2.6, 2.2), 200 * 16, 140 * 16)
-    # body stripe
-    p.setPen(_pen("#0e6f66", 1.0, 0.45))
-    p.drawArc(QRectF(8.6, 16.2, 6.8, 4.6), 200 * 16, 140 * 16)
+# def _draw_doll(p: QPainter, t: float) -> None:
+#     _glow(p, 12.0, 12.4, 12.0, "#3fe0c4", 0.26)
+#     # body
+#     bg = QLinearGradient(0.0, 9.5, 0.0, 22.5)
+#     bg.setColorAt(0.0, QColor("#a6fbe3"))
+#     bg.setColorAt(1.0, QColor("#1f9d8c"))
+#     body = QPainterPath()
+#     body.addEllipse(QPointF(12.0, 16.3), 5.3, 6.0)
+#     p.setBrush(QBrush(bg))
+#     p.setPen(_pen("#d8fff4", 0.9, 0.6))
+#     p.drawPath(body)
+#     # head
+#     hg = QLinearGradient(0.0, 4.0, 0.0, 12.0)
+#     hg.setColorAt(0.0, QColor("#c2ffef"))
+#     hg.setColorAt(1.0, QColor("#35bfa8"))
+#     head = QPainterPath()
+#     head.addEllipse(QPointF(12.0, 8.1), 3.7, 3.7)
+#     p.setBrush(QBrush(hg))
+#     p.drawPath(head)
+#     # scarf knot
+#     p.setPen(NO_PEN)
+#     p.setBrush(QColor("#ffd166"))
+#     p.drawEllipse(QPointF(12.0, 11.7), 2.2, 1.05)
+#     # face
+#     p.setBrush(QColor("#0d3b3c"))
+#     p.drawEllipse(QPointF(10.7, 8.0), 0.55, 0.62)
+#     p.drawEllipse(QPointF(13.3, 8.0), 0.55, 0.62)
+#     p.setBrush(NO_BRUSH)
+#     p.setPen(_pen("#0d3b3c", 0.85, 0.9))
+#     p.drawArc(QRectF(10.7, 8.4, 2.6, 2.2), 200 * 16, 140 * 16)
+#     # body stripe
+#     p.setPen(_pen("#0e6f66", 1.0, 0.45))
+#     p.drawArc(QRectF(8.6, 16.2, 6.8, 4.6), 200 * 16, 140 * 16)
 
+
+def _draw_doll(p: QPainter, t: float) -> None:
+    sway = 0.5 * math.sin(t * 3.0)
+    _glow(p, 12.0, 12.0, 12.0, "#a86bff", 0.30)
+    p.save()
+    p.translate(0.0, sway * 0.15)
+
+    # legs (behind dress)
+    p.setPen(_pen("#ffd9b8", 1.6, 0.95))
+    p.drawLine(QPointF(10.4, 17.4), QPointF(10.4, 20.6))
+    p.drawLine(QPointF(13.6, 17.4), QPointF(13.6, 20.6))
+    # shoes
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#8f5cff"))
+    p.drawEllipse(QPointF(9.9, 20.9), 1.4, 0.85)
+    p.drawEllipse(QPointF(14.1, 20.9), 1.4, 0.85)
+
+    # pigtails (behind head)
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#ff9966"))
+    p.drawEllipse(QPointF(7.1, 9.0 + sway * 0.4), 1.7, 2.1)
+    p.drawEllipse(QPointF(16.9, 9.0 + sway * 0.4), 1.7, 2.1)
+
+    # dress (bell shape)
+    grad = QLinearGradient(0.0, 10.8, 0.0, 18.0)
+    grad.setColorAt(0.0, QColor("#cba8ff"))
+    grad.setColorAt(1.0, QColor("#8b5cf6"))
+    dress = QPainterPath()
+    dress.moveTo(9.5, 11.0)
+    dress.lineTo(14.5, 11.0)
+    dress.lineTo(17.5, 17.5)
+    dress.quadTo(12.0, 18.8, 6.5, 17.5)
+    dress.closeSubpath()
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#efe0ff", 0.9, 0.75))
+    p.drawPath(dress)
+
+    # dress decorations
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#fff5b8", 0.95))
+    p.drawEllipse(QPointF(12.0, 14.5), 0.9, 0.9)
+    p.setBrush(_c("#ffffff", 0.9))
+    p.drawEllipse(QPointF(9.8, 15.8), 0.6, 0.6)
+    p.drawEllipse(QPointF(14.2, 15.8), 0.6, 0.6)
+
+    # arms (from shoulders, over dress)
+    p.setPen(_pen("#ffd9b8", 1.6, 0.95))
+    p.drawLine(QPointF(9.4, 12.6), QPointF(5.6, 14.6 + sway * 0.35))
+    p.drawLine(QPointF(14.6, 12.6), QPointF(18.4, 14.6 - sway * 0.35))
+    # hands
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#ffcaa0"))
+    p.drawEllipse(QPointF(5.4, 14.8 + sway * 0.35), 1.0, 1.0)
+    p.drawEllipse(QPointF(18.6, 14.8 - sway * 0.35), 1.0, 1.0)
+
+    # neck
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#ffcaa0"))
+    p.drawRect(QRectF(11.0, 9.8, 2.0, 1.4))
+
+    # head
+    head = QPainterPath()
+    head.addEllipse(QPointF(12.0, 7.4), 3.5, 3.5)
+    hg = QLinearGradient(0.0, 3.8, 0.0, 11.0)
+    hg.setColorAt(0.0, QColor("#fff0dc"))
+    hg.setColorAt(1.0, QColor("#ffc69c"))
+    p.setBrush(QBrush(hg))
+    p.setPen(_pen("#ffe5cc", 0.9, 0.75))
+    p.drawPath(head)
+
+    # fringe (hair on top of head)
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#ff9966"))
+    fringe = QPainterPath()
+    fringe.moveTo(8.5, 7.2)
+    fringe.quadTo(8.4, 3.9, 12.0, 3.9)
+    fringe.quadTo(15.6, 3.9, 15.5, 7.2)
+    fringe.quadTo(14.6, 6.4, 13.2, 6.8)
+    fringe.quadTo(12.0, 6.1, 10.8, 6.8)
+    fringe.quadTo(9.4, 6.4, 8.5, 7.2)
+    fringe.closeSubpath()
+    p.drawPath(fringe)
+
+    # hair ties (at pigtail roots)
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#fff5b8"))
+    p.drawEllipse(QPointF(8.4, 8.6), 0.55, 0.55)
+    p.drawEllipse(QPointF(15.6, 8.6), 0.55, 0.55)
+
+    # face
+    p.setBrush(QColor("#3a2456"))
+    p.drawEllipse(QPointF(10.4, 8.6), 0.62, 0.75)
+    p.drawEllipse(QPointF(13.6, 8.6), 0.62, 0.75)
+    p.setBrush(QColor("#ffffff"))
+    p.drawEllipse(QPointF(10.62, 8.34), 0.22, 0.22)
+    p.drawEllipse(QPointF(13.82, 8.34), 0.22, 0.22)
+    p.setBrush(_c("#ffa8c4", 0.75))
+    p.drawEllipse(QPointF(9.1, 9.8), 0.85, 0.55)
+    p.drawEllipse(QPointF(14.9, 9.8), 0.85, 0.55)
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#c74a6b", 1.0, 0.9))
+    p.drawArc(QRectF(10.4, 9.4, 3.2, 1.7), 200 * 16, 140 * 16)
+
+    p.restore()
+    
 
 def _draw_map_piece(p: QPainter, t: float) -> None:
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)

@@ -22,12 +22,17 @@ from PySide6.QtWidgets import QWidget
 
 from . import theme, tiles
 from .engine import (
+    CHICKEN,
+    DOLL,
     EXIT,
+    FISH,
+    H_BOMB,
     H_FIELD,
     ICON_TO_CHAR,
     PLAYER0,
     PLAYER1,
     TELEPORT,
+    V_BOMB,
     V_FIELD,
     GameState,
     W,
@@ -72,6 +77,13 @@ class BoardView(QWidget):
     """
 
     PAD = 8.0
+    # --- анимация «полёта» предметов ---
+    SLIDE_PER_CELL = 0.05   # сек на клетку полёта
+    SLIDE_MIN_DUR = 0.05    # минимум для одного шага
+
+    # Тюнинг скорости
+    # SLIDE_PER_CELL = 0.16 → ~6.25 клеток/с. Хочешь медленнее — 0.25 (~4 клетки/с). Быстрее — 0.10 (~10 клеток/с).
+    # SLIDE_MIN_DUR = 0.16 — минимум для 1 клетки. Если одиночные сдвиги кажутся резкими, подними до 0.20–0.22.
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -92,6 +104,7 @@ class BoardView(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
+        self._animating_cells: set[tuple[int, int]] = set()
 
     # ------------------------------------------------------------------
     # State / lifecycle
@@ -100,6 +113,7 @@ class BoardView(QWidget):
         self.state = state
         if reset:
             self._effects.clear()
+            self._animating_cells.clear()
         self._invalidate()
         self.update()
 
@@ -111,6 +125,8 @@ class BoardView(QWidget):
     def clear_effects(self) -> None:
         """Drop transient effects (used after undo / restart)."""
         self._effects.clear()
+        self._animating_cells.clear()
+        self._invalidate()
         self.update()
 
     def _invalidate(self) -> None:
@@ -151,9 +167,20 @@ class BoardView(QWidget):
         self._last_wall = now
         self._time += dt
         if self._effects:
+            before = len(self._effects)
             self._effects = [e for e in self._effects
                              if self._time - e["t0"] <= e["dur"]]
+            if len(self._effects) != before:
+                self._rebuild_animating_cells()
+                self._invalidate()
         self.update()
+
+    def _rebuild_animating_cells(self) -> None:
+        self._animating_cells.clear()
+        for e in self._effects:
+            if e["kind"] == "slide":
+                self._animating_cells.add((e["fx"], e["fy"]))
+                self._animating_cells.add((e["tx"], e["ty"]))
 
     # ------------------------------------------------------------------
     # Events -> visual effects
@@ -253,6 +280,44 @@ class BoardView(QWidget):
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.75,
                                       "x": tx, "y": ty, "color": "#5dffa0",
                                       "max_cells": 2.6, "width": 0.14})
+
+        # --- анимация «полёта» предметов из событий move ---
+        slides: list[dict] = []
+        prev: dict | None = None
+        for ev in events:
+            if not ev or ev[0] != "move":
+                if prev is not None:
+                    slides.append(prev)
+                    prev = None
+                continue
+            _, icon, fx, fy, tx, ty = ev
+            if icon not in (FISH, CHICKEN, H_BOMB, V_BOMB, DOLL):
+                if prev is not None:
+                    slides.append(prev)
+                    prev = None
+                continue
+            if (prev is not None and prev["icon"] == icon
+                    and prev["tx"] == fx and prev["ty"] == fy):
+                prev["tx"] = tx
+                prev["ty"] = ty
+            else:
+                if prev is not None:
+                    slides.append(prev)
+                prev = {"icon": icon, "fx": fx, "fy": fy, "tx": tx, "ty": ty}
+        if prev is not None:
+            slides.append(prev)
+        for s in slides:
+            dist = abs(s["tx"] - s["fx"]) + abs(s["ty"] - s["fy"])
+            dur = max(self.SLIDE_MIN_DUR, dist * self.SLIDE_PER_CELL)
+            self._effects.append({
+                "kind": "slide",
+                "t0": t0,
+                "dur": dur,
+                **s,
+            })
+        if slides:
+            self._rebuild_animating_cells()
+
         if len(self._effects) > 40:
             self._effects = self._effects[-40:]
         self.update()
@@ -302,7 +367,8 @@ class BoardView(QWidget):
         grid_bytes = bytes(st.grid) if st is not None else b""
         wall_vis = st.wall_vis if st is not None else True
         exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
-        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open)
+        anim = frozenset(self._animating_cells)
+        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, anim)
         if self._base is not None and self._base_key == key:
             return self._base
         floor = self._render_floor(side, dpr)
@@ -317,9 +383,12 @@ class BoardView(QWidget):
         if st is not None:
             cs = side / W
             grid = st.grid
+            anim_lookup = self._animating_cells
             for gy in range(H):
                 base = gy * W
                 for gx in range(W):
+                    if (gx, gy) in anim_lookup:
+                        continue  # объект рисуется отдельно в paintEvent
                     ch = ICON_TO_CHAR[grid[base + gx]]
                     if ch in (".", "g", "w", "G", "T", "A", "B", "?"):
                         continue
@@ -402,7 +471,7 @@ class BoardView(QWidget):
             tiles.draw_shield(p, st.cur, active=True, t=t)
             p.restore()
 
-        # --- transient effects ------------------------------------------
+        # --- transient effects (включая slide-полёт предметов) ----------
         for eff in self._effects:
             age = t - eff["t0"]
             if age < 0.0:
@@ -438,20 +507,17 @@ class BoardView(QWidget):
         if kind == "burst":
             cx = bx + (eff["x"] + 0.5) * cs
             cy = by + (eff["y"] + 0.5) * cs
-            # expanding soft ring
             radius = cs * (0.2 + 1.15 * _ease_out(k))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c(eff["color"], 0.75 * fade), max(1.2, cs * 0.085),
                           Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawEllipse(QPointF(cx, cy), radius, radius)
-            # soft glow
             gr = QRadialGradient(QPointF(cx, cy), cs * 1.3 * (0.4 + 0.6 * k))
             gr.setColorAt(0.0, _c(eff["color"], 0.30 * fade))
             gr.setColorAt(1.0, _c(eff["color"], 0.0))
             p.setPen(NO_PEN)
             p.setBrush(QBrush(gr))
             p.drawEllipse(QPointF(cx, cy), cs * 1.3 * (0.4 + 0.6 * k), cs * 1.3 * (0.4 + 0.6 * k))
-            # sparks
             eo = _ease_out(k)
             for ang, speed, size, col in eff.get("particles", ()):
                 dist = cs * speed * eo
@@ -507,14 +573,12 @@ class BoardView(QWidget):
 
         if kind == "explosion":
             cells = eff["cells"]
-            # big shockwave from the detonator
             bcx = bx + (eff["bx"] + 0.5) * cs
             bcy = by + (eff["by"] + 0.5) * cs
             shock = cs * (0.5 + 3.0 * _ease_out(k))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c("#ffd166", 0.55 * fade * fade), max(1.2, cs * 0.10)))
             p.drawEllipse(QPointF(bcx, bcy), shock, shock)
-            # per-cell fireballs
             for gx, gy in cells:
                 cx = bx + (gx + 0.5) * cs
                 cy = by + (gy + 0.5) * cs
@@ -532,7 +596,6 @@ class BoardView(QWidget):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(_c("#fff1c2", 0.65 * a), max(1.0, cs * 0.075)))
                 p.drawEllipse(QPointF(cx, cy), cs * (0.25 + 0.95 * eo), cs * (0.25 + 0.95 * eo))
-            # embers flying out from the bomb
             eo = _ease_out(k)
             for ang, speed, size, col in eff.get("embers", ()):
                 dist = cs * speed * eo
@@ -544,3 +607,15 @@ class BoardView(QWidget):
                 p.drawEllipse(QPointF(px, py), r * 2.0, r * 2.0)
                 p.setBrush(_c(col, 0.95 * fade))
                 p.drawEllipse(QPointF(px, py), r, r)
+            return
+
+        if kind == "slide":
+            eo = _ease_out(k)
+            x = eff["fx"] + (eff["tx"] - eff["fx"]) * eo
+            y = eff["fy"] + (eff["ty"] - eff["fy"]) * eo
+            cx = bx + x * cs
+            cy = by + y * cs
+            ch = ICON_TO_CHAR.get(eff["icon"], ".")
+            tiles.draw_tile(p, cx, cy, cs, ch, t=self._time,
+                            wall_vis=True, exit_open=False)
+            return
