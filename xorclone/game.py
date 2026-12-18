@@ -1,0 +1,1011 @@
+"""Game screen: playfield, sidebar HUD, on-screen controls and overlays."""
+
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import theme, tiles
+from .audio import SoundEngine
+from .board import BoardView
+from .engine import (
+    DOWN,
+    ICON_TO_CHAR,
+    LEFT,
+    PLAYER0,
+    PLAYER1,
+    RIGHT,
+    STATUS_DEAD,
+    STATUS_OUT_OF_MOVES,
+    STATUS_PLAYING,
+    STATUS_WON,
+    UP,
+    GameState,
+)
+from .maps import FINAL_WORD, LEVEL_COUNT, Level
+from .overlay import Overlay
+from .storage import SaveData
+
+AMP = Qt.AlignmentFlag
+NO_PEN = Qt.PenStyle.NoPen
+ROUND_CAP = Qt.PenCapStyle.RoundCap
+
+MINI_COLORS = {
+    "g": "#5dffa0",
+    "w": "#3ee6ff",
+    "m": "#ffd166",
+    "s": "#6fb6ff",
+    "c": "#ff9a62",
+    "b": "#ff9a4d",
+    "p": "#c9a8ff",
+    "d": "#58e0c6",
+    "t": "#b18cff",
+    "x": "#8f7bff",
+    "G": "#5dffa0",
+    "T": "#3ee6ff",
+    "A": "#c9a8ff",
+    "B": "#3ee6ff",
+}
+
+
+def _c(color: str | QColor, alpha: float = 1.0) -> QColor:
+    c = QColor(color)
+    c.setAlphaF(max(0.0, min(1.0, alpha)))
+    return c
+
+
+def _card_path(w: float, h: float, radius: float = 16.0) -> QPainterPath:
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), radius, radius)
+    return path
+
+
+def _paint_card(p: QPainter, w: float, h: float, accent: str | None = None,
+                accent_alpha: float = 0.35) -> None:
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    path = _card_path(w, h)
+    grad = QLinearGradient(0.0, 0.0, 0.0, h)
+    grad.setColorAt(0.0, QColor("#141e38"))
+    grad.setColorAt(1.0, QColor("#0b1224"))
+    p.setBrush(QBrush(grad))
+    p.setPen(QPen(_c(accent, 0.55) if accent else QColor(35, 49, 84, 230), 1.1))
+    p.drawPath(path)
+    p.setPen(QPen(QColor(150, 180, 255, 30), 1.0))
+    p.drawLine(QPointF(18.0, 1.6), QPointF(w - 18.0, 1.6))
+
+
+def _small_caps(p: QPainter, rect: QRectF, text: str, color: str,
+                align=AMP.AlignLeft | AMP.AlignVCenter, px: int = 11) -> None:
+    f = theme.ui_font(px, QFont.Weight.Bold, 1.6)
+    p.setFont(f)
+    p.setPen(QColor(color))
+    p.drawText(rect, align, text)
+
+
+def _bar(p: QPainter, rect: QRectF, fraction: float, color_from: str,
+         color_to: str, radius: float | None = None) -> None:
+    fraction = max(0.0, min(1.0, fraction))
+    r = radius if radius is not None else rect.height() / 2.0
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#182340"))
+    p.drawRoundedRect(rect, r, r)
+    if fraction <= 0.0:
+        return
+    fill_w = max(rect.height(), rect.width() * fraction)
+    fr = QRectF(rect.x(), rect.y(), min(rect.width(), fill_w), rect.height())
+    grad = QLinearGradient(fr.left(), 0.0, fr.right(), 0.0)
+    grad.setColorAt(0.0, QColor(color_from))
+    grad.setColorAt(1.0, QColor(color_to))
+    p.setBrush(QBrush(grad))
+    p.drawRoundedRect(fr, r, r)
+
+
+# ---------------------------------------------------------------------------
+# Minimap
+# ---------------------------------------------------------------------------
+def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    clip = QPainterPath()
+    clip.addRoundedRect(rect, 12.0, 12.0)
+    p.setClipPath(clip)
+    p.fillRect(rect, QColor("#070d1c"))
+
+    cell = rect.width() / 32.0
+    grid = state.grid
+    revealed = [bool(state.have_map & (1 << i)) for i in range(4)]
+    for gy in range(32):
+        for gx in range(32):
+            qi = (0 if gx < 16 else 1) + (0 if gy < 16 else 2)
+            if not revealed[qi]:
+                continue
+            ch = ICON_TO_CHAR[grid[gy * 32 + gx]]
+            x = rect.x() + gx * cell
+            y = rect.y() + gy * cell
+            if ch in ("#", "!"):
+                p.fillRect(QRectF(x, y, cell + 0.35, cell + 0.35), QColor("#2c427c"))
+            elif ch == ".":
+                continue
+            else:
+                col = MINI_COLORS.get(ch, "#8592b3")
+                inset = cell * (0.0 if ch in ("A", "B") else 0.16)
+                p.fillRect(QRectF(x + inset, y + inset, cell - 2 * inset, cell - 2 * inset),
+                           QColor(col))
+
+    # faint quadrant cross
+    p.setPen(QPen(_c("#9ab4ff", 0.13), 1.0))
+    cx = rect.x() + rect.width() / 2.0
+    cy = rect.y() + rect.height() / 2.0
+    p.drawLine(QPointF(cx, rect.top()), QPointF(cx, rect.bottom()))
+    p.drawLine(QPointF(rect.left(), cy), QPointF(rect.right(), cy))
+
+    # hidden quadrants: frosted hatch with a question mark
+    half_w = rect.width() / 2.0
+    half_h = rect.height() / 2.0
+    quad_rects = [
+        QRectF(rect.left(), rect.top(), half_w, half_h),
+        QRectF(cx, rect.top(), half_w, half_h),
+        QRectF(rect.left(), cy, half_w, half_h),
+        QRectF(cx, cy, half_w, half_h),
+    ]
+    for qi, qr in enumerate(quad_rects):
+        if revealed[qi]:
+            continue
+        p.fillRect(qr, QColor(7, 12, 25, 240))
+        p.save()
+        p.setClipRect(qr)
+        pen = QPen(_c("#3b5189", 0.35), 1.0)
+        p.setPen(pen)
+        step = 7.0
+        d = qr.width() + qr.height()
+        k = -qr.height()
+        while k < d:
+            p.drawLine(QPointF(qr.left() + k, qr.top()),
+                       QPointF(qr.left() + k + qr.height(), qr.bottom()))
+            k += step
+        p.restore()
+        p.setFont(theme.mono_font(max(13, int(rect.width() * 0.13)), QFont.Weight.Bold))
+        p.setPen(_c("#5c70a3", 0.85))
+        p.drawText(qr, AMP.AlignCenter, "?")
+        p.setPen(QPen(_c("#32477a", 0.8), 1.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(qr)
+    p.restore()
+
+    # frame
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(_c("#4965a8", 0.75), 1.2))
+    p.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), 12.0, 12.0)
+
+
+# ---------------------------------------------------------------------------
+# Sidebar cards
+# ---------------------------------------------------------------------------
+class ShieldCard(QWidget):
+    """Shows both shields; clicking the reserve shield swaps to it."""
+
+    swap_requested = Signal()
+
+    HEADER = 26.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(116)
+        self.setMouseTracking(True)
+        self.state: GameState | None = None
+        self._hover = -1
+
+    def set_state(self, state: GameState | None) -> None:
+        self.state = state
+        self.update()
+
+    def _zone(self, idx: int) -> QRectF:
+        w, h = float(self.width()), float(self.height())
+        gap = 8.0
+        zw = (w - 16.0 - gap) / 2.0
+        return QRectF(8.0 + idx * (zw + gap), self.HEADER, zw, h - self.HEADER - 8.0)
+
+    def _zone_at(self, pos: QPointF) -> int:
+        for idx in (0, 1):
+            if self._zone(idx).contains(pos):
+                return idx
+        return -1
+
+    def _swappable(self, idx: int) -> bool:
+        st = self.state
+        return bool(st is not None and st.status == STATUS_PLAYING and idx != st.cur
+                    and st.alive[idx])
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        idx = self._zone_at(QPointF(event.position()))
+        hover = idx if self._swappable(idx) else -1
+        self.setCursor(Qt.CursorShape.PointingHandCursor if hover >= 0
+                       else Qt.CursorShape.ArrowCursor)
+        if hover != self._hover:
+            self._hover = hover
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):  # noqa: N802
+        self._hover = -1
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            idx = self._zone_at(QPointF(event.position()))
+            if self._swappable(idx):
+                self.swap_requested.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        w, h = float(self.width()), float(self.height())
+        _paint_card(p, w, h)
+        _small_caps(p, QRectF(16.0, 6.0, 150.0, 18.0), "ЩИТЫ", theme.MUTED)
+        _small_caps(p, QRectF(w - 220.0, 6.0, 204.0, 18.0), "ПРОБЕЛ — СМЕНА",
+                    theme.DIM, AMP.AlignRight | AMP.AlignVCenter, 10)
+        st = self.state
+        if st is None:
+            p.end()
+            return
+        for idx in (0, 1):
+            zr = self._zone(idx)
+            alive = bool(st.alive[idx])
+            active = st.cur == idx
+            path = QPainterPath()
+            path.addRoundedRect(zr, 12.0, 12.0)
+            if active:
+                p.setBrush(_c("#3ee6ff", 0.10))
+                p.setPen(QPen(_c("#3ee6ff", 0.55), 1.2))
+            elif self._hover == idx:
+                p.setBrush(_c("#4d6fd0", 0.20))
+                p.setPen(QPen(_c("#8fb4ff", 0.55), 1.2))
+            elif alive:
+                p.setBrush(QColor(10, 17, 34, 170))
+                p.setPen(QPen(_c("#2b3d68", 0.9), 1.0))
+            else:
+                p.setBrush(_c("#ff5c7a", 0.06))
+                p.setPen(QPen(_c("#ff5c7a", 0.22), 1.0))
+            p.drawPath(path)
+
+            # shield icon
+            size = min(48.0, zr.height() - 14.0)
+            ix = zr.x() + 10.0
+            iy = zr.center().y() - size / 2.0
+            p.save()
+            p.translate(ix + size / 2.0, iy + size / 2.0)
+            p.scale(size / 24.0, size / 24.0)
+            p.translate(-12.0, -12.0)
+            if alive:
+                tiles.draw_shield(p, idx, active=active, t=0.0)
+            else:
+                p.setOpacity(0.28)
+                tiles.draw_shield(p, idx, active=False, t=0.0)
+            p.restore()
+
+            tx = ix + size + 9.0
+            tw = zr.right() - tx - 6.0
+            name_font = theme.ui_font(14, QFont.Weight.Bold)
+            p.setFont(name_font)
+            p.setPen(QColor(theme.TEXT if alive else theme.DIM))
+            p.drawText(QRectF(tx, zr.y() + 12.0, tw, 20.0),
+                       AMP.AlignLeft | AMP.AlignVCenter, "Квестор" if idx == 0 else "Магус")
+            if not alive:
+                status, scol = "уничтожен", theme.RED
+            elif active:
+                status, scol = "активен", theme.CYAN
+            else:
+                status, scol = ("в резерве", theme.MUTED)
+            p.setFont(theme.ui_font(12, QFont.Weight.DemiBold))
+            p.setPen(QColor(scol))
+            p.drawText(QRectF(tx, zr.y() + 34.0, tw, 18.0),
+                       AMP.AlignLeft | AMP.AlignVCenter, status)
+        p.end()
+
+
+class RadarCard(QWidget):
+    """Masks counter, map-piece pips and the fog-of-war minimap."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(164)
+        self.state: GameState | None = None
+
+    def set_state(self, state: GameState | None) -> None:
+        self.state = state
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        w, h = float(self.width()), float(self.height())
+        _paint_card(p, w, h)
+        st = self.state
+        if st is not None:
+            mini = 128.0
+            mini_rect = QRectF(w - 16.0 - mini, 16.0, mini, mini)
+            paint_minimap(p, mini_rect, st)
+            left_x = 16.0
+            left_w = w - 32.0 - mini - 14.0
+
+            _small_caps(p, QRectF(left_x, 12.0, left_w, 16.0), "МАСКИ", theme.MUTED)
+            col = st.masks_collected
+            total = st.mask_total
+            done = col >= total
+            num_font = theme.mono_font(26, QFont.Weight.Bold)
+            p.setFont(num_font)
+            fm = p.fontMetrics()
+            num = str(col)
+            num_w = fm.horizontalAdvance(num)
+            base_y = 30.0
+            p.setPen(QColor(theme.GREEN if done else theme.AMBER))
+            p.drawText(QRectF(left_x, base_y, num_w + 4.0, 32.0),
+                       AMP.AlignLeft | AMP.AlignVCenter, num)
+            rest_font = theme.mono_font(16, QFont.Weight.DemiBold)
+            p.setFont(rest_font)
+            p.setPen(QColor(theme.MUTED))
+            p.drawText(QRectF(left_x + num_w + 6.0, base_y, left_w - num_w - 6.0, 32.0),
+                       AMP.AlignLeft | AMP.AlignVCenter, f"/ {total}")
+            frac = (col / total) if total else 0.0
+            _bar(p, QRectF(left_x, 68.0, left_w, 7.0), frac,
+                 theme.AMBER, theme.GREEN)
+
+            _small_caps(p, QRectF(left_x, 88.0, left_w * 0.6, 16.0), "КАРТА", theme.MUTED)
+            pieces = bin(st.have_map).count("1")
+            _small_caps(p, QRectF(left_x + left_w * 0.5, 88.0, left_w * 0.5, 16.0),
+                        f"{pieces} / 4", theme.DIM, AMP.AlignRight | AMP.AlignVCenter, 10)
+            pip_w, pip_h, gap = 22.0, 9.0, 5.0
+            for i in range(4):
+                pr = QRectF(left_x + i * (pip_w + gap), 112.0, pip_w, pip_h)
+                has = bool(st.have_map & (1 << i))
+                if has:
+                    p.setPen(NO_PEN)
+                    p.setBrush(_c("#b18cff", 0.35))
+                    p.drawRoundedRect(pr.adjusted(-2.0, -2.0, 2.0, 2.0), 6.0, 6.0)
+                    grad = QLinearGradient(pr.left(), 0.0, pr.right(), 0.0)
+                    grad.setColorAt(0.0, QColor("#c7b6ff"))
+                    grad.setColorAt(1.0, QColor("#7a5cff"))
+                    p.setBrush(QBrush(grad))
+                    p.drawRoundedRect(pr, 4.5, 4.5)
+                else:
+                    p.setBrush(QColor(15, 23, 44, 200))
+                    p.setPen(QPen(_c("#33466f", 0.9), 1.0))
+                    p.drawRoundedRect(pr, 4.5, 4.5)
+            p.setFont(theme.ui_font(11, QFont.Weight.Normal))
+            p.setPen(QColor(theme.DIM))
+            p.drawText(QRectF(left_x, 130.0, left_w + 16.0, 20.0),
+                       AMP.AlignLeft | AMP.AlignVCenter,
+                       "Собирайте фрагменты,")
+            p.drawText(QRectF(left_x, 143.0, left_w + 16.0, 16.0),
+                       AMP.AlignLeft | AMP.AlignVCenter,
+                       "чтобы открыть карту.")
+        p.end()
+
+
+class MovesCard(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(98)
+        self.state: GameState | None = None
+
+    def set_state(self, state: GameState | None) -> None:
+        self.state = state
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        w, h = float(self.width()), float(self.height())
+        _paint_card(p, w, h)
+        st = self.state
+        if st is not None:
+            remaining = max(0, st.moves_remaining)
+            used = st.moves_used
+            ratio = remaining / st.max_moves if st.max_moves else 0.0
+            if ratio > 0.5:
+                col = theme.CYAN
+            elif ratio > 0.2:
+                col = theme.AMBER
+            else:
+                col = theme.RED
+            _small_caps(p, QRectF(16.0, 10.0, 200.0, 16.0), "ОСТАЛОСЬ ХОДОВ", theme.MUTED)
+            _small_caps(p, QRectF(w - 180.0, 10.0, 164.0, 16.0), f"СЧЁТ: {used}",
+                        theme.MUTED, AMP.AlignRight | AMP.AlignVCenter, 11)
+            big = theme.mono_font(27, QFont.Weight.Bold)
+            p.setFont(big)
+            fm = p.fontMetrics()
+            txt = str(remaining)
+            tw = fm.horizontalAdvance(txt)
+            p.setPen(QColor(col))
+            p.drawText(QRectF(16.0, 28.0, tw + 6.0, 34.0),
+                       AMP.AlignLeft | AMP.AlignVCenter, txt)
+            p.setFont(theme.ui_font(12, QFont.Weight.DemiBold))
+            p.setPen(QColor(theme.MUTED))
+            p.drawText(QRectF(16.0 + tw + 9.0, 28.0, 120.0, 34.0),
+                       AMP.AlignLeft | AMP.AlignVCenter, f"из {st.max_moves}")
+            used_frac = used / st.max_moves if st.max_moves else 0.0
+            _bar(p, QRectF(16.0, 72.0, w - 32.0, 8.0), used_frac, "#1fa5c9", col)
+        p.end()
+
+
+# ---------------------------------------------------------------------------
+# Game page
+# ---------------------------------------------------------------------------
+class GamePage(QWidget):
+    levels_requested = Signal()
+    menu_requested = Signal()
+    help_requested = Signal()
+
+    KEY_DIRS = {
+        Qt.Key.Key_Left: LEFT,
+        Qt.Key.Key_A: LEFT,
+        Qt.Key.Key_Right: RIGHT,
+        Qt.Key.Key_D: RIGHT,
+        Qt.Key.Key_Up: UP,
+        Qt.Key.Key_W: UP,
+        Qt.Key.Key_Down: DOWN,
+        Qt.Key.Key_S: DOWN,
+    }
+
+    def __init__(self, levels: list[Level], save: SaveData, audio: SoundEngine, parent=None):
+        super().__init__(parent)
+        self.levels = levels
+        self.save = save
+        self.audio = audio
+        self.state: GameState | None = None
+        self.level: Level | None = None
+        self._overlay_token = 0
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 14, 22, 18)
+        root.setSpacing(14)
+
+        # --- header -----------------------------------------------------
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        self.btn_back = QPushButton("‹  Уровни")
+        self.btn_back.setProperty("kind", "back")
+        self.btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_back.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_back.clicked.connect(self._go_levels)
+        header.addWidget(self.btn_back)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(1)
+        self.lbl_title = QLabel("Уровень")
+        self.lbl_title.setStyleSheet(
+            f"color: {theme.TEXT}; font-size: 21px; font-weight: 800; letter-spacing: 0.2px;"
+        )
+        self.lbl_sub = QLabel("")
+        self.lbl_sub.setStyleSheet(
+            f"color: {theme.MUTED}; font-size: 12px; font-weight: 600; letter-spacing: 0.3px;"
+        )
+        title_col.addWidget(self.lbl_title)
+        title_col.addWidget(self.lbl_sub)
+        header.addLayout(title_col)
+        header.addStretch(1)
+
+        self.btn_sound = QPushButton("")
+        self.btn_sound.setProperty("kind", "ghost")
+        self.btn_sound.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sound.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_sound.clicked.connect(self._toggle_sound)
+        header.addWidget(self.btn_sound)
+
+        self.btn_help = QPushButton("?")
+        self.btn_help.setProperty("kind", "ghost")
+        self.btn_help.setFixedWidth(42)
+        self.btn_help.setToolTip("Как играть и управление")
+        self.btn_help.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_help.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_help.clicked.connect(self._show_pause)
+        header.addWidget(self.btn_help)
+        root.addLayout(header)
+
+        # --- content: board + sidebar -----------------------------------
+        content = QHBoxLayout()
+        content.setSpacing(18)
+        self.board = BoardView()
+        content.addWidget(self.board, 1)
+
+        sidebar = QWidget()
+        sidebar.setFixedWidth(364)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(12)
+
+        self.shield_card = ShieldCard()
+        self.shield_card.swap_requested.connect(self._try_swap)
+        self.radar_card = RadarCard()
+        self.moves_card = MovesCard()
+        side.addWidget(self.shield_card)
+        side.addWidget(self.radar_card)
+        side.addWidget(self.moves_card)
+        side.addSpacing(2)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(10)
+        dpad = QWidget()
+        dpad.setFixedSize(190, 178)
+        grid = QGridLayout(dpad)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(8)
+        self.btn_up = self._make_button("▲", "pad", "Вверх (W / ↑)", 58, 54,
+                                        lambda: self._try_move(UP))
+        self.btn_left = self._make_button("◀", "pad", "Влево (A / ←)", 58, 54,
+                                          lambda: self._try_move(LEFT))
+        self.btn_swap = self._make_button("⇄", "pad-swap", "Сменить щит (Пробел)", 58, 54,
+                                          self._try_swap)
+        self.btn_right = self._make_button("▶", "pad", "Вправо (D / →)", 58, 54,
+                                           lambda: self._try_move(RIGHT))
+        self.btn_down = self._make_button("▼", "pad", "Вниз (S / ↓)", 58, 54,
+                                          lambda: self._try_move(DOWN))
+        grid.addWidget(self.btn_up, 0, 1)
+        grid.addWidget(self.btn_left, 1, 0)
+        grid.addWidget(self.btn_swap, 1, 1)
+        grid.addWidget(self.btn_right, 1, 2)
+        grid.addWidget(self.btn_down, 2, 1)
+        controls.addWidget(dpad)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(8)
+        self.btn_undo = self._make_button("↶  Отменить", "ghost", "Отменить ход (Z)", None, 54,
+                                          self.undo)
+        self.btn_restart = self._make_button("⟲  Заново", "ghost", "Начать уровень заново (R)",
+                                             None, 54, self.restart)
+        self.btn_walls = self._make_button("Стены: призрак", "ghost",
+                                           "Переключить вид стен (V)", None, 54,
+                                           self.toggle_walls)
+        right_col.addWidget(self.btn_undo)
+        right_col.addWidget(self.btn_restart)
+        right_col.addWidget(self.btn_walls)
+        controls.addLayout(right_col)
+        side.addLayout(controls)
+
+        hint = QLabel("Стрелки / WASD — ход  ·  Пробел — смена щита")
+        hint.setAlignment(AMP.AlignHCenter)
+        hint.setStyleSheet(f"color: {theme.DIM}; font-size: 11px;")
+        side.addWidget(hint)
+        side.addStretch(1)
+
+        content.addWidget(sidebar, 0)
+        root.addLayout(content, 1)
+
+        self.overlay = Overlay(self)
+        self.overlay.setGeometry(self.rect())
+        self._sync_sound_button()
+        self._sync_wall_button()
+
+    # ------------------------------------------------------------------
+    # Widget factories
+    # ------------------------------------------------------------------
+    def _make_button(self, text: str, kind: str, tooltip: str, w: int | None,
+                     h: int, handler) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setProperty("kind", kind)
+        btn.setToolTip(tooltip)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        if w is not None:
+            btn.setFixedSize(w, h)
+        else:
+            btn.setFixedHeight(h)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        btn.clicked.connect(lambda _checked=False: handler())
+        return btn
+
+    # ------------------------------------------------------------------
+    # Level lifecycle
+    # ------------------------------------------------------------------
+    def start_level(self, level_number: int) -> None:
+        level_number = max(1, min(LEVEL_COUNT, int(level_number)))
+        self.level = self.levels[level_number - 1]
+        self.state = GameState(self.level.rows)
+        self._overlay_token += 1
+        self.overlay.hide()
+        self.board.set_state(self.state, reset=True)
+        self.lbl_title.setText(f"Уровень {level_number:02d}  ·  {self.level.title}")
+        self._sync_header()
+        self._sync_sound_button()
+        self._sync_wall_button()
+        self.update_hud()
+        self.setFocus()
+
+    def _sync_header(self) -> None:
+        lvl = self.level
+        if lvl is None:
+            return
+        if lvl.letter != "·" and self.save.is_completed(lvl.number):
+            text = f"Буква уровня: {lvl.letter}"
+        else:
+            text = "Буква уровня скрыта"
+        self.lbl_sub.setText(f"{text}     ·     Лимит: {GameState.MAX_MOVES} ходов")
+
+    def _tick_time(self) -> None:
+        return time.monotonic()
+
+    # ------------------------------------------------------------------
+    # HUD sync
+    # ------------------------------------------------------------------
+    def update_hud(self) -> None:
+        st = self.state
+        self.shield_card.set_state(st)
+        self.radar_card.set_state(st)
+        self.moves_card.set_state(st)
+        playing = bool(st is not None and st.status == STATUS_PLAYING)
+        self.btn_undo.setEnabled(bool(st is not None and st.can_undo))
+        self._sync_wall_button()
+        for b in (self.btn_up, self.btn_down, self.btn_left, self.btn_right, self.btn_swap):
+            b.setEnabled(playing)
+
+    def _sync_wall_button(self) -> None:
+        ghost = bool(self.state is not None and not self.state.wall_vis)
+        self.btn_walls.setText("Стены: призрак" if ghost else "Стены: твёрдые")
+        self.btn_walls.setToolTip(
+            "Стены показаны призрачным контуром — нажмите, чтобы сделать их твёрдыми (V)"
+            if ghost else
+            "Стены показаны как обычно — нажмите, чтобы включить призрачный режим (V)"
+        )
+
+    def _sync_sound_button(self) -> None:
+        on = bool(self.save.settings.get("sound", True))
+        self.btn_sound.setText("♪  Звук: вкл" if on else "♪  Звук: выкл")
+
+    # ------------------------------------------------------------------
+    # Actions
+    # ------------------------------------------------------------------
+    def _try_move(self, direction: int) -> None:
+        st = self.state
+        if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
+            return
+        before = st.moves_used
+        st.do_move(direction)
+        events = list(st.events)
+        moved = st.moves_used > before
+        self.board.notify_events(events)
+        self._play_events(events, moved, status=st.status)
+        self.update_hud()
+        self.setFocus()
+        self._after_action()
+
+    def _try_swap(self) -> None:
+        st = self.state
+        if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
+            return
+        before = st.moves_used
+        done = st.swap()
+        events = list(st.events)
+        if done or st.status != STATUS_PLAYING:
+            self.board.notify_events(events)
+            if done:
+                self.audio.play("swap")
+            self.update_hud()
+            self._after_action()
+        else:
+            self.audio.play("blocked")
+            self.shake_hint()
+        self.setFocus()
+
+    def _play_events(self, events: list[tuple], moved: bool, status: str = "") -> None:
+        names = [e[0] for e in events]
+        played = False
+        if "explode" in names:
+            self.audio.play("explode")
+            played = True
+        if "death" in names:
+            self.audio.play("death")
+            played = True
+        if "teleport" in names:
+            self.audio.play("teleport")
+            played = True
+        if "toggle" in names:
+            self.audio.play("toggle")
+            played = True
+        for e in events:
+            if e[0] == "collect":
+                self.audio.play("map" if e[1] == "map" else "collect")
+                played = True
+                break
+        if not played:
+            if moved:
+                self.audio.play("move")
+            else:
+                self.audio.play("blocked")
+
+    def shake_hint(self) -> None:
+        """Tiny visual cue for an ignored action (nothing to do right now)."""
+        self.board.update()
+
+    def _after_action(self) -> None:
+        st = self.state
+        if st is None:
+            return
+        if st.status == STATUS_WON:
+            self.audio.play("win")
+            self._handle_win()
+        elif st.status == STATUS_DEAD:
+            self.audio.play("fail")
+            self.update_hud()
+            self._show_result(
+                "Оба щита уничтожены",
+                "Щиты пали",
+                "Последний щит задел взрыв или опасность. Можно отменить ход "
+                "или начать уровень заново.",
+                mode="dead",
+            )
+        elif st.status == STATUS_OUT_OF_MOVES:
+            self.audio.play("fail")
+            self.update_hud()
+            self._show_result(
+                "Ходы закончились",
+                "Лимит 2000 ходов исчерпан",
+                "Отмените ход, чтобы попробовать более короткий путь, "
+                "или начните уровень заново.",
+                mode="out",
+            )
+
+    def _show_result(self, title: str, subtitle: str, body: str, mode: str) -> None:
+        can_undo = bool(self.state is not None and self.state.can_undo)
+        buttons: list[tuple] = []
+        if can_undo:
+            buttons.append(("↶  Отменить ход (Z)", "primary", self.undo))
+            buttons.append(("⟲  Начать заново", "secondary", self.restart))
+        else:
+            buttons.append(("⟲  Начать заново", "primary", self.restart))
+        buttons.append(("К уровням", "ghost", self._go_levels))
+        buttons.append(("В меню", "ghost", self._go_menu))
+        self.overlay.present(title, subtitle, body, buttons, mode=mode, accent=theme.RED)
+
+    # ------------------------------------------------------------------
+    # Win flow
+    # ------------------------------------------------------------------
+    def _handle_win(self) -> None:
+        st = self.state
+        lvl = self.level
+        if st is None or lvl is None:
+            return
+        moves_used = st.moves_used
+        self.save.record_completion(lvl.number, moves_used)
+        self._sync_header()
+        self._overlay_token += 1
+        token = self._overlay_token
+        state_ref = st
+        QTimer.singleShot(700, lambda: self._show_win_overlay(token, state_ref))
+
+    def _show_win_overlay(self, token: int, state_ref: GameState) -> None:
+        if token != self._overlay_token or self.state is not state_ref or self.level is None:
+            return
+        st = self.state
+        lvl = self.level
+        moves_used = st.moves_used
+        next_level = self.save.next_level(lvl.number)
+        best = self.save.best_moves(lvl.number)
+        all_done = self.save.completed_count >= LEVEL_COUNT
+
+        title = "Победа!" if (all_done and lvl.number == LEVEL_COUNT) else "Уровень пройден!"
+        subtitle = f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}"
+        lines = [
+            f"<div style='color:{theme.TEXT}; font-size:16px; font-weight:700'>"
+            f"Ходов сделано: {moves_used} &nbsp;·&nbsp; Счёт: {moves_used}</div>",
+        ]
+        if lvl.letter != "·":
+            lines.append(
+                f"<div style='margin-top:8px'>Получена буква "
+                f"<span style='color:{theme.AMBER}; font-size:26px; font-weight:800'>{lvl.letter}</span></div>"
+            )
+        else:
+            lines.append(
+                f"<div style='margin-top:8px; color:{theme.DIM}'>На этом уровне буква скрыта.</div>"
+            )
+        if all_done:
+            lines.append(
+                f"<div style='margin-top:14px; color:{theme.MUTED}; font-size:13px'>"
+                f"Все 15 уровней пройдены. Собранные буквы складываются в слово:</div>"
+                f"<div style='margin-top:4px; color:{theme.AMBER}; font-size:30px; "
+                f"font-weight:800; letter-spacing:9px'>{FINAL_WORD}</div>"
+            )
+        body = "".join(lines)
+
+        buttons: list[tuple] = []
+        if next_level is not None:
+            buttons.append((f"Следующий уровень  ·  {next_level:02d}  →", "primary",
+                            lambda n=next_level: self.start_level(n)))
+        else:
+            buttons.append(("К уровням", "primary", self._go_levels))
+        buttons.append(("⟲  Пройти ещё раз", "secondary", self.restart))
+        if next_level is not None:
+            buttons.append(("К уровням", "ghost", self._go_levels))
+        buttons.append(("В меню", "ghost", self._go_menu))
+        self.overlay.present(title, subtitle, body, buttons, mode="win",
+                             accent=theme.GREEN,
+                             on_escape=self._escape_from_win)
+
+    def _escape_from_win(self) -> None:
+        if self.save.next_level(self.level.number) is None:
+            self._go_levels()
+        else:
+            self._dismiss_overlay()
+
+    # ------------------------------------------------------------------
+    # Undo / restart / walls / pause / sound
+    # ------------------------------------------------------------------
+    def undo(self) -> None:
+        st = self.state
+        if st is None or not st.can_undo:
+            self.audio.play("blocked")
+            return
+        self._overlay_token += 1
+        self.overlay.hide()
+        st.undo()
+        self.board.clear_effects()
+        self.board.refresh()
+        self.audio.play("click")
+        self.update_hud()
+        self.setFocus()
+
+    def restart(self) -> None:
+        if self.level is None:
+            return
+        self.audio.play("click")
+        self.start_level(self.level.number)
+
+    def toggle_walls(self) -> None:
+        st = self.state
+        if st is None or st.status != STATUS_PLAYING:
+            return
+        st.wall_vis = not st.wall_vis
+        self.board.refresh()
+        self.audio.play("toggle")
+        self._sync_wall_button()
+        self.setFocus()
+
+    def _toggle_sound(self) -> None:
+        enabled = not bool(self.save.settings.get("sound", True))
+        self.save.set_sound(enabled)
+        self.audio.set_enabled(enabled)
+        self._sync_sound_button()
+        if enabled:
+            self.audio.play("click")
+        self.setFocus()
+
+    def _show_pause(self) -> None:
+        st = self.state
+        lvl = self.level
+        if st is None or lvl is None or st.status != STATUS_PLAYING:
+            return
+        body = (
+            f"<div style='text-align:left; line-height:1.6'>"
+            f"<b style='color:{theme.TEXT}'>Движение:</b> стрелки или W A S D<br>"
+            f"<b style='color:{theme.TEXT}'>Сменить щит:</b> Пробел / Tab &nbsp;·&nbsp; "
+            f"<b style='color:{theme.TEXT}'>Отменить ход:</b> Z / Backspace<br>"
+            f"<b style='color:{theme.TEXT}'>Заново:</b> R &nbsp;·&nbsp; "
+            f"<b style='color:{theme.TEXT}'>Стены (призрак / твёрдые):</b> V<br>"
+            f"<b style='color:{theme.TEXT}'>Цель:</b> собрать все маски и дойти до выхода."
+            f"</div>"
+        )
+        buttons = [
+            ("Продолжить", "primary", self._dismiss_overlay),
+            ("⟲  Начать заново", "secondary", self.restart),
+            ("Как играть", "ghost", self.help_requested.emit),
+            ("К уровням", "ghost", self._go_levels),
+            ("В меню", "ghost", self._go_menu),
+        ]
+        self.overlay.present("Пауза", f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}",
+                             body, buttons, mode="pause", on_escape=self._dismiss_overlay)
+
+    def _dismiss_overlay(self) -> None:
+        self.overlay.hide()
+        self.setFocus()
+
+    def _escape(self) -> None:
+        if not self.overlay.isVisible():
+            st = self.state
+            if st is not None and st.status == STATUS_WON:
+                self._show_win_overlay(self._overlay_token, st)
+            else:
+                self._show_pause()
+            return
+        mode = self.overlay.mode
+        if mode == "pause":
+            self._dismiss_overlay()
+        elif mode == "win":
+            self._escape_from_win()
+        elif self.overlay._on_escape is not None:
+            self.overlay._on_escape()
+
+    def _go_levels(self) -> None:
+        self._overlay_token += 1
+        self.overlay.hide()
+        self.levels_requested.emit()
+
+    def _go_menu(self) -> None:
+        self._overlay_token += 1
+        self.overlay.hide()
+        self.menu_requested.emit()
+
+    # ------------------------------------------------------------------
+    # Qt events
+    # ------------------------------------------------------------------
+    def resizeEvent(self, event):  # noqa: N802
+        self.overlay.setGeometry(self.rect())
+        super().resizeEvent(event)
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self.setFocus()
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(theme.BG))
+        # faint ambient glow behind the header
+        g = QRadialGradient(QPointF(self.width() * 0.15, 0.0), self.width() * 0.6)
+        g.setColorAt(0.0, QColor(62, 230, 255, 22))
+        g.setColorAt(0.5, QColor(77, 155, 255, 8))
+        g.setColorAt(1.0, QColor(7, 11, 22, 0))
+        p.fillRect(self.rect(), QBrush(g))
+        p.end()
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if not self.isVisible():
+            super().keyPressEvent(event)
+            return
+        key = event.key()
+        if self.overlay.isVisible():
+            if key == Qt.Key.Key_Escape:
+                self._escape()
+            elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.overlay.mode == "pause":
+                self._dismiss_overlay()
+            event.accept()
+            return
+        st = self.state
+        if key == Qt.Key.Key_Escape:
+            self._escape()
+            event.accept()
+            return
+        if st is not None and st.status == STATUS_WON:
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                self._show_win_overlay(self._overlay_token, st)
+            event.accept()
+            return
+        if st is None or st.status != STATUS_PLAYING:
+            event.accept()
+            return
+        if event.isAutoRepeat():
+            event.accept()
+            return
+        if key in self.KEY_DIRS:
+            self._try_move(self.KEY_DIRS[key])
+        elif key in (Qt.Key.Key_Space, Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+            self._try_swap()
+        elif key in (Qt.Key.Key_Z, Qt.Key.Key_Backspace):
+            self.undo()
+        elif key == Qt.Key.Key_R:
+            self.restart()
+        elif key == Qt.Key.Key_V:
+            self.toggle_walls()
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()

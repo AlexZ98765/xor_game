@@ -1,0 +1,254 @@
+"""Help / rules page with an illustrated object legend."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import theme, tiles
+from .audio import SoundEngine
+from .menu import paint_backdrop
+
+AMP = Qt.AlignmentFlag
+
+LEGEND = [
+    ("B", "Квестор — щит B", "Стартует активным. Пока жив второй щит, гибель Квестора не завершает игру.", True, True),
+    ("A", "Магус — щит A", "Второй щит. Смена активного щита стоит один ход и не запускает гравитацию.", True, True),
+    ("m", "Счастливая маска", "Соберите все маски на карте. Взрыв может уничтожить маску — тогда уровень станет непроходимым.", True, True),
+    ("G", "Выход", "Открывается, когда собраны все маски. Доведите до него любой из щитов.", True, True),
+    ("t", "Фрагмент карты", "Четыре фрагмента по очереди открывают четверти тактической миникарты в панели справа.", True, True),
+    ("x", "Маска-переключатель", "Меняет вид стен: твёрдые или призрачные. Проходимость стен при этом не меняется.", True, True),
+    ("g", "H-поле, зелёное", "Пропускает горизонтально движущиеся объекты и щит, блокирует вертикальные. Разрушается влетевшим объектом.", True, True),
+    ("w", "V-поле, голубое", "Пропускает вертикально движущиеся объекты и щит, блокирует горизонтальные. Разрушается влетевшим объектом.", True, True),
+    ("T", "Телепорт", "Переносит щит на парную площадку. Успешный перенос стоит один ход; если площадка занята или разрушена — перенос не срабатывает.", True, True),
+    ("s", "Рыба", "Падает вниз, пока есть куда. Толкается по горизонтали; падающая рыба убивает щит.", True, True),
+    ("c", "Курица", "Бежит влево, пока есть куда. Толкается по вертикали; столкновение с курицей убивает щит.", True, True),
+    ("b", "H-бомба", "Падает вниз и взрывается влево-вправо, если её потревожить. Толкается по горизонтали.", True, True),
+    ("p", "V-бомба", "Движется влево и взрывается вверх-вниз. Толкается по вертикали.", True, True),
+    ("d", "Кукла", "Скользит по прямой, пока путь свободен. Не входит в поля и не толкает другие объекты.", True, True),
+    ("#", "Кирпичная стена", "Непроходимая преграда. Призрачный режим меняет только её внешний вид.", True, True),
+    ("!", "Треснувшая стена", "Такая же твёрдая стена, как и обычная кирпичная.", True, True),
+    ("#", "Призрачная стена (режим V)", "Так стены выглядят в призрачном режиме: контур подсказывает форму, но стена по-прежнему непроходима.", False, True),
+    (".", "Пустая клетка", "Пол, по которому можно ходить. Ничего не делает.", True, True),
+]
+
+
+class TileSwatch(QWidget):
+    def __init__(self, char: str, wall_vis: bool = True, exit_open: bool = True, parent=None):
+        super().__init__(parent)
+        self.char = char
+        self.wall_vis = wall_vis
+        self.exit_open = exit_open
+        self.setFixedSize(50, 50)
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        tiles.draw_swatch(p, QRectF(1.0, 1.0, 48.0, 48.0), self.char,
+                          wall_vis=self.wall_vis, exit_open=self.exit_open)
+        p.end()
+
+
+def _panel(title: str, body_html: str) -> QWidget:
+    box = QWidget()
+    box.setObjectName("helpBox")
+    box.setStyleSheet(
+        f"""
+        #helpBox {{
+            background: rgba(15, 23, 43, 0.80);
+            border: 1px solid {theme.BORDER};
+            border-radius: 16px;
+        }}
+        #helpBox QLabel {{ background: transparent; border: none; }}
+        #helpBox QLabel#helpTitle {{ color: {theme.TEXT}; font-size: 16px; font-weight: 800; }}
+        #helpBox QLabel#helpBody {{ color: {theme.MUTED}; font-size: 13px; }}
+        """
+    )
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(22, 16, 22, 18)
+    lay.setSpacing(8)
+    t = QLabel(title)
+    t.setObjectName("helpTitle")
+    b = QLabel(body_html)
+    b.setObjectName("helpBody")
+    b.setWordWrap(True)
+    b.setTextFormat(Qt.TextFormat.RichText)
+    b.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+    lay.addWidget(t)
+    lay.addWidget(b)
+    return box
+
+
+def _key(text: str) -> str:
+    return (f"<span style='color:{theme.TEXT}; font-weight:700'>{text}</span>")
+
+
+class HelpPage(QWidget):
+    back_requested = Signal()
+
+    def __init__(self, audio: SoundEngine, parent=None):
+        super().__init__(parent)
+        self.audio = audio
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(46, 24, 46, 20)
+        root.setSpacing(14)
+
+        header = QHBoxLayout()
+        header.setSpacing(16)
+        self.btn_back = QPushButton("‹  Назад")
+        self.btn_back.setProperty("kind", "back")
+        self.btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_back.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_back.clicked.connect(self._on_back)
+        header.addWidget(self.btn_back)
+        tcol = QVBoxLayout()
+        tcol.setSpacing(2)
+        title = QLabel("Как играть")
+        title.setStyleSheet(
+            f"color: {theme.TEXT}; font-size: 27px; font-weight: 800; letter-spacing: 0.2px;"
+        )
+        sub = QLabel("Цель, управление, правила и подробная легенда объектов")
+        sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 13px; font-weight: 500;")
+        tcol.addWidget(title)
+        tcol.addWidget(sub)
+        header.addLayout(tcol)
+        header.addStretch(1)
+        root.addLayout(header)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        content.setObjectName("helpContent")
+        content.setStyleSheet("QWidget#helpContent { background: transparent; }")
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(2, 2, 12, 12)
+        lay.setSpacing(14)
+
+        lay.addWidget(_panel(
+            "Цель игры",
+            "Проведите щит по лабиринту, соберите <b style='color:#ffd166'>все счастливые маски</b> "
+            "и дойдите до <b style='color:#5dffa0'>выхода</b>. Щитов два — Квестор (B) и Магус (A): "
+            "в каждый момент активен один из них, но до выхода может дойти любой. "
+            "Каждый успешный шаг, толчок, телепорт или смена щита расходует один ход из лимита "
+            "<b style='color:#eaf0ff'>2000 ходов</b>. Если щит погибает, управление автоматически "
+            "переходит ко второму; если погибли оба или ходы закончились, отмените ход или начните "
+            "уровень заново. На каждом уровне спрятаны 4 фрагмента карты: они открывают тактическую "
+            "миникарту в боковой панели."
+        ))
+        lay.addWidget(_panel(
+            "Управление",
+            f"<div style='line-height:1.75'>"
+            f"{_key('Стрелки')} или {_key('W A S D')} — движение активного щита<br>"
+            f"{_key('Пробел')} или {_key('Tab')} — сменить активный щит (стоит 1 ход)<br>"
+            f"{_key('Z')} или {_key('Backspace')} — отменить последний ход<br>"
+            f"{_key('R')} — начать уровень заново<br>"
+            f"{_key('V')} — переключить вид стен: призрачные / твёрдые<br>"
+            f"{_key('Esc')} — пауза и меню<br>"
+            f"Также можно играть мышью: стрелки на экране, кнопка {_key('⇄')} и панель справа."
+            f"</div>"
+        ))
+        lay.addWidget(_panel(
+            "Правила и опасности",
+            f"<div style='line-height:1.65'>"
+            f"• <b style='color:#eaf0ff'>Гравитация.</b> Рыбы и H-бомбы падают вниз, курицы и V-бомбы "
+            f"движутся влево. Щит может толкать рыбу и H-бомбу по горизонтали, а курицу и V-бомбу — "
+            f"по вертикали. Толчок запускает цепную реакцию: соседние объекты тоже приходят в движение.<br>"
+            f"• <b style='color:#eaf0ff'>Взрывы.</b> Потревоженная бомба взрывается и уничтожает всё "
+            f"на своём пути: щиты, маски, переключатели, поля и другие объекты. H-бомба бьёт по горизонтали, "
+            f"V-бомба — по вертикали. Уничтоженная маска делает уровень непроходимым — вовремя отменяйте ход.<br>"
+            f"• <b style='color:#eaf0ff'>Поля.</b> Зелёное H-поле пропускает горизонтальные движения и "
+            f"блокирует вертикальные; голубое V-поле — наоборот. Влетевший объект разрушает поле.<br>"
+            f"• <b style='color:#eaf0ff'>Отмена хода.</b> Возвращает и щиты, и все объекты, и видимость "
+            f"стен, и счётчик ходов. Отменять можно сколько угодно раз, вплоть до начала уровня."
+            f"</div>"
+        ))
+
+        legend_box = QWidget()
+        legend_box.setObjectName("helpBox")
+        legend_box.setStyleSheet(
+            f"""
+            #helpBox {{
+                background: rgba(15, 23, 43, 0.80);
+                border: 1px solid {theme.BORDER};
+                border-radius: 16px;
+            }}
+            #helpBox QLabel {{ background: transparent; border: none; }}
+            #helpBox QLabel#helpTitle {{ color: {theme.TEXT}; font-size: 16px; font-weight: 800; }}
+            #helpBox QLabel#legName {{ color: {theme.TEXT}; font-size: 13px; font-weight: 700; }}
+            #helpBox QLabel#legDesc {{ color: {theme.MUTED}; font-size: 12px; }}
+            """
+        )
+        lv = QVBoxLayout(legend_box)
+        lv.setContentsMargins(22, 16, 22, 18)
+        lv.setSpacing(12)
+        lt = QLabel("Легенда объектов")
+        lt.setObjectName("helpTitle")
+        lv.addWidget(lt)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(22)
+        grid.setVerticalSpacing(10)
+        for idx, (char, name, desc, wall_vis, exit_open) in enumerate(LEGEND):
+            row_w = QWidget()
+            hb = QHBoxLayout(row_w)
+            hb.setContentsMargins(0, 0, 0, 0)
+            hb.setSpacing(12)
+            sw = TileSwatch(char, wall_vis=wall_vis, exit_open=exit_open)
+            hb.addWidget(sw, 0, AMP.AlignTop)
+            tv = QVBoxLayout()
+            tv.setContentsMargins(0, 2, 0, 0)
+            tv.setSpacing(2)
+            nl = QLabel(name)
+            nl.setObjectName("legName")
+            nl.setWordWrap(True)
+            dl = QLabel(desc)
+            dl.setObjectName("legDesc")
+            dl.setWordWrap(True)
+            dl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            tv.addWidget(nl)
+            tv.addWidget(dl)
+            hb.addLayout(tv, 1)
+            row = idx // 2
+            col = idx % 2
+            grid.addWidget(row_w, row, col)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        lv.addLayout(grid)
+        lay.addWidget(legend_box)
+
+        lay.addWidget(_panel(
+            "Совет",
+            "Не бойтесь экспериментировать: отмена хода (Z) возвращает всё до мельчайшей детали. "
+            "Если маска случайно уничтожена взрывом, просто отмените ход и найдите другой способ. "
+            "Секретное слово, которое складывается из букв за пройденные уровни, — DECEITFUL."
+        ))
+        lay.addStretch(1)
+
+        scroll.setWidget(content)
+        root.addWidget(scroll, 1)
+
+    def set_back_text(self, text: str) -> None:
+        self.btn_back.setText(text)
+
+    def _on_back(self) -> None:
+        self.audio.play("click")
+        self.back_requested.emit()
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        paint_backdrop(p, float(self.width()), float(self.height()), 0.0)
+        p.end()

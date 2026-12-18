@@ -1,0 +1,468 @@
+"""Headless UI wiring tests (run with the Qt ``offscreen`` platform)."""
+
+from __future__ import annotations
+
+import atexit
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_TMP_ROOT = Path(tempfile.mkdtemp(prefix="xorclone-ui-"))
+atexit.register(shutil.rmtree, _TMP_ROOT, ignore_errors=True)
+os.environ["XORCLONE_DATA_DIR"] = str(_TMP_ROOT)
+
+from PySide6.QtCore import QEventLoop, Qt, QTimer  # noqa: E402
+from PySide6.QtTest import QSignalSpy, QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+
+from tests.helpers import room  # noqa: E402
+from xorclone.app import MainWindow  # noqa: E402
+from xorclone.audio import SoundEngine  # noqa: E402
+from xorclone.maps import LEVEL_COUNT, Level, extract_levels  # noqa: E402
+from xorclone.menu import LevelCard  # noqa: E402
+from xorclone.storage import SaveData  # noqa: E402
+from xorclone.theme import apply_theme  # noqa: E402
+
+MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 7): "A"})
+
+DEATH_ROWS = room((4, 4, 14, 14), {(10, 10): "B", (7, 10): "A", (11, 10): "c", (6, 6): "m", (8, 8): "G"})
+
+
+def _pump(ms: int = 80) -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def _spy_values(spy: QSignalSpy) -> list:
+    return [spy.at(i) for i in range(spy.count())]
+
+
+def _key(widget, key) -> None:
+    QTest.keyClick(widget, key)
+    _pump(30)
+
+
+def _buttons(overlay) -> dict[str, QPushButton]:
+    out: dict[str, QPushButton] = {}
+    for btn in overlay.card.findChildren(QPushButton):
+        if btn.isVisible():
+            out[btn.text()] = btn
+    return out
+
+
+def _micro_levels() -> list[Level]:
+    return [Level(number=n, title=f"Micro {n}", rows=MICRO_ROWS) for n in range(1, LEVEL_COUNT + 1)]
+
+
+def _death_levels() -> list[Level]:
+    return [Level(number=n, title=f"Death {n}", rows=DEATH_ROWS) for n in range(1, LEVEL_COUNT + 1)]
+
+
+class UITestCase(unittest.TestCase):
+    app: QApplication
+
+    @classmethod
+    def setUpClass(cls):
+        app = QApplication.instance()
+        if app is None:
+            app = QApplication(["xor-tests"])
+            apply_theme(app)
+        cls.app = app
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.processEvents()
+
+    def setUp(self):
+        self._case_dir = Path(tempfile.mkdtemp(prefix="case-", dir=_TMP_ROOT))
+        self.save = SaveData(self._case_dir / "save.json")
+        self.audio = SoundEngine(enabled=False)
+        self.windows: list[MainWindow] = []
+
+    def tearDown(self):
+        for win in self.windows:
+            win.close()
+            win.deleteLater()
+        _pump(30)
+        shutil.rmtree(self._case_dir, ignore_errors=True)
+
+    def make_window(self, levels=None) -> MainWindow:
+        win = MainWindow(levels=levels if levels is not None else extract_levels(),
+                         save=self.save, audio=self.audio)
+        win.move(-4000, -4000)
+        win.show()
+        _pump(60)
+        self.windows.append(win)
+        return win
+
+
+class TestNavigation(UITestCase):
+    def test_real_levels_and_pages(self):
+        win = self.make_window()
+        self.assertEqual(len(win.levels), 15)
+        self.assertIs(win.stack.currentWidget(), win.menu)
+        self.assertEqual(win.menu.btn_play.text(), "▶  Играть")
+
+        # menu -> level select
+        win.menu.btn_levels.click()
+        _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.levels_page)
+        self.assertEqual(len(win.levels_page.cards), 15)
+        self.assertEqual(win.levels_page.lbl_progress.text(), "Пройдено 0 / 15")
+        locked = [c.level.number for c in win.levels_page.cards if c.locked]
+        self.assertEqual(locked, [11, 13, 15])
+        self.assertEqual(win.levels_page.cards[0].level.title, "Dots and Waves")
+
+        # choosing a locked level does nothing
+        spy = QSignalSpy(win.levels_page.level_chosen)
+        win.levels_page._on_card(11)
+        self.assertEqual(spy.count(), 0)
+        self.assertIs(win.stack.currentWidget(), win.levels_page)
+
+        # choosing an open level starts it
+        win.levels_page._on_card(4)
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertEqual(win.game.level.number, 4)
+        self.assertEqual(win.game.state.status, "playing")
+        self.assertIn("Explosive Mixture", win.game.lbl_title.text())
+        self.assertIn("Буква уровня скрыта", win.game.lbl_sub.text())
+        self.assertIs(win.game.board.state, win.game.state)
+
+        # back to levels and back to menu
+        win.game.btn_back.click()
+        _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.levels_page)
+        win.levels_page.btn_back.click()
+        _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.menu)
+
+    def test_play_button_continues_at_first_unfinished_level(self):
+        for n in (1, 2, 3):
+            self.save.record_completion(n, 500 + n)
+        win = self.make_window()
+        self.assertEqual(win.menu.btn_play.text(), "▶  Продолжить игру")
+        win.menu.btn_play.click()
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertEqual(win.game.level.number, 4)
+
+    def test_level_select_unlocks_and_shows_letters(self):
+        self.save.record_completion(1, 812)
+        for n in range(2, 11):
+            self.save.record_completion(n, 600 + n)
+        self.save.record_completion(12, 700)
+        win = self.make_window()
+        win._show_levels()
+        _pump(60)
+        cards = {c.level.number: c for c in win.levels_page.cards}
+        self.assertEqual(win.levels_page.lbl_progress.text(), "Пройдено 11 / 15")
+        self.assertFalse(cards[11].locked)
+        self.assertFalse(cards[12].locked)
+        self.assertFalse(cards[13].locked)
+        self.assertFalse(cards[14].locked)   # always open
+        self.assertTrue(cards[15].locked)    # needs level 14
+        self.assertTrue(cards[1].completed)
+        self.assertEqual(cards[1].best_moves, 812)
+        self.assertFalse(cards[11].completed)
+        self.assertFalse(cards[13].completed)
+        self.assertTrue(cards[12].completed)
+
+        # finishing level 14 opens the final level
+        self.save.record_completion(14, 700)
+        win._show_levels()
+        _pump(60)
+        cards = {c.level.number: c for c in win.levels_page.cards}
+        self.assertFalse(cards[15].locked)
+
+    def test_help_roundtrip_from_menu_and_pause(self):
+        win = self.make_window(_micro_levels())
+        win.menu.btn_help.click()
+        _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.help_page)
+        self.assertIn("В меню", win.help_page.btn_back.text())
+        win.help_page.btn_back.click()
+        _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.menu)
+
+        win._start_level(1)
+        _pump(60)
+        g = win.game
+        _key(g, Qt.Key.Key_Escape)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "pause")
+        help_btn = next(b for text, b in _buttons(g.overlay).items() if text == "Как играть")
+        help_btn.click()
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.help_page)
+        self.assertIn("К игре", win.help_page.btn_back.text())
+        win.help_page.btn_back.click()
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "pause")
+        _key(g, Qt.Key.Key_Escape)
+        self.assertFalse(g.overlay.isVisible())
+
+
+class TestGameplayScreen(UITestCase):
+    def _game(self, levels=None):
+        win = self.make_window(levels if levels is not None else _micro_levels())
+        win._start_level(1)
+        _pump(60)
+        return win, win.game
+
+    def test_movement_pickup_undo_swap_restart_walls(self):
+        win, g = self._game()
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertTrue(g.shield_card.isVisible())
+
+        # blocked by the wall on the left: no move spent
+        _key(g, Qt.Key.Key_Left)
+        self.assertEqual(g.state.moves_used, 0)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertFalse(g.btn_undo.isEnabled())
+
+        # step right onto the mask
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.masks_collected, 1)
+        self.assertEqual(g.state.moves_used, 1)
+        self.assertEqual(g.state.active_pos(), (5, 5))
+        self.assertTrue(g.btn_undo.isEnabled())
+        self.assertGreater(len(g.board._effects), 0)
+
+        # undo restores the mask and clears effects
+        _key(g, Qt.Key.Key_Z)
+        self.assertEqual(g.state.masks_collected, 0)
+        self.assertEqual(g.state.moves_used, 0)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertEqual(len(g.board._effects), 0)
+        self.assertFalse(g.btn_undo.isEnabled())
+
+        # WASD alias: D moves right again
+        _key(g, Qt.Key.Key_D)
+        self.assertEqual(g.state.active_pos(), (5, 5))
+        self.assertEqual(g.state.moves_used, 1)
+
+        # swap shields with Space; the other shield is at (4, 7)
+        _key(g, Qt.Key.Key_Space)
+        self.assertEqual(g.state.cur, 1)
+        self.assertEqual(g.state.moves_used, 2)
+        self.assertEqual(g.state.active_pos(), (4, 7))
+        _key(g, Qt.Key.Key_Tab)
+        self.assertEqual(g.state.cur, 0)
+        self.assertEqual(g.state.moves_used, 3)
+
+        # on-screen D-pad and swap button
+        g.btn_left.click()
+        _pump(30)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertEqual(g.state.moves_used, 4)
+        g.btn_swap.click()
+        _pump(30)
+        self.assertEqual(g.state.cur, 1)
+        self.assertEqual(g.state.moves_used, 5)
+        _key(g, Qt.Key.Key_Semicolon)  # unrelated key is ignored
+        self.assertEqual(g.state.moves_used, 5)
+
+        # wall visibility toggle via V and the button
+        self.assertTrue(g.state.wall_vis)
+        _key(g, Qt.Key.Key_V)
+        self.assertFalse(g.state.wall_vis)
+        self.assertEqual(g.btn_walls.text(), "Стены: призрак")
+        g.btn_walls.click()
+        _pump(30)
+        self.assertTrue(g.state.wall_vis)
+        self.assertEqual(g.btn_walls.text(), "Стены: твёрдые")
+
+        # restart with R
+        _key(g, Qt.Key.Key_R)
+        self.assertEqual(g.state.moves_used, 0)
+        self.assertEqual(g.state.masks_collected, 0)
+        self.assertEqual(g.state.cur, 0)
+        self.assertFalse(g.overlay.isVisible())
+
+    def test_sound_toggle_persists(self):
+        win, g = self._game()
+        self.assertIn("вкл", g.btn_sound.text())
+        g.btn_sound.click()
+        _pump(30)
+        self.assertIn("выкл", g.btn_sound.text())
+        self.assertFalse(self.save.settings["sound"])
+        self.assertFalse(self.audio.enabled)
+        self.assertFalse(SaveData(self.save.path).settings["sound"])
+        g.btn_sound.click()
+        _pump(30)
+        self.assertTrue(self.save.settings["sound"])
+        self.assertIn("вкл", g.btn_sound.text())
+
+    def test_win_flow_records_progress_and_advances(self):
+        win, g = self._game()
+        _key(g, Qt.Key.Key_Right)  # mask
+        _key(g, Qt.Key.Key_Right)  # exit -> win
+        self.assertEqual(g.state.status, "won")
+        self.assertEqual(g.state.moves_used, 2)
+        self.assertTrue(self.save.is_completed(1))
+        self.assertEqual(self.save.best_moves(1), 2)
+        self.assertIn("Буква уровня: L", g.lbl_sub.text())
+        self.assertFalse(g.overlay.isVisible())  # the overlay is delayed for the animation
+        _pump(850)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "win")
+        self.assertIn("Уровень пройден", g.overlay.title.text())
+        self.assertIn("Ходов сделано: 2", g.overlay.body.text())
+        self.assertIn(">L<", g.overlay.body.text())
+
+        # level 2 is now unlocked in the level list
+        win._show_levels()
+        _pump(60)
+        cards = {c.level.number: c for c in win.levels_page.cards}
+        self.assertTrue(cards[1].completed)
+        self.assertEqual(cards[1].best_moves, 2)
+        self.assertEqual(win.levels_page.lbl_progress.text(), "Пройдено 1 / 15")
+
+        # back into the game and use the overlay's "next level" button
+        win._start_level(1)
+        _pump(60)
+        g = win.game
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        btns = _buttons(g.overlay)
+        next_btn = next(b for text, b in btns.items() if text.startswith("Следующий уровень"))
+        self.assertIn("02", next_btn.text())
+        next_btn.click()
+        _pump(80)
+        self.assertEqual(g.level.number, 2)
+        self.assertEqual(g.state.status, "playing")
+        self.assertFalse(g.overlay.isVisible())
+
+    def test_win_overlay_escape_dismiss_and_reopen(self):
+        win, g = self._game()
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertEqual(g.overlay.mode, "win")
+        _key(g, Qt.Key.Key_Escape)  # dismiss (a next level exists)
+        self.assertFalse(g.overlay.isVisible())
+        # movement keys are ignored after winning
+        _key(g, Qt.Key.Key_Left)
+        self.assertEqual(g.state.status, "won")
+        _key(g, Qt.Key.Key_Escape)  # reopen the win overlay
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "win")
+        # "В меню" button returns to the main menu
+        menu_btn = next(b for text, b in _buttons(g.overlay).items() if text == "В меню")
+        menu_btn.click()
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.menu)
+        self.assertEqual(win.menu.btn_play.text(), "▶  Продолжить игру")
+
+    def test_out_of_moves_overlay_and_undo(self):
+        win, g = self._game()
+        g.state.moves_remaining = 1
+        _key(g, Qt.Key.Key_Right)  # picks the mask, uses the last move
+        self.assertEqual(g.state.status, "out_of_moves")
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "out")
+        self.assertIn("Лимит 2000 ходов", g.overlay.subtitle.text())
+        btns = _buttons(g.overlay)
+        undo_btn = next(b for text, b in btns.items() if "Отменить ход" in text)
+        undo_btn.click()
+        _pump(60)
+        self.assertFalse(g.overlay.isVisible())
+        self.assertEqual(g.state.status, "playing")
+        self.assertEqual(g.state.masks_collected, 0)
+        self.assertEqual(g.state.moves_remaining, 1)
+        self.assertEqual(g.state.moves_used, 1999)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertTrue(g.btn_left.isEnabled())
+
+    def test_dead_overlay(self):
+        win, g = self._game()
+        _key(g, Qt.Key.Key_Right)
+        g.state.status = "dead"
+        g._after_action()
+        _pump(40)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "dead")
+        self.assertIn("Оба щита уничтожены", g.overlay.title.text())
+        restart = next(b for text, b in _buttons(g.overlay).items() if "Начать заново" in text and b.isEnabled())
+        restart.click()
+        _pump(60)
+        self.assertFalse(g.overlay.isVisible())
+        self.assertEqual(g.state.status, "playing")
+        self.assertEqual(g.state.moves_used, 0)
+
+    def test_pause_overlay_blocks_movement(self):
+        win, g = self._game()
+        _key(g, Qt.Key.Key_Escape)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "pause")
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.moves_used, 0)
+        _key(g, Qt.Key.Key_Escape)
+        self.assertFalse(g.overlay.isVisible())
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.moves_used, 1)
+
+    def test_second_shield_survives_first_shield_death(self):
+        win = self.make_window(_death_levels())
+        win._start_level(1)
+        _pump(60)
+        g = win.game
+        g.setFocus()
+        _key(g, Qt.Key.Key_Up)  # the chicken runs over Magus (A)
+        self.assertEqual(g.state.alive, [True, False])
+        self.assertEqual(g.state.status, "playing")
+        self.assertEqual(g.state.cur, 0)
+        self.assertIsNone(g.state.player_pos(1))
+        # there is nobody to swap to
+        _key(g, Qt.Key.Key_Space)
+        self.assertEqual(g.state.cur, 0)
+        self.assertFalse(g.overlay.isVisible())
+
+    def test_help_page_legend_renders(self):
+        win = self.make_window(_micro_levels())
+        win._show_help("menu")
+        _pump(80)
+        shot = win.help_page.grab()
+        self.assertFalse(shot.isNull())
+        self.assertGreater(shot.width(), 100)
+
+
+class TestLevelCard(UITestCase):
+    def test_click_emits_only_when_unlocked(self):
+        save = SaveData(self._case_dir / "cards.json")
+        self.save = save
+        card_open = LevelCard(Level(1, "Dots and Waves", MICRO_ROWS))
+        card_locked = LevelCard(Level(15, "The Decoder", MICRO_ROWS))
+        card_open.refresh(save)
+        card_locked.refresh(save)
+        card_open.resize(240, 190)
+        card_locked.resize(240, 190)
+        self.assertFalse(card_open.locked)
+        self.assertTrue(card_locked.locked)
+        spy_open = QSignalSpy(card_open.clicked)
+        spy_locked = QSignalSpy(card_locked.clicked)
+        QTest.mouseClick(card_open, Qt.MouseButton.LeftButton, pos=card_open.rect().center())
+        QTest.mouseClick(card_locked, Qt.MouseButton.LeftButton, pos=card_locked.rect().center())
+        _pump(30)
+        self.assertEqual([int(v[0]) for v in _spy_values(spy_open)], [1])
+        self.assertEqual(spy_locked.count(), 0)
+
+        # completing level 14 unlocks level 15
+        save.record_completion(14, 640)
+        card_locked.refresh(save)
+        self.assertFalse(card_locked.locked)
+        QTest.mouseClick(card_locked, Qt.MouseButton.LeftButton, pos=card_locked.rect().center())
+        _pump(30)
+        self.assertEqual([int(v[0]) for v in _spy_values(spy_locked)], [15])
+
+
+if __name__ == "__main__":
+    unittest.main()
