@@ -175,27 +175,87 @@ def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
 # ---------------------------------------------------------------------------
 # Force fields
 # ---------------------------------------------------------------------------
+# def _draw_hfield(p: QPainter, t: float) -> None:
+#     pulse = 0.5 + 0.5 * math.sin(t * 3.0)
+#     _glow(p, 12.0, 12.0, 11.6, "#5dffa0", 0.16 + 0.12 * pulse)
+#     outer = QPolygonF([
+#         QPointF(12.0, 3.0), QPointF(21.0, 12.0),
+#         QPointF(12.0, 21.0), QPointF(3.0, 12.0),
+#     ])
+#     p.setBrush(_c("#5dffa0", 0.08 + 0.08 * pulse))
+#     p.setPen(_pen("#8affbf", 1.5, 0.72 + 0.28 * pulse))
+#     p.drawPolygon(outer)
+#     inner = QPolygonF([
+#         QPointF(12.0, 8.2), QPointF(15.8, 12.0),
+#         QPointF(12.0, 15.8), QPointF(8.2, 12.0),
+#     ])
+#     p.setPen(NO_PEN)
+#     p.setBrush(_c("#b6ffd9", 0.85))
+#     p.drawPolygon(inner)
+#     p.setPen(_pen("#5dffa0", 1.5, 0.9))
+#     for x1, y1, x2, y2 in ((1.2, 12.0, 3.0, 12.0), (21.0, 12.0, 22.8, 12.0),
+#                            (12.0, 1.2, 12.0, 3.0), (12.0, 21.0, 12.0, 22.8)):
+#         p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+
 def _draw_hfield(p: QPainter, t: float) -> None:
     pulse = 0.5 + 0.5 * math.sin(t * 3.0)
     _glow(p, 12.0, 12.0, 11.6, "#5dffa0", 0.16 + 0.12 * pulse)
-    outer = QPolygonF([
-        QPointF(12.0, 3.0), QPointF(21.0, 12.0),
-        QPointF(12.0, 21.0), QPointF(3.0, 12.0),
-    ])
-    p.setBrush(_c("#5dffa0", 0.08 + 0.08 * pulse))
-    p.setPen(_pen("#8affbf", 1.5, 0.72 + 0.28 * pulse))
-    p.drawPolygon(outer)
-    inner = QPolygonF([
-        QPointF(12.0, 8.2), QPointF(15.8, 12.0),
-        QPointF(12.0, 15.8), QPointF(8.2, 12.0),
-    ])
+
+    # Три вертикальные «нити» из вытянутых по вертикали ромбов.
+    # Каждая колонна покачивается по вертикали своей фазой —
+    # колонны «дышат» вразнобой, но ромбы внутри одной колонны
+    # движутся синхронно (нить остаётся цельной).
+    cols = (4.8, 12.0, 19.2)
+    rows = (5.0, 12.0, 19.0)
+    rx, ry = 2.5, 3.3
+    fill_alpha = 0.72   # прозрачность заливки: 0.72 от прежнего
+
+    # Вертикальное покачивание колонн — фаза по колонне, амплитуда ±0.8
+    col_dy = [0.8 * math.sin(t * 2.2 + i * 2.1) for i in range(3)]
+
+    for j, cy in enumerate(rows):
+        for i, cx in enumerate(cols):
+            # фаза по вертикали — перелив бежит сверху вниз вдоль «нити»
+            phase = t * 1.8 + j * 0.9 + i * 0.15
+            s = 0.5 + 0.5 * math.sin(phase)
+            c_hi = QColor(int(0x8a + (0x6a - 0x8a) * s), 255,
+                          int(0xbf + (0xf4 - 0xbf) * s))
+            c_lo = QColor(int(0x5d + (0x30 - 0x5d) * s),
+                          int(0xff + (0xd6 - 0xff) * s),
+                          int(0xa0 + (0xdc - 0xa0) * s))
+            bright = 1.0 if i == 1 else 0.85
+
+            cy_actual = cy + col_dy[i]
+
+            path = QPainterPath()
+            path.moveTo(cx, cy_actual - ry)
+            path.lineTo(cx + rx, cy_actual)
+            path.lineTo(cx, cy_actual + ry)
+            path.lineTo(cx - rx, cy_actual)
+            path.closeSubpath()
+
+            a = bright * fill_alpha
+            grad = QLinearGradient(0.0, cy_actual - ry, 0.0, cy_actual + ry)
+            grad.setColorAt(0.0, _c(c_hi, a))
+            grad.setColorAt(0.5, _c(c_lo, a))
+            grad.setColorAt(1.0, _c(c_hi, a))
+            p.setBrush(QBrush(grad))
+            p.setPen(_pen("#b6ffd9", 0.95, 0.72 * bright))
+            p.drawPath(path)
+
+    # Вертикальный блик на средней «нити» — подчёркивает вертикаль,
+    # движется вместе со средней колонной
+    dy_mid = col_dy[1]
+    glint = QPainterPath()
+    glint.moveTo(12.0, 10.0 + dy_mid)
+    glint.lineTo(13.3, 12.0 + dy_mid)
+    glint.lineTo(12.0, 14.0 + dy_mid)
+    glint.lineTo(10.7, 12.0 + dy_mid)
+    glint.closeSubpath()
     p.setPen(NO_PEN)
-    p.setBrush(_c("#b6ffd9", 0.85))
-    p.drawPolygon(inner)
-    p.setPen(_pen("#5dffa0", 1.5, 0.9))
-    for x1, y1, x2, y2 in ((1.2, 12.0, 3.0, 12.0), (21.0, 12.0, 22.8, 12.0),
-                           (12.0, 1.2, 12.0, 3.0), (12.0, 21.0, 12.0, 22.8)):
-        p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+    p.setBrush(_c("#f0fff8", 0.70))
+    p.drawPath(glint)
 
 
 def _draw_vfield(p: QPainter, t: float) -> None:
@@ -276,9 +336,9 @@ def _draw_fish(p: QPainter, t: float) -> None:
 
     # --- поворот: нос вниз ---
     p.save()
-    p.translate(11.5, 12.0)   # центр иконки
+    p.translate(12.5, 12.5)   # центр bbox рыбы (было 11.5, 12.0)
     p.rotate(-90)              # -90° → «влево» превращается в «вниз»
-    p.translate(-11.5, -12.0)
+    p.translate(-12.5, -12.5)
 
     _glow(p, 11.5, 12.0, 11.8, "#4d9bff", 0.28)
     tail = QPolygonF([
@@ -594,40 +654,85 @@ def _draw_doll(p: QPainter, t: float) -> None:
     p.restore()
     
 
+# def _draw_map_piece(p: QPainter, t: float) -> None:
+#     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
+#     _glow(p, 12.0, 12.0, 12.0, "#8f7bff", 0.30 + 0.10 * pulse)
+#     path = QPainterPath()
+#     path.addRoundedRect(QRectF(4.2, 5.4, 12.2, 12.6), 2.8, 2.8)
+#     path.addEllipse(QPointF(16.4, 11.7), 3.1, 3.1)
+#     path = path.simplified()
+#     grad = QLinearGradient(4.0, 5.0, 18.0, 19.0)
+#     grad.setColorAt(0.0, QColor("#d1c5ff"))
+#     grad.setColorAt(1.0, QColor("#6a4dff"))
+#     p.setBrush(QBrush(grad))
+#     p.setPen(_pen("#ece5ff", 1.0, 0.8))
+#     p.drawPath(path)
+#     # top notch (a bite out of the piece)
+#     p.setPen(NO_PEN)
+#     p.setBrush(QColor("#0c1428"))
+#     p.drawEllipse(QPointF(10.6, 6.6), 2.15, 2.15)
+#     p.setPen(_pen("#8f7bff", 0.8, 0.7))
+#     p.setBrush(NO_BRUSH)
+#     p.drawArc(QRectF(8.45, 4.45, 4.3, 4.3), 180 * 16, 180 * 16)
+#     # compass star
+#     star = QLinearGradient(0.0, 10.0, 0.0, 17.0)
+#     star.setColorAt(0.0, QColor("#fff8d6"))
+#     star.setColorAt(1.0, QColor("#ffd166"))
+#     p.setPen(NO_PEN)
+#     p.setBrush(QBrush(star))
+#     cx, cy = 10.9, 14.2
+#     p.drawPolygon(QPolygonF([
+#         QPointF(cx, cy - 2.9), QPointF(cx + 0.85, cy - 0.85),
+#         QPointF(cx + 2.9, cy), QPointF(cx + 0.85, cy + 0.85),
+#         QPointF(cx, cy + 2.9), QPointF(cx - 0.85, cy + 0.85),
+#         QPointF(cx - 2.9, cy), QPointF(cx - 0.85, cy - 0.85),
+#     ]))
+
 def _draw_map_piece(p: QPainter, t: float) -> None:
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
     _glow(p, 12.0, 12.0, 12.0, "#8f7bff", 0.30 + 0.10 * pulse)
-    path = QPainterPath()
-    path.addRoundedRect(QRectF(4.2, 5.4, 12.2, 12.6), 2.8, 2.8)
-    path.addEllipse(QPointF(16.4, 11.7), 3.1, 3.1)
-    path = path.simplified()
-    grad = QLinearGradient(4.0, 5.0, 18.0, 19.0)
+
+    # Кусок пазла: левая и нижняя стороны плоские (прямой угол внизу-слева),
+    # сверху — впадина (r=2.8), справа — выступ (r=2.8).
+    body = QPainterPath()
+    body.addRoundedRect(QRectF(4.6, 6.0, 12.0, 12.0), 1.0, 1.0)
+
+    # Впадина сверху
+    blank = QPainterPath()
+    blank.addEllipse(QPointF(10.6, 7.0), 3.0, 3.0)
+    body = body.subtracted(blank)
+
+    # Впадина слева
+    blank = QPainterPath()
+    blank.addEllipse(QPointF(6.0, 12.0), 3.0, 3.0)
+    body = body.subtracted(blank)
+
+    # Выступ справа
+    tab = QPainterPath()
+    tab.addEllipse(QPointF(18.6, 12.0), 2.6, 2.6)
+    body = body.united(tab)
+
+    # Градиент — тот же пурпурный
+    grad = QLinearGradient(4.0, 5.0, 19.0, 19.0)
     grad.setColorAt(0.0, QColor("#d1c5ff"))
     grad.setColorAt(1.0, QColor("#6a4dff"))
     p.setBrush(QBrush(grad))
     p.setPen(_pen("#ece5ff", 1.0, 0.8))
-    p.drawPath(path)
-    # top notch (a bite out of the piece)
-    p.setPen(NO_PEN)
-    p.setBrush(QColor("#0c1428"))
-    p.drawEllipse(QPointF(10.6, 6.6), 2.15, 2.15)
-    p.setPen(_pen("#8f7bff", 0.8, 0.7))
-    p.setBrush(NO_BRUSH)
-    p.drawArc(QRectF(8.45, 4.45, 4.3, 4.3), 180 * 16, 180 * 16)
-    # compass star
-    star = QLinearGradient(0.0, 10.0, 0.0, 17.0)
+    p.drawPath(body)
+
+    # Компас-звезда в центре тела
+    star = QLinearGradient(0.0, 9.0, 0.0, 15.0)
     star.setColorAt(0.0, QColor("#fff8d6"))
     star.setColorAt(1.0, QColor("#ffd166"))
     p.setPen(NO_PEN)
     p.setBrush(QBrush(star))
-    cx, cy = 10.9, 14.2
+    cx, cy = 12.6, 14.0
     p.drawPolygon(QPolygonF([
-        QPointF(cx, cy - 2.9), QPointF(cx + 0.85, cy - 0.85),
-        QPointF(cx + 2.9, cy), QPointF(cx + 0.85, cy + 0.85),
-        QPointF(cx, cy + 2.9), QPointF(cx - 0.85, cy + 0.85),
-        QPointF(cx - 2.9, cy), QPointF(cx - 0.85, cy - 0.85),
+        QPointF(cx, cy - 2.4), QPointF(cx + 0.7, cy - 0.7),
+        QPointF(cx + 2.4, cy), QPointF(cx + 0.7, cy + 0.7),
+        QPointF(cx, cy + 2.4), QPointF(cx - 0.7, cy + 0.7),
+        QPointF(cx - 2.4, cy), QPointF(cx - 0.7, cy - 0.7),
     ]))
-
 
 # ---------------------------------------------------------------------------
 # Exit, teleport, shields
