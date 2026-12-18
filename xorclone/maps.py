@@ -1,4 +1,12 @@
-"""Extract the 15 levels straight from ``XOR.png``.
+"""Level layouts for the XOR clone.
+
+The 15 levels are embedded in :mod:`xorclone.level_data` as a plain dictionary,
+so the application (including a PyInstaller ``--onefile`` build) needs no
+external map file at runtime.  That module is generated from the canonical map
+sheet ``XOR.png`` by ``tools/export_levels.py``.
+
+:func:`extract_levels` can still parse ``XOR.png`` directly; it is used by the
+export script, by the tests and by the optional ``python main.py --map`` mode.
 
 The sheet is a 5 x 3 grid of 768x768 maps.  The surrounding frame is 32 px of
 black between maps, so map ``i`` starts at::
@@ -18,8 +26,6 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
-
-from PIL import Image
 
 TILE = 24
 GRID = 32
@@ -82,7 +88,6 @@ UNLOCK_RULES: dict[int, int] = {11: 10, 13: 12, 15: 14}
 
 DEFAULT_IMAGE = Path(__file__).resolve().parent.parent / "XOR.png"
 
-
 class MapImageError(RuntimeError):
     """Raised when XOR.png cannot be parsed as the expected sheet."""
 
@@ -118,11 +123,43 @@ def _cell_digest(rgb: bytes, width: int, x: int, y: int) -> str:
     return hashlib.md5(rgb).hexdigest()[:8]
 
 
+def embedded_levels() -> list[Level]:
+    """Return the 15 levels stored in :mod:`xorclone.level_data`.
+
+    The application uses these by default, so it starts without touching the
+    filesystem and keeps working inside a PyInstaller one-file bundle.
+    """
+    from . import level_data
+
+    levels: list[Level] = []
+    for number in range(1, LEVEL_COUNT + 1):
+        rows = tuple(level_data.LEVEL_MAPS[number])
+        levels.append(Level(number=number, title=LEVEL_TITLES[number - 1], rows=rows))
+    return levels
+
+
+def load_levels(image_path: str | Path | None = None) -> list[Level]:
+    """Load levels for the application.
+
+    Without ``image_path`` the embedded dictionary is used (no external files
+    needed).  With a path, ``XOR.png`` is parsed directly (``--map`` mode).
+    """
+    if image_path is None:
+        return embedded_levels()
+    return extract_levels(image_path)
+
+
 def extract_levels(image_path: str | Path = DEFAULT_IMAGE) -> list[Level]:
     """Parse XOR.png and return its 15 levels in reading order."""
     path = Path(image_path)
     if not path.is_file():
         raise MapImageError(f"Map sheet not found: {path}")
+    try:
+        from PIL import Image
+    except ImportError as exc:  # only needed for the optional --map mode
+        raise MapImageError(
+            "Pillow is required to read XOR.png directly: pip install pillow"
+        ) from exc
     with Image.open(path) as im:
         rgb_im = im.convert("RGB")
         if rgb_im.size[0] < 5 * STRIDE - 64 or rgb_im.size[1] < 3 * STRIDE - 64:

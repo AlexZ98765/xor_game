@@ -4,6 +4,8 @@ __pycache__/
 .venv/
 venv/
 *.log
-/build/
-/dist/
-/xor.spec
+.idea/
+build/
+dist/
+*.spec
+/_tmp/

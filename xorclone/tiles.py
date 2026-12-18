@@ -604,9 +604,13 @@ SHIELD_COLORS = {
 
 
 def draw_shield(p: QPainter, player: int, active: bool = True,
-                t: float = 0.0) -> None:
-    """Draw one of the two shield crests in 24x24 space."""
-    light, mid, dark, accent, letter = SHIELD_COLORS[player]
+                t: float = 0.0, letter: str | None = None) -> None:
+    """Draw one of the two shield crests in 24x24 space.
+
+    ``letter`` overrides the crest letter (used by the application icon).
+    """
+    light, mid, dark, accent, default_letter = SHIELD_COLORS[player]
+    letter = default_letter if letter is None else letter
     pulse = 0.5 + 0.5 * math.sin(t * 3.0 + player)
     if active:
         _glow(p, 12.0, 12.4, 15.5, accent, 0.34 + 0.14 * pulse)

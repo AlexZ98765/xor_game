@@ -1,11 +1,11 @@
-# pip install PyInstaller
-# pip install --upgrade PyInstaller pyinstaller-hooks-contrib
+"""Launch the XOR clone:  python main.py
 
-# pyinstaller --windowed --onefile --name xor main.py
-# pyinstaller --windowed --onefile --name xor main.py --icon=add/xor.ico
+Build a standalone Windows executable (all levels are embedded, no data files
+needed next to the EXE):
 
-
-"""Launch the XOR clone:  python main.py"""
+    pip install pyinstaller
+    pyinstaller --windowed --onefile --name xor main.py --icon=add/xor.ico
+"""
 
 from xorclone.app import main
 

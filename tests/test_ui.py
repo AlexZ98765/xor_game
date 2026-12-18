@@ -91,8 +91,7 @@ class UITestCase(unittest.TestCase):
         shutil.rmtree(self._case_dir, ignore_errors=True)
 
     def make_window(self, levels=None) -> MainWindow:
-        win = MainWindow(levels=levels if levels is not None else extract_levels(),
-                         save=self.save, audio=self.audio)
+        win = MainWindow(levels=levels, save=self.save, audio=self.audio)
         win.move(-4000, -4000)
         win.show()
         _pump(60)

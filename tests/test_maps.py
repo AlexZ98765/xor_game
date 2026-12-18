@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
-from xorclone import maps
+from xorclone import level_data, maps
 from xorclone.maps import (
     DEFAULT_IMAGE,
     FINAL_WORD,
@@ -19,8 +21,10 @@ from xorclone.maps import (
     UNLOCK_RULES,
     Level,
     MapImageError,
+    embedded_levels,
     extract_levels,
     is_unlocked,
+    load_levels,
 )
 
 EXPECTED_MASKS = [47, 91, 99, 58, 52, 45, 45, 50, 56, 51, 73, 78, 43, 54, 2]
@@ -92,6 +96,49 @@ class TestExtractLevels(unittest.TestCase):
     def test_extraction_is_deterministic(self):
         again = extract_levels()
         self.assertEqual([lv.rows for lv in again], [lv.rows for lv in self.levels])
+
+
+class TestEmbeddedLevels(unittest.TestCase):
+    """The default (packaged) path uses the dictionary, not XOR.png."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.embedded = embedded_levels()
+        cls.parsed = extract_levels(DEFAULT_IMAGE)
+
+    def test_embedded_dictionary_matches_parsed_sheet(self):
+        self.assertEqual(len(self.embedded), LEVEL_COUNT)
+        self.assertEqual([lv.number for lv in self.embedded], list(range(1, 16)))
+        self.assertEqual([lv.title for lv in self.embedded], LEVEL_TITLES)
+        self.assertEqual([lv.rows for lv in self.embedded], [lv.rows for lv in self.parsed])
+        for lv in self.embedded:
+            self.assertIsInstance(lv, Level)
+            self.assertIsInstance(lv.rows, tuple)
+            self.assertEqual(len(lv.rows), 32)
+            self.assertTrue(all(len(row) == 32 for row in lv.rows))
+
+    def test_dictionary_is_in_sync_with_source_image(self):
+        self.assertEqual(set(level_data.LEVEL_MAPS), set(range(1, LEVEL_COUNT + 1)))
+        for number, rows in level_data.LEVEL_MAPS.items():
+            self.assertEqual(len(rows), 32, f"level {number}")
+            self.assertTrue(all(len(r) == 32 for r in rows), f"level {number}")
+        digest = hashlib.sha256(DEFAULT_IMAGE.read_bytes()).hexdigest()
+        self.assertEqual(level_data.SOURCE_SHA256, digest,
+                         "XOR.png changed: run tools/export_levels.py")
+
+    def test_load_levels_without_path_works_without_image_file(self):
+        missing = Path("definitely-no-such-dir") / "XOR.png"
+        with mock.patch.object(maps, "DEFAULT_IMAGE", missing):
+            levels = load_levels()
+        self.assertEqual([lv.rows for lv in levels], [lv.rows for lv in self.parsed])
+
+    def test_load_levels_with_path_parses_sheet(self):
+        levels = load_levels(DEFAULT_IMAGE)
+        self.assertEqual([lv.rows for lv in levels], [lv.rows for lv in self.parsed])
+
+    def test_load_levels_with_bad_path_raises(self):
+        with self.assertRaises(MapImageError):
+            load_levels("no-such-file-XOR.png")
 
 
 class TestMapErrors(unittest.TestCase):

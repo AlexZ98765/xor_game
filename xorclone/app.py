@@ -4,43 +4,16 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
 
-from . import tiles
 from .audio import SoundEngine
 from .game import GamePage
 from .help import HelpPage
-from .maps import DEFAULT_IMAGE, LEVEL_COUNT, MapImageError, extract_levels
+from .icon import make_app_icon
+from .maps import LEVEL_COUNT, MapImageError, load_levels
 from .menu import LevelSelectPage, MenuPage
 from .storage import SaveData
 from .theme import apply_theme
-
-
-def make_app_icon() -> QIcon:
-    """Small painted shield icon so the app has a proper window/taskbar icon."""
-    icon = QIcon()
-    for size in (32, 64, 128):
-        pm = QPixmap(size, size)
-        pm.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.scale(size / 64.0, size / 64.0)
-        bg = QLinearGradient(0.0, 0.0, 64.0, 64.0)
-        bg.setColorAt(0.0, QColor("#17254a"))
-        bg.setColorAt(1.0, QColor("#0a1022"))
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(2.0, 2.0, 60.0, 60.0), 15.0, 15.0)
-        p.setPen(QColor(90, 140, 240, 110))
-        p.setBrush(bg)
-        p.drawPath(path)
-        p.translate(8.0, 8.0)
-        p.scale(2.0, 2.0)
-        tiles.draw_shield(p, 0, active=True, t=0.0)
-        p.end()
-        icon.addPixmap(pm)
-    return icon
 
 
 class MainWindow(QMainWindow):
@@ -52,7 +25,7 @@ class MainWindow(QMainWindow):
         self.resize(1340, 900)
         self.setMinimumSize(1180, 840)
 
-        self.levels = levels if levels is not None else extract_levels()
+        self.levels = levels if levels is not None else load_levels()
         self.save = save if save is not None else SaveData()
         self.audio = audio if audio is not None else SoundEngine(
             enabled=bool(self.save.settings.get("sound", True))
@@ -122,12 +95,14 @@ class MainWindow(QMainWindow):
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv if argv is None else argv)
-    map_path = DEFAULT_IMAGE
+    map_path: str | None = None
     if "--map" in args:
         idx = args.index("--map")
         if idx + 1 < len(args):
             map_path = args[idx + 1]
             del args[idx:idx + 2]
+        else:
+            args.pop(idx)
 
     app = QApplication(args)
     app.setApplicationName("XOR Clone")
@@ -137,12 +112,15 @@ def main(argv: list[str] | None = None) -> int:
     apply_theme(app)
 
     try:
-        levels = extract_levels(map_path)
+        # By default the levels come from the embedded dictionary
+        # (xorclone/level_data.py), so no XOR.png is needed next to the EXE.
+        # "--map path" parses a map sheet directly instead.
+        levels = load_levels(map_path)
     except MapImageError as exc:
         QMessageBox.critical(
             None, "XOR — не удалось загрузить карты",
-            f"{exc}\n\nПоложите файл XOR.png (4500×2468) в папку проекта "
-            f"или укажите путь: python main.py --map путь\\к\\XOR.png",
+            f"{exc}\n\nБез параметра --map уровни берутся из встроенного словаря. "
+            f"Чтобы разобрать другой лист карт: python main.py --map путь\\к\\XOR.png",
         )
         return 1
     except Exception as exc:  # pragma: no cover - defensive
