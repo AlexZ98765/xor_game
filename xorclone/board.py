@@ -259,6 +259,16 @@ class BoardView(QWidget):
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.3,
                                       "x": x, "y": y, "color": "#ff9a4d",
                                       "max_cells": 0.7, "width": 0.09})
+            elif kind == "field_destroyed":
+                _, x, y, icon = ev
+                color = "#5dffa0" if icon == H_FIELD else "#3ee6ff"
+                self._effects.append({
+                    "kind": "burst", "t0": t0, "dur": 0.3, "x": x, "y": y,
+                    "color": color, "label": None,
+                    "scale": 0.4,
+                    "particles": _particles(seed, 4, 0.4, 1.6, 0.7, 1.0,
+                                            ["#ffffff", color]),
+                })
             elif kind == "toggle":
                 _, _vis, x, y = ev
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.45,
@@ -506,22 +516,24 @@ class BoardView(QWidget):
             return
 
         if kind == "burst":
+            scale = eff.get("scale", 1.0)
             cx = bx + (eff["x"] + 0.5) * cs
             cy = by + (eff["y"] + 0.5) * cs
-            radius = cs * (0.2 + 1.15 * _ease_out(k))
+            radius = cs * (0.2 + 1.15 * _ease_out(k)) * scale
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c(eff["color"], 0.75 * fade), max(1.2, cs * 0.085),
                           Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawEllipse(QPointF(cx, cy), radius, radius)
-            gr = QRadialGradient(QPointF(cx, cy), cs * 1.3 * (0.4 + 0.6 * k))
+            glow_r = cs * 1.3 * (0.4 + 0.6 * k) * scale
+            gr = QRadialGradient(QPointF(cx, cy), glow_r)
             gr.setColorAt(0.0, _c(eff["color"], 0.30 * fade))
             gr.setColorAt(1.0, _c(eff["color"], 0.0))
             p.setPen(NO_PEN)
             p.setBrush(QBrush(gr))
-            p.drawEllipse(QPointF(cx, cy), cs * 1.3 * (0.4 + 0.6 * k), cs * 1.3 * (0.4 + 0.6 * k))
+            p.drawEllipse(QPointF(cx, cy), glow_r, glow_r)
             eo = _ease_out(k)
             for ang, speed, size, col in eff.get("particles", ()):
-                dist = cs * speed * eo
+                dist = cs * speed * eo * scale
                 px = cx + math.cos(ang) * dist
                 py = cy + math.sin(ang) * dist + cs * 0.35 * k * k
                 r = cs * 0.11 * size * (0.45 + 0.55 * fade)

@@ -240,7 +240,7 @@ class ShieldCard(QWidget):
         return bool(st is not None and st.status == STATUS_PLAYING and idx != st.cur
                     and st.alive[idx])
 
-    def mouseMoveEvent(self, event):  # noqa: N802
+    def mouseMoveEvent(self, event):
         idx = self._zone_at(QPointF(event.position()))
         hover = idx if self._swappable(idx) else -1
         self.setCursor(Qt.CursorShape.PointingHandCursor if hover >= 0
@@ -250,19 +250,19 @@ class ShieldCard(QWidget):
             self.update()
         super().mouseMoveEvent(event)
 
-    def leaveEvent(self, event):  # noqa: N802
+    def leaveEvent(self, event):
         self._hover = -1
         self.update()
         super().leaveEvent(event)
 
-    def mouseReleaseEvent(self, event):  # noqa: N802
+    def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             idx = self._zone_at(QPointF(event.position()))
             if self._swappable(idx):
                 self.swap_requested.emit()
         super().mouseReleaseEvent(event)
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
         p = QPainter(self)
         w, h = float(self.width()), float(self.height())
         _paint_card(p, w, h)
@@ -337,7 +337,7 @@ class RadarCard(QWidget):
         self.state = state
         self.update()
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
         p = QPainter(self)
         w, h = float(self.width()), float(self.height())
         _paint_card(p, w, h)
@@ -413,7 +413,7 @@ class MovesCard(QWidget):
         self.state = state
         self.update()
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
         p = QPainter(self)
         w, h = float(self.width()), float(self.height())
         _paint_card(p, w, h)
@@ -623,7 +623,6 @@ class GamePage(QWidget):
         self._quicksave: tuple[int, GameState] | None = None
         self._long_slides_pending = 0
 
-    # ------------------------------------------------------------------
     def _make_button(self, text: str, kind: str, tooltip: str, w: int | None,
                      h: int, handler) -> QPushButton:
         btn = QPushButton(text)
@@ -639,7 +638,6 @@ class GamePage(QWidget):
         btn.clicked.connect(lambda _checked=False: handler())
         return btn
 
-    # ------------------------------------------------------------------
     def start_level(self, level_number: int) -> None:
         self._stop_autorepeat()
         self._held_keys.clear()
@@ -670,7 +668,6 @@ class GamePage(QWidget):
     def _tick_time(self) -> float:
         return time.monotonic()
 
-    # ------------------------------------------------------------------
     def update_hud(self) -> None:
         st = self.state
         self.shield_card.set_state(st)
@@ -704,7 +701,6 @@ class GamePage(QWidget):
         self.lbl_save.setText(f"● СОХРАНЕНО · УР. {lvl_num:02d} · F9")
         self.lbl_save.setVisible(True)
 
-    # ------------------------------------------------------------------
     def _try_move(self, direction: int) -> bool:
         st = self.state
         if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
@@ -720,16 +716,8 @@ class GamePage(QWidget):
         self._after_action()
         return moved and st.status == STATUS_PLAYING
 
-    # --- звуки одного действия: ровно ОДИН звук по приоритету ----------
     def _play_action_sounds(self, events: list[tuple],
                             slides: list[dict], moved: bool) -> None:
-        """Звуки одного действия.
-
-        Микшер (QAudioSink) поддерживает наложение — можно играть всё
-        релевантное.  Для длинных слайдов ``slide`` играет сразу, ``impact``
-        прилетит позже через ``_on_slide_ended``.  Для коротких — ``slide``
-        и ``impact`` синхронно (точно в момент визуала).
-        """
         names = [e[0] for e in events]
         if "explode" in names:
             self.audio.play("explode")
@@ -748,6 +736,9 @@ class GamePage(QWidget):
                 self.audio.play("map" if e[1] == "map" else "collect")
                 break
 
+        if "field_destroyed" in names:
+            self.audio.play("sizzle")
+
         if slides:
             self.audio.play("slide")
             for s in slides:
@@ -763,7 +754,6 @@ class GamePage(QWidget):
             self.audio.play("blocked")
 
     def _on_slide_ended(self) -> None:
-        """Длинный слайд доехал — тихий «тук» столкновения."""
         st = self.state
         if st is None or st.status != STATUS_PLAYING:
             return
@@ -771,7 +761,6 @@ class GamePage(QWidget):
             self._long_slides_pending -= 1
             self.audio.play("impact")
 
-    # --- автоповтор при удержании клавиши ------------------------------
     def _begin_autorepeat(self) -> None:
         if MOVE_MODE != "continuous":
             return
@@ -858,7 +847,6 @@ class GamePage(QWidget):
         buttons.append(("В меню", "ghost", self._go_menu))
         self.overlay.present(title, subtitle, body, buttons, mode=mode, accent=theme.RED)
 
-    # ------------------------------------------------------------------
     def quick_save(self) -> None:
         st = self.state
         lvl = self.level
@@ -892,7 +880,6 @@ class GamePage(QWidget):
         self._sync_save_badge()
         self.setFocus()
 
-    # ------------------------------------------------------------------
     def _handle_win(self) -> None:
         st = self.state
         lvl = self.level
@@ -962,7 +949,6 @@ class GamePage(QWidget):
         else:
             self._dismiss_overlay()
 
-    # ------------------------------------------------------------------
     def undo(self) -> None:
         self._stop_autorepeat()
         self._long_slides_pending = 0
@@ -1063,21 +1049,20 @@ class GamePage(QWidget):
         self.overlay.hide()
         self.menu_requested.emit()
 
-    # ------------------------------------------------------------------
-    def resizeEvent(self, event):  # noqa: N802
+    def resizeEvent(self, event):
         self.overlay.setGeometry(self.rect())
         super().resizeEvent(event)
 
-    def showEvent(self, event):  # noqa: N802
+    def showEvent(self, event):
         super().showEvent(event)
         self.setFocus()
 
-    def focusOutEvent(self, event):  # noqa: N802
+    def focusOutEvent(self, event):
         self._stop_autorepeat()
         self._held_keys.clear()
         super().focusOutEvent(event)
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.BG))
         g = QRadialGradient(QPointF(self.width() * 0.15, 0.0), self.width() * 0.6)
@@ -1087,7 +1072,7 @@ class GamePage(QWidget):
         p.fillRect(self.rect(), QBrush(g))
         p.end()
 
-    def keyPressEvent(self, event):  # noqa: N802
+    def keyPressEvent(self, event):
         if not self.isVisible():
             super().keyPressEvent(event)
             return
@@ -1147,7 +1132,7 @@ class GamePage(QWidget):
             return
         event.accept()
 
-    def keyReleaseEvent(self, event):  # noqa: N802
+    def keyReleaseEvent(self, event):
         if not self.isVisible():
             super().keyReleaseEvent(event)
             return

@@ -1,13 +1,6 @@
 """Synthesised sound effects.
 
 Backend: QAudioSink (push mode) + потоковый PCM-микшер (int32).
-
-``QAudioSink.start()`` без аргументов возвращает QIODevice — пишем в него,
-Qt сам тянет данные нативным audio-потоком (без Python, без GIL).
-Отдельный producer-поток наполняет этот QIODevice чанками из ``_Mixer``.
-
-Дополнительно: ``sys.setswitchinterval(0.001)`` — GIL переключается каждые
-1 мс (вместо дефолтных 5).  Максимальная пауза audio-потока → 1 мс.
 """
 
 from __future__ import annotations
@@ -43,9 +36,9 @@ VOLUMES = {
     "click": 0.32,
     "slide": 0.04,
     "impact": 0.05,
+    "sizzle": 0.02,
 }
 
-# Equal-tempered note helpers (Hz)
 A4 = 440.0
 
 
@@ -252,6 +245,15 @@ def _sfx_impact() -> np.ndarray:
     ])
 
 
+def _sfx_sizzle() -> np.ndarray:
+    """Шуршащий звук — H/V поле разрушено."""
+    return _mix(0.20, [
+        (0.0, _noise(0.18, 0.42, 0.75, 0.10, 15.0, seed=61, attack=0.005)),
+        (0.0, _noise(0.06, 0.22, 0.55, 0.25, 24.0, seed=62, attack=0.002)),
+        (0.0, _note(620, 0.08, "tri", 0.08, glide_to=340, release=0.07)),
+    ])
+
+
 GENERATORS = {
     "move": _sfx_move,
     "blocked": _sfx_blocked,
@@ -267,6 +269,7 @@ GENERATORS = {
     "click": _sfx_click,
     "slide": _sfx_slide,
     "impact": _sfx_impact,
+    "sizzle": _sfx_sizzle,
 }
 
 
@@ -302,8 +305,6 @@ def _load_samples(path: Path) -> np.ndarray:
 
 
 class _Mixer:
-    """Потокобезопасный микшер активных звуков (int32)."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._active: list[tuple[np.ndarray, int]] = []
@@ -343,8 +344,6 @@ class _Mixer:
 
 
 class _PcmStream(QIODevice):
-    """QIODevice, отдающий сэмплы из микшера (pull-mode fallback)."""
-
     def __init__(self, mixer: _Mixer) -> None:
         super().__init__()
         self._mixer = mixer
@@ -363,11 +362,7 @@ class _PcmStream(QIODevice):
 
 
 class SoundEngine:
-    """Звуковой движок на QAudioSink (push) + потоковый int32-микшер."""
-
-    # Размер буфера QAudioSink в байтах.  1024 = 11.6 мс, 2048 = 23 мс.
     BUFFER_BYTES = 1024
-    # Сколько сэмплов микширует producer за итерацию (11.6 мс при 44.1 кГц).
     CHUNK_SAMPLES = 512
 
     def __init__(self, enabled: bool = True):
@@ -385,7 +380,6 @@ class SoundEngine:
         self._use_qsound_fallback = False
         self._qeffects: dict = {}
         if self.enabled:
-            # 1 мс GIL switch → audio thread реже ждёт (def 5 мс).
             try:
                 if sys.getswitchinterval() > 0.001:
                     sys.setswitchinterval(0.001)
@@ -428,7 +422,6 @@ class SoundEngine:
                 return False
             self._sink = QAudioSink(device, fmt)
             self._sink.setBufferSize(self.BUFFER_BYTES)
-            # Попытка push-mode: start() без аргументов возвращает QIODevice.
             try:
                 io = self._sink.start()
                 if io is not None and isinstance(io, QIODevice):
@@ -442,7 +435,6 @@ class SoundEngine:
                     return True
             except Exception:
                 pass
-            # Fallback: pull-mode.
             self._pull_io = _PcmStream(self._mixer)
             self._pull_io.open(QIODevice.OpenModeFlag.ReadOnly)
             self._sink.start(self._pull_io)
@@ -472,12 +464,10 @@ class SoundEngine:
                 time.sleep(0.005)
                 continue
             if n == 0:
-                # Буфер полон — ждём, пока audio-поток дренирует.
                 time.sleep(0.002)
                 continue
             pending = pending[n:]
             if not pending:
-                # Чанк записан — микро-пауза, чтобы дать GIL другим потокам.
                 time.sleep(0.0005)
 
     def _init_qsound_fallback(self) -> None:

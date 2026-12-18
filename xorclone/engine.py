@@ -40,7 +40,6 @@ PLAYER1 = 15     # Magus   (tile 'A' in XOR.png)
 
 PLAYER_NAMES = {0: "Questor", 1: "Magus"}
 
-# The characters used by the extractor in maps.py
 CHAR_TO_ICON = {
     ".": SPACE,
     "#": WALL,
@@ -115,7 +114,6 @@ CT_PDEATH = 0x080
 CT_EXIT = 0x100
 CT_ERROR = 0x400
 
-# icon -> (mvini, cont, mvi_dir, cont_dir)
 ACTIONS = {
     SPACE: (MVI_NONE, CT_PASS, 0, 0),
     WALL: (MVI_NONE, CT_BLOCK, 0, 0),
@@ -323,7 +321,7 @@ class GameState:
         self.mask_count = self.mask_total
         self.masks_collected = 0
         self.moves_remaining = max_moves
-        self.cur = 0               # Questor (tile 'B') starts active, like the ZX original
+        self.cur = 0
         self.alive = [True, True]
         self.wall_vis = True
         self.have_map = 0
@@ -337,8 +335,6 @@ class GameState:
             Move(self.players[1][0], self.players[1][1], PLAYER1, 0),
         ]
 
-    # ------------------------------------------------------------------
-    # Introspection helpers
     # ------------------------------------------------------------------
     def clone(self) -> "GameState":
         """Return an independent copy with the same position and undo history."""
@@ -371,7 +367,6 @@ class GameState:
         return self.grid[y * W + x]
 
     def player_pos(self, p: int) -> Optional[tuple[int, int]]:
-        """Current board position of player ``p`` (None when dead)."""
         icon = PLAYER0 + p
         try:
             idx = self.grid.index(icon)
@@ -399,8 +394,6 @@ class GameState:
     def to_rows(self) -> list[str]:
         return grid_to_rows(self.grid)
 
-    # ------------------------------------------------------------------
-    # Snapshots / undo
     # ------------------------------------------------------------------
     def _snapshot(self) -> tuple:
         return (
@@ -441,15 +434,12 @@ class GameState:
                 self._pmv[p].moves_count = 0
 
     def undo(self) -> bool:
-        """Undo the last recorded action.  Returns True if something changed."""
         if not self._undo_stack or self.status == STATUS_WON:
             return False
         self._restore(self._undo_stack.pop())
         self.events = [("undo",)]
         return True
 
-    # ------------------------------------------------------------------
-    # Low-level movement predicates
     # ------------------------------------------------------------------
     def _move_object_init(self, mv: Move) -> int:
         grid = self.grid
@@ -496,11 +486,6 @@ class GameState:
                 x += 1
 
     def _create_gravity_chain(self, x: int, y: int, direction: int) -> Optional[Move]:
-        """Build a chain of gravity objects starting at (x, y) scanning backwards.
-
-        Falls (``DOWN``) scan upwards from the cell; left-movers (``LEFT``) scan
-        to the right.  Only contiguous objects of the same kind are chained.
-        """
         return self._create_gravity_chain_xydir(x, y, direction)
 
     def _move_unchain_blocked_bomb(self, lnk: _Link) -> Optional[Move]:
@@ -519,8 +504,6 @@ class GameState:
             xmv = xmv.chain
         return None
 
-    # ------------------------------------------------------------------
-    # Gravity
     # ------------------------------------------------------------------
     def _move_gravity_process(self, head: Move) -> None:
         ml = _MoveList()
@@ -546,9 +529,12 @@ class GameState:
                 elif cont == CT_PASS:
                     tmpx, tmpy = cmv.from_x, cmv.from_y
                     icon = cmv.from_obj
+                    destroyed = cmv.to_obj
                     grid[tmpy * W + tmpx] = SPACE
                     grid[cmv.to_y * W + cmv.to_x] = icon
                     events.append(("move", icon, tmpx, tmpy, cmv.to_x, cmv.to_y))
+                    if destroyed in (H_FIELD, V_FIELD):
+                        events.append(("field_destroyed", cmv.to_x, cmv.to_y, destroyed))
                     cmv.from_x = cmv.to_x
                     cmv.from_y = cmv.to_y
                     cmv.moves_count += 1
@@ -597,8 +583,6 @@ class GameState:
         self.events.append(("toggle", self.wall_vis, x, y))
 
     # ------------------------------------------------------------------
-    # Explosions
-    # ------------------------------------------------------------------
     def _explode_process_detonator(self, detlnk: _Link) -> None:
         detmv = detlnk.xmv
         bombx, bomby = detmv.to_x, detmv.to_y
@@ -625,10 +609,9 @@ class GameState:
             exp_x[3] = bombx
             exp_y[3] = bomby + 1
         else:
-            # Not a bomb: nothing to detonate.
             return
 
-        cells: list[tuple[int, int, int]] = []  # (x, y, destroyed_icon)
+        cells: list[tuple[int, int, int]] = []
         dead: list[int] = []
         for i in range(4):
             if not exp[i]:
@@ -652,12 +635,10 @@ class GameState:
         if dead:
             for icon in dead[:2]:
                 self._player_death(icon, bombx, bomby)
-            # Positions of dead players are not on the grid any more.
             for p in (0, 1):
                 if not self.alive[p]:
                     self.players[p] = None
 
-        # Prune the chain at the detonator.
         if detmv.chain is not None:
             detlnk.xmv = detmv.chain
         else:
@@ -704,8 +685,6 @@ class GameState:
         self._spawn_blast_chains(specs)
 
     # ------------------------------------------------------------------
-    # Dolls, pushes, vacated cells
-    # ------------------------------------------------------------------
     def _move_hard_push_doll(self, omv: Move) -> None:
         grid = self.grid
         while True:
@@ -737,11 +716,12 @@ class GameState:
 
         grid = self.grid
         obj = omv.from_obj
-        # The pushed object moves one cell.
+        destroyed = omv.to_obj
         grid[omv.to_y * W + omv.to_x] = obj
         grid[omv.from_y * W + omv.from_x] = SPACE
         self.events.append(("move", obj, omv.from_x, omv.from_y, omv.to_x, omv.to_y))
-        # The player follows into the vacated cell.
+        if destroyed in (H_FIELD, V_FIELD):
+            self.events.append(("field_destroyed", omv.to_x, omv.to_y, destroyed))
         grid[pmv.to_y * W + pmv.to_x] = pmv.from_obj
         grid[pmv.from_y * W + pmv.from_x] = SPACE
         self.events.append(("move", pmv.from_obj, pmv.from_x, pmv.from_y, pmv.to_x, pmv.to_y))
@@ -775,8 +755,6 @@ class GameState:
             self._move_gravity_process(chain)
 
     # ------------------------------------------------------------------
-    # Pickups, teleports
-    # ------------------------------------------------------------------
     def _process_collect(self, pmv: Move) -> None:
         to = pmv.to_obj
         x, y = pmv.to_x, pmv.to_y
@@ -808,7 +786,6 @@ class GameState:
             return False
         grid = self.grid
         ox, oy = pmv.from_x, pmv.from_y
-        # Leaving the entry pad (it stays intact).
         grid[oy * W + ox] = SPACE
 
         tx, ty = self.teleports[t]
@@ -824,7 +801,6 @@ class GameState:
                     self.events.append(("teleport", pmv.from_obj, ox, oy, px, py))
                     return True
 
-        # Teleport failed (exit pad destroyed or blocked): stay where we were.
         grid[oy * W + ox] = pmv.from_obj
         pmv.to_x = pmv.from_x
         pmv.to_y = pmv.from_y
@@ -832,10 +808,7 @@ class GameState:
         return False
 
     # ------------------------------------------------------------------
-    # Public actions
-    # ------------------------------------------------------------------
     def do_move(self, direction: int) -> str:
-        """Try to move the active shield one cell.  Returns the new status."""
         self.events = []
         if self.status != STATUS_PLAYING:
             return self.status
@@ -856,8 +829,6 @@ class GameState:
 
         if cont == CT_EXIT:
             if self.masks_collected == self.mask_total:
-                # Winning does not need an undo snapshot: the exit animation
-                # plays from the current grid state.
                 self.moves_remaining -= 1
                 self.status = STATUS_WON
                 self.events.append(
@@ -874,13 +845,15 @@ class GameState:
             if cont & (CT_PUSH | CT_HARDPUSH):
                 recorded = self._process_push(pmv)
             if not recorded and cont not in (CT_PUSH, CT_HARDPUSH):
-                # Plain step into empty space / onto a pickup.
                 grid = self.grid
+                destroyed = pmv.to_obj
                 grid[pmv.to_y * W + pmv.to_x] = pmv.from_obj
                 grid[pmv.from_y * W + pmv.from_x] = SPACE
                 self.events.append(
                     ("move", pmv.from_obj, pmv.from_x, pmv.from_y, pmv.to_x, pmv.to_y)
                 )
+                if destroyed in (H_FIELD, V_FIELD):
+                    self.events.append(("field_destroyed", pmv.to_x, pmv.to_y, destroyed))
                 self._process_old_pos(pmv)
                 self.players[p] = (pmv.to_x, pmv.to_y)
                 pmv.from_obj = pmv.to_obj
@@ -894,7 +867,6 @@ class GameState:
         return self.status
 
     def swap(self) -> bool:
-        """Swap active shield.  Counts as a move when it succeeds."""
         self.events = []
         if self.status != STATUS_PLAYING:
             return False
@@ -922,8 +894,5 @@ class GameState:
             self.status = STATUS_OUT_OF_MOVES
             self.events.append(("out_of_moves",))
 
-    # ------------------------------------------------------------------
-    # Level analysis helpers (used by tests / hints)
-    # ------------------------------------------------------------------
     def clone_for_analysis(self) -> "GameState":
         return self.clone()
