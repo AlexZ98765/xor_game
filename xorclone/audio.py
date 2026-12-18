@@ -20,8 +20,8 @@ SR = 44100
 CACHE_TAG = "v1"
 
 VOLUMES = {
-    "move": 0.32,
-    "blocked": 0.38,
+    "move": 0.02,  # 0.32
+    "blocked": 0.08,  # 0.38
     "swap": 0.42,
     "collect": 0.48,
     "map": 0.48,

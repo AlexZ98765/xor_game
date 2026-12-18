@@ -50,6 +50,13 @@ AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
 ROUND_CAP = Qt.PenCapStyle.RoundCap
 
+# --- Режим движения ---------------------------------------------------------
+# "single"     — каждое нажатие = ровно один шаг (старое поведение)
+# "continuous" — при удержании клавиши после паузы щит едет до препятствия
+MOVE_MODE = "continuous"
+HOLD_DELAY_MS = 280
+HOLD_REPEAT_MS = 55
+
 MINI_COLORS = {
     "g": "#5dffa0",
     "w": "#3ee6ff",
@@ -598,6 +605,15 @@ class GamePage(QWidget):
         self._sync_sound_button()
         self._sync_wall_button()
 
+        # --- удержание клавиш (continuous-режим) -----------------------
+        self._held_keys: list[int] = []
+        self._hold_dir: int | None = None
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setSingleShot(True)
+        self._hold_timer.timeout.connect(self._begin_autorepeat)
+        self._repeat_timer = QTimer(self)
+        self._repeat_timer.timeout.connect(self._autorepeat_step)
+
     # ------------------------------------------------------------------
     # Widget factories
     # ------------------------------------------------------------------
@@ -620,6 +636,8 @@ class GamePage(QWidget):
     # Level lifecycle
     # ------------------------------------------------------------------
     def start_level(self, level_number: int) -> None:
+        self._stop_autorepeat()
+        self._held_keys.clear()
         level_number = max(1, min(LEVEL_COUNT, int(level_number)))
         self.level = self.levels[level_number - 1]
         self.state = GameState(self.level.rows)
@@ -643,7 +661,7 @@ class GamePage(QWidget):
             text = "Буква уровня скрыта"
         self.lbl_sub.setText(f"{text}     ·     Лимит: {GameState.MAX_MOVES} ходов")
 
-    def _tick_time(self) -> None:
+    def _tick_time(self) -> float:
         return time.monotonic()
 
     # ------------------------------------------------------------------
@@ -676,10 +694,10 @@ class GamePage(QWidget):
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
-    def _try_move(self, direction: int) -> None:
+    def _try_move(self, direction: int) -> bool:
         st = self.state
         if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
-            return
+            return False
         before = st.moves_used
         st.do_move(direction)
         events = list(st.events)
@@ -689,8 +707,35 @@ class GamePage(QWidget):
         self.update_hud()
         self.setFocus()
         self._after_action()
+        # Возвращаем True только если щит реально сдвинулся и игра жива —
+        # это критерий для продолжения автоповтора.
+        return moved and st.status == STATUS_PLAYING
+
+    # --- автоповтор при удержании клавиши ------------------------------
+    def _begin_autorepeat(self) -> None:
+        if MOVE_MODE != "continuous":
+            return
+        d = self._hold_dir
+        st = self.state
+        if d is None or st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
+            return
+        if not self._try_move(d):
+            self._stop_autorepeat()
+            return
+        self._repeat_timer.start(HOLD_REPEAT_MS)
+
+    def _autorepeat_step(self) -> None:
+        d = self._hold_dir
+        if d is None or not self._try_move(d):
+            self._stop_autorepeat()
+
+    def _stop_autorepeat(self) -> None:
+        self._hold_timer.stop()
+        self._repeat_timer.stop()
+        self._hold_dir = None
 
     def _try_swap(self) -> None:
+        self._stop_autorepeat()
         st = self.state
         if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
             return
@@ -767,6 +812,7 @@ class GamePage(QWidget):
             )
 
     def _show_result(self, title: str, subtitle: str, body: str, mode: str) -> None:
+        self._stop_autorepeat()
         can_undo = bool(self.state is not None and self.state.can_undo)
         buttons: list[tuple] = []
         if can_undo:
@@ -797,6 +843,7 @@ class GamePage(QWidget):
     def _show_win_overlay(self, token: int, state_ref: GameState) -> None:
         if token != self._overlay_token or self.state is not state_ref or self.level is None:
             return
+        self._stop_autorepeat()
         st = self.state
         lvl = self.level
         moves_used = st.moves_used
@@ -852,6 +899,7 @@ class GamePage(QWidget):
     # Undo / restart / walls / pause / sound
     # ------------------------------------------------------------------
     def undo(self) -> None:
+        self._stop_autorepeat()
         st = self.state
         if st is None or not st.can_undo:
             self.audio.play("blocked")
@@ -891,6 +939,7 @@ class GamePage(QWidget):
         self.setFocus()
 
     def _show_pause(self) -> None:
+        self._stop_autorepeat()
         st = self.state
         lvl = self.level
         if st is None or lvl is None or st.status != STATUS_PLAYING:
@@ -936,11 +985,13 @@ class GamePage(QWidget):
             self.overlay._on_escape()
 
     def _go_levels(self) -> None:
+        self._stop_autorepeat()
         self._overlay_token += 1
         self.overlay.hide()
         self.levels_requested.emit()
 
     def _go_menu(self) -> None:
+        self._stop_autorepeat()
         self._overlay_token += 1
         self.overlay.hide()
         self.menu_requested.emit()
@@ -955,6 +1006,11 @@ class GamePage(QWidget):
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         self.setFocus()
+
+    def focusOutEvent(self, event):  # noqa: N802
+        self._stop_autorepeat()
+        self._held_keys.clear()
+        super().focusOutEvent(event)
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
@@ -996,7 +1052,22 @@ class GamePage(QWidget):
             event.accept()
             return
         if key in self.KEY_DIRS:
-            self._try_move(self.KEY_DIRS[key])
+            d = self.KEY_DIRS[key]
+            # Уже шло удержание (в фазе паузы или в фазе повтора) —
+            # смена направления должна стартовать повтор без новой паузы.
+            was_holding = self._hold_timer.isActive() or self._repeat_timer.isActive()
+            if key in self._held_keys:
+                self._held_keys.remove(key)
+            self._held_keys.append(key)
+            self._hold_dir = d
+            self._hold_timer.stop()
+            self._repeat_timer.stop()
+            moved = self._try_move(d)
+            if moved and MOVE_MODE == "continuous":
+                if was_holding:
+                    self._repeat_timer.start(HOLD_REPEAT_MS)
+                else:
+                    self._hold_timer.start(HOLD_DELAY_MS)
         elif key in (Qt.Key.Key_Space, Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
             self._try_swap()
         elif key in (Qt.Key.Key_Z, Qt.Key.Key_Backspace):
@@ -1009,3 +1080,38 @@ class GamePage(QWidget):
             super().keyPressEvent(event)
             return
         event.accept()
+
+    def keyReleaseEvent(self, event):  # noqa: N802
+        if not self.isVisible():
+            super().keyReleaseEvent(event)
+            return
+        # Qt шлёт release с isAutoRepeat=True между автоповторами —
+        # реагируем только на «настоящий» отпуск клавиши.
+        if event.isAutoRepeat():
+            event.accept()
+            return
+        key = event.key()
+        if key in self.KEY_DIRS:
+            if key not in self._held_keys:
+                # клавиша не была «зажатой» в нашей модели (например, после focusOut)
+                event.accept()
+                return
+            was_primary = (self._hold_dir == self.KEY_DIRS[key])
+            self._held_keys.remove(key)
+            if not was_primary:
+                # отпустили не текущее направление — то, что двигалось, продолжает двигаться
+                event.accept()
+                return
+            if self._held_keys:
+                # возвращаемся к той клавише, что была зажата раньше — сразу в повтор
+                new_dir = self.KEY_DIRS[self._held_keys[-1]]
+                self._hold_dir = new_dir
+                self._hold_timer.stop()
+                self._repeat_timer.stop()
+                if MOVE_MODE == "continuous":
+                    self._repeat_timer.start(HOLD_REPEAT_MS)
+            else:
+                self._stop_autorepeat()
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
