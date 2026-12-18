@@ -3,7 +3,8 @@
 Public API:
   * :class:`FogOfWar` — трекер разведанных клеток (bytearray).
   * :func:`render_fog` — рисует pixmap-маску: прозрачная на разведанных
-    клетках, ночное небо (синевато-чёрный + звёзды) на неразведанных.
+    клетках (с мягкой тенью у границы), ночное небо с облачной текстурой
+    и звёздами на неразведанных.
 
 Разведка — Чебышёв радиус 1 вокруг живого щита (3×3).  Разведанное
 остаётся навсегда в пределах уровня (monotonic).  Миникарта
@@ -12,10 +13,11 @@ Public API:
 
 from __future__ import annotations
 
+import math
 import random
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QRadialGradient
 
 from .engine import W, H
 
@@ -69,8 +71,11 @@ _CELL_CACHE: dict[
 
 
 def _cell_data(gx: int, gy: int):
-    """Вернуть (tint, stars) для клетки.  ``tint`` — вариация базового цвета,
-    ``stars`` — список (rel_x, rel_y, brightness, r, g, b).
+    """Вернуть (tint, stars) для клетки.
+
+    ``tint`` — вариация базового цвета (0..1), ``stars`` — список
+    (rel_x, rel_y, brightness, r, g, b).  Кэшируется: звёзды в клетке
+    не мигают и не переезжают между рендерами.
     """
     key = (gx, gy)
     data = _CELL_CACHE.get(key)
@@ -78,7 +83,7 @@ def _cell_data(gx: int, gy: int):
         return data
 
     rng = random.Random(gx * 1000003 + gy * 1000033)
-    tint = rng.random()          # 0..1 → вариация оттенка «неба»
+    tint = rng.random()
     n = 2 + rng.randint(0, 1)    # 2–3 звезды на клетку
     stars: list[tuple[float, float, float, int, int, int]] = []
     for _ in range(n):
@@ -98,10 +103,9 @@ def render_fog(side: float, dpr: float, revealed: bytes,
                width: int = W, height: int = H) -> QPixmap:
     """Нарисовать pixmap-маску тумана.
 
-    Прозрачная на разведанных клетках, на неразведанных — ночное небо
-    (синевато-чёрная подложка с вариацией оттенка по клетке + россыпь
-    мелких звёзд).  Вызывающий код обрезает по форме доски и блитит в
-    ``(bx, by)``.
+    Прозрачная на разведанных клетках (но с мягкой тенью у границы с
+    неразведанными — эффект «облако нависает»), на неразведанных —
+    облачная подложка: синевато-чёрный с крупной текстурой + звёзды.
     """
     px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
     px.setDevicePixelRatio(dpr)
@@ -113,6 +117,7 @@ def render_fog(side: float, dpr: float, revealed: bytes,
 
     cs = side / width
 
+    # ---- Pass 1: fog cells — облачная текстура + звёзды ----
     for gy in range(height):
         for gx in range(width):
             if revealed[gy * width + gx]:
@@ -121,23 +126,67 @@ def render_fog(side: float, dpr: float, revealed: bytes,
             x = gx * cs
             y = gy * cs
 
-            tint, stars = _cell_data(gx, gy)
+            # Крупная «облачная» текстура: 4 низкочастотных синуса дают
+            # пышную неоднородность.  tint ∈ [0, 1]:
+            #   0 = тёмная сердцевина облака
+            #   1 = более светлый «освещённый» край
+            cloud = (
+                math.sin(gx * 0.42 + 0.7)
+                + math.sin(gy * 0.51 + 2.3)
+                + math.sin((gx + gy) * 0.31 + 1.1)
+                + math.sin((gx - gy) * 0.37 + 0.5)
+            ) / 4.0
+            tint = cloud * 0.5 + 0.5
 
-            # Синевато-чёрная подложка.  Лёгкая вариация по клетке —
-            # «небо» не выглядит однотонным.
-            bg_r = int(4 + tint * 4)    # 4..8
-            bg_g = int(8 + tint * 6)    # 8..14
-            bg_b = int(18 + tint * 12)  # 18..30
-            p.fillRect(QRectF(x, y, cs + 0.5, cs + 0.5),
-                       QColor(bg_r, bg_g, bg_b))
+            r = int(3 + tint * 10)     # 3..13
+            g = int(6 + tint * 14)     # 6..20
+            b = int(15 + tint * 25)    # 15..40
 
-            # Звёзды — мелкие точки с переменной яркостью.
-            for sx_rel, sy_rel, bright, r, g, b in stars:
+            p.fillRect(QRectF(x, y, cs + 0.5, cs + 0.5), QColor(r, g, b))
+
+            # Звёзды: ярче на «освещённых» участках облака, тусклее в тени.
+            _, stars = _cell_data(gx, gy)
+            star_dim = 0.4 + 0.6 * tint
+            for sx_rel, sy_rel, bright, sr, sg, sb in stars:
                 sx = x + sx_rel * cs
                 sy = y + sy_rel * cs
-                sr = max(0.5, cs * 0.03)   # ~0.75 px на 25-пиксельной клетке
-                p.setBrush(QColor(r, g, b, int(bright * 255)))
-                p.drawEllipse(QPointF(sx, sy), sr, sr)
+                rad = max(0.5, cs * 0.03)
+                p.setBrush(QColor(sr, sg, sb, int(bright * 255 * star_dim)))
+                p.drawEllipse(QPointF(sx, sy), rad, rad)
+
+    # ---- Pass 2: drop shadow на разведанных клетках у границы с туманом ----
+    # Создаёт эффект «облако нависает над доской».  Для каждой разведанной
+    # клетки, соседней с туманом, рисуем мягкую радиальную тень, направленную
+    # внутрь разведанной клетки.
+    for gy in range(height):
+        for gx in range(width):
+            if not revealed[gy * width + gx]:
+                continue
+
+            x = gx * cs
+            y = gy * cs
+
+            for ddx, ddy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = gx + ddx, gy + ddy
+                if not (0 <= nx < width and 0 <= ny < height):
+                    continue
+                if revealed[ny * width + nx]:
+                    continue
+
+                # Центр тени — на границе клетки с туманом
+                edge_x = x + cs * 0.5 + ddx * cs * 0.5
+                edge_y = y + cs * 0.5 + ddy * cs * 0.5
+
+                gr = cs * 0.85
+                grad = QRadialGradient(QPointF(edge_x, edge_y), gr)
+                grad.setColorAt(0.0, QColor(2, 5, 14, 140))
+                grad.setColorAt(0.45, QColor(2, 5, 14, 70))
+                grad.setColorAt(1.0, QColor(2, 5, 14, 0))
+                p.setBrush(QBrush(grad))
+                p.save()
+                p.setClipRect(QRectF(x, y, cs, cs))
+                p.drawEllipse(QPointF(edge_x, edge_y), gr, gr)
+                p.restore()
 
     p.end()
     return px
