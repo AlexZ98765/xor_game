@@ -9,3 +9,4 @@ build/
 dist/
 *.spec
 /_tmp/
+/xorclone/_test_*.py

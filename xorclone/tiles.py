@@ -273,6 +273,13 @@ def _draw_switch_badge(p: QPainter) -> None:
 
 def _draw_fish(p: QPainter, t: float) -> None:
     wob = 0.6 * math.sin(t * 4.0)
+
+    # --- поворот: нос вниз ---
+    p.save()
+    p.translate(11.5, 12.0)   # центр иконки
+    p.rotate(-90)              # -90° → «влево» превращается в «вниз»
+    p.translate(-11.5, -12.0)
+
     _glow(p, 11.5, 12.0, 11.8, "#4d9bff", 0.28)
     tail = QPolygonF([
         QPointF(17.0, 12.0), QPointF(22.2 + wob, 7.3),
@@ -308,6 +315,8 @@ def _draw_fish(p: QPainter, t: float) -> None:
     p.setBrush(QColor("#0b1a3a"))
     p.drawEllipse(QPointF(6.55, 11.2), 0.72, 0.72)
 
+    p.restore()   # --- конец поворота ---
+
 
 def _draw_chicken(p: QPainter, t: float) -> None:
     bob = 0.35 * math.sin(t * 5.0)
@@ -326,6 +335,33 @@ def _draw_chicken(p: QPainter, t: float) -> None:
     p.setBrush(QColor("#ff5c7a"))
     for cx, cy, rr in ((8.2, 5.9, 1.35), (9.9, 5.0, 1.55), (11.6, 5.7, 1.3)):
         p.drawEllipse(QPointF(cx, cy), rr, rr)
+
+    # tail — small fan of two feathers on the back (drawn before body so
+    # the body covers their roots and they look attached)
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffb069", 0.95))
+    tail_up = QPainterPath()
+    tail_up.moveTo(18.4, 12.4)
+    tail_up.quadTo(20.4, 9.6, 22.8, 9.0)
+    tail_up.quadTo(21.2, 12.0, 19.4, 13.2)
+    tail_up.closeSubpath()
+    p.drawPath(tail_up)
+
+    p.setBrush(_c("#ff9648", 0.95))
+    tail_low = QPainterPath()
+    tail_low.moveTo(19.0, 13.8)
+    tail_low.quadTo(21.6, 12.8, 22.4, 13.6)
+    tail_low.quadTo(21.4, 15.2, 19.4, 15.2)
+    tail_low.closeSubpath()
+    p.drawPath(tail_low)
+
+    p.setBrush(_c("#ffa858", 0.95))
+    tail_mid = QPainterPath()
+    tail_mid.moveTo(18.8, 13.0)
+    tail_mid.quadTo(21.8, 11.4, 23.2, 11.4)
+    tail_mid.quadTo(21.2, 13.6, 19.2, 14.0)
+    tail_mid.closeSubpath()
+    p.drawPath(tail_mid)
 
     # body
     grad = QLinearGradient(0.0, 9.0, 0.0, 19.0)
