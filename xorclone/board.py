@@ -39,6 +39,7 @@ from .engine import (
     W,
     H,
 )
+from .fog import FogOfWar, render_fog
 
 AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
@@ -109,29 +110,62 @@ class BoardView(QWidget):
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
         self._animating_cells: set[tuple[int, int]] = set()
+        # Fog of war
+        self._fog = FogOfWar()
+        self._fog_pixmap: QPixmap | None = None
+        self._fog_key = None
 
+    # ------------------------------------------------------------------
+    # State / lifecycle
+    # ------------------------------------------------------------------
     def set_state(self, state: GameState | None, reset: bool = False) -> None:
         self.state = state
         if reset:
             self._effects.clear()
             self._animating_cells.clear()
         self._invalidate()
+        self._reveal_fog_around_players()
         self.update()
 
     def refresh(self) -> None:
         self._invalidate()
+        self._reveal_fog_around_players()
         self.update()
 
     def clear_effects(self) -> None:
         self._effects.clear()
         self._animating_cells.clear()
         self._invalidate()
+        self._reveal_fog_around_players()
+        self.update()
+
+    def reset_fog(self) -> None:
+        """Полный сброс разведанных клеток (старт уровня)."""
+        self._fog.reset()
+        self._fog_pixmap = None
+        self._fog_key = None
         self.update()
 
     def _invalidate(self) -> None:
         self._base = None
         self._base_key = None
         self._scan_dynamic()
+
+    def _reveal_fog_around_players(self) -> None:
+        """Разведать вокруг обоих живых щитов (Чебышёв радиус 1)."""
+        st = self.state
+        if st is None:
+            return
+        changed = False
+        for p in range(2):
+            if st.alive[p]:
+                pos = st.player_pos(p)
+                if pos is not None:
+                    if self._fog.reveal_around(pos[0], pos[1], 3):
+                        changed = True
+        if changed:
+            self._fog_pixmap = None
+            self._fog_key = None
 
     def _scan_dynamic(self) -> None:
         self._fields = []
@@ -185,6 +219,9 @@ class BoardView(QWidget):
                 self._animating_cells.add((e["fx"], e["fy"]))
                 self._animating_cells.add((e["tx"], e["ty"]))
 
+    # ------------------------------------------------------------------
+    # Events -> visual effects
+    # ------------------------------------------------------------------
     def notify_events(self, events: list[tuple],
                       moves_used: int | None = None) -> list[dict]:
         self._invalidate()
@@ -333,9 +370,36 @@ class BoardView(QWidget):
 
         if len(self._effects) > 40:
             self._effects = self._effects[-40:]
+
+        # Fog: разведать вокруг щитов после события хода.
+        self._reveal_fog_around_players()
+
         self.update()
         return slides
 
+    # ------------------------------------------------------------------
+    # Visibility helpers for effects
+    # ------------------------------------------------------------------
+    def _effect_visible(self, eff: dict) -> bool:
+        kind = eff["kind"]
+        if kind == "explosion":
+            if self._fog.is_revealed(eff.get("bx", -1), eff.get("by", -1)):
+                return True
+            for cell in eff.get("cells", ()):
+                if self._fog.is_revealed(cell[0], cell[1]):
+                    return True
+            return False
+        if kind == "slide":
+            if self._fog.is_revealed(eff.get("fx", -1), eff.get("fy", -1)):
+                return True
+            if self._fog.is_revealed(eff.get("tx", -1), eff.get("ty", -1)):
+                return True
+            return False
+        return self._fog.is_revealed(eff.get("x", -1), eff.get("y", -1))
+
+    # ------------------------------------------------------------------
+    # Geometry / caching
+    # ------------------------------------------------------------------
     def board_rect(self) -> QRectF:
         side = max(64.0, min(self.width(), self.height()) - 2.0 * self.PAD)
         x = (self.width() - side) / 2.0
@@ -410,6 +474,22 @@ class BoardView(QWidget):
         self._base_key = key
         return px
 
+    def _render_fog(self, side: float, dpr: float) -> QPixmap | None:
+        """Pixmap-маска тумана (None, если разведано всё)."""
+        revealed = self._fog.revealed_bytes()
+        if all(revealed):
+            return None
+        key = (round(side, 2), round(dpr, 3), revealed)
+        if self._fog_pixmap is not None and self._fog_key == key:
+            return self._fog_pixmap
+        px = render_fog(side, dpr, revealed)
+        self._fog_pixmap = px
+        self._fog_key = key
+        return px
+
+    # ------------------------------------------------------------------
+    # Painting
+    # ------------------------------------------------------------------
     def paintEvent(self, event):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.BG))
@@ -444,6 +524,7 @@ class BoardView(QWidget):
         def cell_xy(gx: int, gy: int) -> tuple[float, float]:
             return bx + gx * cs, by + gy * cs
 
+        # Animated terrain
         for gx, gy, ch in self._fields:
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, ch, t=t)
@@ -454,6 +535,12 @@ class BoardView(QWidget):
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
 
+        # Fog of war — поверх terrain и animated terrain.
+        fog_px = self._render_fog(side, dpr)
+        if fog_px is not None:
+            p.drawPixmap(QPointF(bx, by), fog_px)
+
+        # Shields (поверх тумана — они же и разведчики).
         positions = [st.player_pos(0), st.player_pos(1)]
         active_pos = positions[st.cur] if st.cur in (0, 1) else None
         for idx in (0, 1):
@@ -476,12 +563,15 @@ class BoardView(QWidget):
             tiles.draw_shield(p, st.cur, active=True, t=t)
             p.restore()
 
+        # Effects — только если «видимы» (якорь в разведанной клетке).
         for eff in self._effects:
             age = t - eff["t0"]
             if age < 0.0:
                 continue
             k = age / eff["dur"]
             if k > 1.25:
+                continue
+            if not self._effect_visible(eff):
                 continue
             self._paint_effect(p, eff, min(1.0, k), bx, by, cs)
         p.restore()

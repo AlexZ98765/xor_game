@@ -653,6 +653,7 @@ class GamePage(QWidget):
         self.state = GameState(self.level.rows)
         self._overlay_token += 1
         self.overlay.hide()
+        self.board.reset_fog()
         self.board.set_state(self.state, reset=True)
         self.lbl_title.setText(f"Уровень {level_number:02d}  ·  {self.level.title}")
         self._sync_header()
