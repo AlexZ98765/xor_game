@@ -39,7 +39,7 @@ from .engine import (
     W,
     H,
 )
-from .fog import FogOfWar, render_fog
+from .fog import FogOfWar, render_fog_main, render_fog_stars
 
 AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
@@ -57,7 +57,6 @@ def _ease_out(k: float) -> float:
 
 
 def _blend(c1: str | QColor, c2: str | QColor, t: float) -> QColor:
-    """Линейная интерполяция цвета: t=0 → c1, t=1 → c2."""
     a = QColor(c1)
     b = QColor(c2)
     t = max(0.0, min(1.0, t))
@@ -110,13 +109,13 @@ class BoardView(QWidget):
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
         self._animating_cells: set[tuple[int, int]] = set()
-        # Fog of war
+        # Fog of war — два независимых кэша (main + stars)
         self._fog = FogOfWar()
-        self._fog_pixmap: QPixmap | None = None
-        self._fog_key = None
+        self._fog_main_pixmap: QPixmap | None = None
+        self._fog_main_key = None
+        self._fog_stars_pixmap: QPixmap | None = None
+        self._fog_stars_key = None
 
-    # ------------------------------------------------------------------
-    # State / lifecycle
     # ------------------------------------------------------------------
     def set_state(self, state: GameState | None, reset: bool = False) -> None:
         self.state = state
@@ -140,10 +139,11 @@ class BoardView(QWidget):
         self.update()
 
     def reset_fog(self) -> None:
-        """Полный сброс разведанных клеток (старт уровня)."""
         self._fog.reset()
-        self._fog_pixmap = None
-        self._fog_key = None
+        self._fog_main_pixmap = None
+        self._fog_main_key = None
+        self._fog_stars_pixmap = None
+        self._fog_stars_key = None
         self.update()
 
     def _invalidate(self) -> None:
@@ -152,7 +152,6 @@ class BoardView(QWidget):
         self._scan_dynamic()
 
     def _reveal_fog_around_players(self) -> None:
-        """Разведать вокруг обоих живых щитов (Чебышёв радиус 1)."""
         st = self.state
         if st is None:
             return
@@ -161,11 +160,13 @@ class BoardView(QWidget):
             if st.alive[p]:
                 pos = st.player_pos(p)
                 if pos is not None:
-                    if self._fog.reveal_around(pos[0], pos[1], 3):
+                    if self._fog.reveal_around(pos[0], pos[1], 4):
                         changed = True
         if changed:
-            self._fog_pixmap = None
-            self._fog_key = None
+            self._fog_main_pixmap = None
+            self._fog_main_key = None
+            self._fog_stars_pixmap = None
+            self._fog_stars_key = None
 
     def _scan_dynamic(self) -> None:
         self._fields = []
@@ -219,8 +220,6 @@ class BoardView(QWidget):
                 self._animating_cells.add((e["fx"], e["fy"]))
                 self._animating_cells.add((e["tx"], e["ty"]))
 
-    # ------------------------------------------------------------------
-    # Events -> visual effects
     # ------------------------------------------------------------------
     def notify_events(self, events: list[tuple],
                       moves_used: int | None = None) -> list[dict]:
@@ -371,15 +370,10 @@ class BoardView(QWidget):
         if len(self._effects) > 40:
             self._effects = self._effects[-40:]
 
-        # Fog: разведать вокруг щитов после события хода.
         self._reveal_fog_around_players()
-
         self.update()
         return slides
 
-    # ------------------------------------------------------------------
-    # Visibility helpers for effects
-    # ------------------------------------------------------------------
     def _effect_visible(self, eff: dict) -> bool:
         kind = eff["kind"]
         if kind == "explosion":
@@ -397,8 +391,6 @@ class BoardView(QWidget):
             return False
         return self._fog.is_revealed(eff.get("x", -1), eff.get("y", -1))
 
-    # ------------------------------------------------------------------
-    # Geometry / caching
     # ------------------------------------------------------------------
     def board_rect(self) -> QRectF:
         side = max(64.0, min(self.width(), self.height()) - 2.0 * self.PAD)
@@ -474,21 +466,24 @@ class BoardView(QWidget):
         self._base_key = key
         return px
 
-    def _render_fog(self, side: float, dpr: float) -> QPixmap | None:
-        """Pixmap-маска тумана (None, если разведано всё)."""
+    def _render_fog(self, side: float, dpr: float) -> tuple[QPixmap | None, QPixmap | None]:
+        """Вернуть (main, stars). main кэшируется по reveal, stars — по reveal + t_bucket."""
         revealed = self._fog.revealed_bytes()
         if all(revealed):
-            return None
-        key = (round(side, 2), round(dpr, 3), revealed)
-        if self._fog_pixmap is not None and self._fog_key == key:
-            return self._fog_pixmap
-        px = render_fog(side, dpr, revealed)
-        self._fog_pixmap = px
-        self._fog_key = key
-        return px
+            return None, None
+        # main
+        main_key = (round(side, 2), round(dpr, 3), revealed)
+        if self._fog_main_pixmap is None or self._fog_main_key != main_key:
+            self._fog_main_pixmap = render_fog_main(side, dpr, revealed)
+            self._fog_main_key = main_key
+        # stars (0.25 s bucket — 4 Гц, плавно и дёшево)
+        t_bucket = int(self._time * 4) / 4
+        stars_key = (round(side, 2), round(dpr, 3), revealed, t_bucket)
+        if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
+            self._fog_stars_pixmap = render_fog_stars(side, dpr, revealed, t=self._time)
+            self._fog_stars_key = stars_key
+        return self._fog_main_pixmap, self._fog_stars_pixmap
 
-    # ------------------------------------------------------------------
-    # Painting
     # ------------------------------------------------------------------
     def paintEvent(self, event):
         p = QPainter(self)
@@ -535,12 +530,14 @@ class BoardView(QWidget):
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
 
-        # Fog of war — поверх terrain и animated terrain.
-        fog_px = self._render_fog(side, dpr)
-        if fog_px is not None:
-            p.drawPixmap(QPointF(bx, by), fog_px)
+        # Fog: main (clouds + shadows), then stars (twinkling).
+        fog_main, fog_stars = self._render_fog(side, dpr)
+        if fog_main is not None:
+            p.drawPixmap(QPointF(bx, by), fog_main)
+        if fog_stars is not None:
+            p.drawPixmap(QPointF(bx, by), fog_stars)
 
-        # Shields (поверх тумана — они же и разведчики).
+        # Shields (over fog — они разведчики).
         positions = [st.player_pos(0), st.player_pos(1)]
         active_pos = positions[st.cur] if st.cur in (0, 1) else None
         for idx in (0, 1):
@@ -563,7 +560,7 @@ class BoardView(QWidget):
             tiles.draw_shield(p, st.cur, active=True, t=t)
             p.restore()
 
-        # Effects — только если «видимы» (якорь в разведанной клетке).
+        # Effects — только видимые (якорь в разведанной клетке).
         for eff in self._effects:
             age = t - eff["t0"]
             if age < 0.0:
