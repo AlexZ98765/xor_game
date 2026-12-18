@@ -6,7 +6,7 @@ import math
 import random
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -76,14 +76,11 @@ class BoardView(QWidget):
     every animation tick.
     """
 
-    PAD = 8.0
-    # --- анимация «полёта» предметов ---
-    SLIDE_PER_CELL = 0.05   # сек на клетку полёта
-    SLIDE_MIN_DUR = 0.05    # минимум для одного шага
+    slide_ended = Signal()
 
-    # Тюнинг скорости
-    # SLIDE_PER_CELL = 0.16 → ~6.25 клеток/с. Хочешь медленнее — 0.25 (~4 клетки/с). Быстрее — 0.10 (~10 клеток/с).
-    # SLIDE_MIN_DUR = 0.16 — минимум для 1 клетки. Если одиночные сдвиги кажутся резкими, подними до 0.20–0.22.
+    PAD = 8.0
+    SLIDE_PER_CELL = 0.05
+    SLIDE_MIN_DUR = 0.05
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -168,11 +165,17 @@ class BoardView(QWidget):
         self._time += dt
         if self._effects:
             before = len(self._effects)
+            slides_before = sum(1 for e in self._effects if e["kind"] == "slide")
             self._effects = [e for e in self._effects
                              if self._time - e["t0"] <= e["dur"]]
             if len(self._effects) != before:
                 self._rebuild_animating_cells()
                 self._invalidate()
+                slides_after = sum(1 for e in self._effects if e["kind"] == "slide")
+                # один сигнал на каждый исчезнувший слайд — чтобы game.py
+                # мог корректно декрементить счётчик длинных слайдов
+                for _ in range(slides_before - slides_after):
+                    self.slide_ended.emit()
         self.update()
 
     def _rebuild_animating_cells(self) -> None:
@@ -185,7 +188,8 @@ class BoardView(QWidget):
     # ------------------------------------------------------------------
     # Events -> visual effects
     # ------------------------------------------------------------------
-    def notify_events(self, events: list[tuple], moves_used: int | None = None) -> None:
+    def notify_events(self, events: list[tuple],
+                      moves_used: int | None = None) -> list[dict]:
         self._invalidate()
         t0 = self._time
         for ev in events:
@@ -308,6 +312,7 @@ class BoardView(QWidget):
             slides.append(prev)
         for s in slides:
             dist = abs(s["tx"] - s["fx"]) + abs(s["ty"] - s["fy"])
+            s["dist"] = dist
             dur = max(self.SLIDE_MIN_DUR, dist * self.SLIDE_PER_CELL)
             self._effects.append({
                 "kind": "slide",
@@ -321,6 +326,7 @@ class BoardView(QWidget):
         if len(self._effects) > 40:
             self._effects = self._effects[-40:]
         self.update()
+        return slides
 
     # ------------------------------------------------------------------
     # Geometry / caching
@@ -388,7 +394,7 @@ class BoardView(QWidget):
                 base = gy * W
                 for gx in range(W):
                     if (gx, gy) in anim_lookup:
-                        continue  # объект рисуется отдельно в paintEvent
+                        continue
                     ch = ICON_TO_CHAR[grid[base + gx]]
                     if ch in (".", "g", "w", "G", "T", "A", "B", "?"):
                         continue
@@ -417,7 +423,6 @@ class BoardView(QWidget):
         bx, by = rect.x(), rect.y()
         t = self._time
 
-        # soft outer glow behind the board
         glow = QRadialGradient(rect.center(), side * 0.72)
         glow.setColorAt(0.0, QColor(62, 230, 255, 26))
         glow.setColorAt(0.62, QColor(77, 155, 255, 12))
@@ -437,7 +442,6 @@ class BoardView(QWidget):
         def cell_xy(gx: int, gy: int) -> tuple[float, float]:
             return bx + gx * cs, by + gy * cs
 
-        # --- animated terrain -------------------------------------------
         for gx, gy, ch in self._fields:
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, ch, t=t)
@@ -448,7 +452,6 @@ class BoardView(QWidget):
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
 
-        # --- shields (inactive first, active on top) ---------------------
         positions = [st.player_pos(0), st.player_pos(1)]
         active_pos = positions[st.cur] if st.cur in (0, 1) else None
         for idx in (0, 1):
@@ -471,7 +474,6 @@ class BoardView(QWidget):
             tiles.draw_shield(p, st.cur, active=True, t=t)
             p.restore()
 
-        # --- transient effects (включая slide-полёт предметов) ----------
         for eff in self._effects:
             age = t - eff["t0"]
             if age < 0.0:
@@ -482,7 +484,6 @@ class BoardView(QWidget):
             self._paint_effect(p, eff, min(1.0, k), bx, by, cs)
         p.restore()
 
-        # crisp glass frame
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(_c("#5c7cd0", 0.42), 1.4))
         p.drawRoundedRect(rect.adjusted(0.7, 0.7, -0.7, -0.7), side * 0.024, side * 0.024)

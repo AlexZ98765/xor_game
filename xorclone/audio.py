@@ -1,27 +1,36 @@
 """Synthesised sound effects.
 
-No audio assets ship with the project: every effect is computed with numpy and
-written once as a small 16-bit mono WAV into the user data directory, then
-played through ``QSoundEffect``.  If the multimedia backend is unavailable
-(headless machines, offscreen tests) the engine silently becomes a no-op.
+Backend: QAudioSink (push mode) + потоковый PCM-микшер (int32).
+
+``QAudioSink.start()`` без аргументов возвращает QIODevice — пишем в него,
+Qt сам тянет данные нативным audio-потоком (без Python, без GIL).
+Отдельный producer-поток наполняет этот QIODevice чанками из ``_Mixer``.
+
+Дополнительно: ``sys.setswitchinterval(0.001)`` — GIL переключается каждые
+1 мс (вместо дефолтных 5).  Максимальная пауза audio-потока → 1 мс.
 """
 
 from __future__ import annotations
 
 import math
+import sys
+import threading
+import time
 import wave
 from pathlib import Path
 
 import numpy as np
 
+from PySide6.QtCore import QIODevice
+
 from .storage import default_data_dir
 
 SR = 44100
-CACHE_TAG = "v1"
+CACHE_TAG = "v3"
 
 VOLUMES = {
-    "move": 0.02,  # 0.32
-    "blocked": 0.08,  # 0.38
+    "move": 0.02,
+    "blocked": 0.08,
     "swap": 0.42,
     "collect": 0.48,
     "map": 0.48,
@@ -32,6 +41,8 @@ VOLUMES = {
     "win": 0.52,
     "fail": 0.46,
     "click": 0.32,
+    "slide": 0.04,
+    "impact": 0.05,
 }
 
 # Equal-tempered note helpers (Hz)
@@ -117,7 +128,6 @@ def _mix(dur: float, parts: list[tuple[float, np.ndarray]]) -> np.ndarray:
     peak = float(np.max(np.abs(buf)))
     if peak > 0.94:
         buf *= 0.94 / peak
-    # tiny fade at both ends to avoid clicks
     nf = max(1, min(len(buf) // 4, int(0.008 * SR)))
     buf[:nf] *= np.linspace(0.0, 1.0, nf)
     buf[-nf:] *= np.linspace(1.0, 0.0, nf)
@@ -128,9 +138,9 @@ def _mix(dur: float, parts: list[tuple[float, np.ndarray]]) -> np.ndarray:
 # Individual effects
 # ---------------------------------------------------------------------------
 def _sfx_move() -> np.ndarray:
-    return _mix(0.085, [
-        (0.0, _note(240, 0.07, "sine", 0.30, glide_to=150, release=0.05)),
-        (0.0, _noise(0.075, 0.32, 0.35, 0.06, 30.0, seed=11)),
+    return _mix(0.045, [
+        (0.0, _note(240, 0.038, "sine", 0.30, glide_to=150, release=0.028)),
+        (0.0, _noise(0.040, 0.32, 0.35, 0.06, 40.0, seed=11)),
     ])
 
 
@@ -227,6 +237,21 @@ def _sfx_click() -> np.ndarray:
     ])
 
 
+def _sfx_slide() -> np.ndarray:
+    return _mix(0.24, [
+        (0.0, _noise(0.22, 0.32, 0.55, 0.10, 7.0, seed=51, attack=0.04)),
+        (0.0, _note(170, 0.20, "sine", 0.12, glide_to=130,
+                    attack=0.05, release=0.14)),
+    ])
+
+
+def _sfx_impact() -> np.ndarray:
+    return _mix(0.13, [
+        (0.0, _note(120, 0.11, "sine", 0.32, glide_to=82, release=0.08)),
+        (0.0, _noise(0.065, 0.18, 0.14, 0.03, 32.0, seed=52)),
+    ])
+
+
 GENERATORS = {
     "move": _sfx_move,
     "blocked": _sfx_blocked,
@@ -240,6 +265,8 @@ GENERATORS = {
     "win": _sfx_win,
     "fail": _sfx_fail,
     "click": _sfx_click,
+    "slide": _sfx_slide,
+    "impact": _sfx_impact,
 }
 
 
@@ -256,7 +283,6 @@ def _write_wav(path: Path, samples: np.ndarray) -> None:
 
 
 def ensure_sounds(directory: str | Path | None = None) -> dict[str, Path]:
-    """Generate (once) all effect WAVs and return ``name -> path``."""
     out_dir = Path(directory) if directory is not None else default_data_dir() / "sounds"
     out_dir.mkdir(parents=True, exist_ok=True)
     out: dict[str, Path] = {}
@@ -268,44 +294,230 @@ def ensure_sounds(directory: str | Path | None = None) -> dict[str, Path]:
     return out
 
 
+def _load_samples(path: Path) -> np.ndarray:
+    with wave.open(str(path), "rb") as wf:
+        n = wf.getnframes()
+        raw = wf.readframes(n)
+    return np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32767.0
+
+
+class _Mixer:
+    """Потокобезопасный микшер активных звуков (int32)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._active: list[tuple[np.ndarray, int]] = []
+
+    def add(self, samples_i32: np.ndarray) -> None:
+        with self._lock:
+            self._active.append((samples_i32, 0))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._active.clear()
+
+    def mix(self, n: int) -> bytes:
+        if n <= 0:
+            return b""
+        with self._lock:
+            active = self._active
+            self._active = []
+        if not active:
+            return b"\x00" * (n * 2)
+        out = np.zeros(n, dtype=np.int32)
+        new_active: list[tuple[np.ndarray, int]] = []
+        for samples_i32, offset in active:
+            length = len(samples_i32)
+            end = min(length, offset + n)
+            if end > offset:
+                take = end - offset
+                out[:take] += samples_i32[offset:end]
+            new_offset = offset + n
+            if new_offset < length:
+                new_active.append((samples_i32, new_offset))
+        if new_active:
+            with self._lock:
+                self._active.extend(new_active)
+        np.clip(out, -32768, 32767, out=out)
+        return out.astype("<i2").tobytes()
+
+
+class _PcmStream(QIODevice):
+    """QIODevice, отдающий сэмплы из микшера (pull-mode fallback)."""
+
+    def __init__(self, mixer: _Mixer) -> None:
+        super().__init__()
+        self._mixer = mixer
+
+    def isSequential(self) -> bool:
+        return True
+
+    def bytesAvailable(self) -> int:
+        return 4096 + super().bytesAvailable()
+
+    def readData(self, maxlen: int) -> bytes:
+        return self._mixer.mix(int(maxlen) // 2)
+
+    def writeData(self, data: bytes) -> int:
+        return -1
+
+
 class SoundEngine:
-    """Small wrapper around a pool of QSoundEffect instances."""
+    """Звуковой движок на QAudioSink (push) + потоковый int32-микшер."""
+
+    # Размер буфера QAudioSink в байтах.  1024 = 11.6 мс, 2048 = 23 мс.
+    BUFFER_BYTES = 1024
+    # Сколько сэмплов микширует producer за итерацию (11.6 мс при 44.1 кГц).
+    CHUNK_SAMPLES = 512
 
     def __init__(self, enabled: bool = True):
         self.enabled = bool(enabled)
-        self._effects: dict = {}
+        self._samples_i32: dict[str, np.ndarray] = {}
+        self._mixer = _Mixer()
+        self._sink = None
+        self._sink_io = None
+        self._pull_io = None
+        self._push_mode = False
+        self._producer_stop: threading.Event | None = None
+        self._producer: threading.Thread | None = None
+        self._ready = False
         self._failed = False
+        self._use_qsound_fallback = False
+        self._qeffects: dict = {}
+        if self.enabled:
+            # 1 мс GIL switch → audio thread реже ждёт (def 5 мс).
+            try:
+                if sys.getswitchinterval() > 0.001:
+                    sys.setswitchinterval(0.001)
+            except Exception:
+                pass
+            if self._init_sink():
+                threading.Thread(
+                    target=self._load_samples_bg, name="XORSoundLoad", daemon=True
+                ).start()
+            else:
+                self._use_qsound_fallback = True
+                self._init_qsound_fallback()
+                self._ready = not self._failed
+
+    def preload(self) -> None:
+        if self.enabled and not self._ready and not self._failed and not self._use_qsound_fallback:
+            self._load_samples_bg()
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
+        if not enabled:
+            self._mixer.clear()
 
-    def _ensure(self) -> None:
-        if self._effects or self._failed:
-            return
+    def _init_sink(self) -> bool:
+        try:
+            from PySide6.QtMultimedia import (
+                QAudioFormat, QAudioSink, QMediaDevices,
+            )
+        except Exception:
+            return False
+        try:
+            device = QMediaDevices.defaultAudioOutput()
+            if device.isNull():
+                return False
+            fmt = QAudioFormat()
+            fmt.setSampleRate(SR)
+            fmt.setChannelCount(1)
+            fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+            if not device.isFormatSupported(fmt):
+                return False
+            self._sink = QAudioSink(device, fmt)
+            self._sink.setBufferSize(self.BUFFER_BYTES)
+            # Попытка push-mode: start() без аргументов возвращает QIODevice.
+            try:
+                io = self._sink.start()
+                if io is not None and isinstance(io, QIODevice):
+                    self._sink_io = io
+                    self._push_mode = True
+                    self._producer_stop = threading.Event()
+                    self._producer = threading.Thread(
+                        target=self._producer_loop, name="XORSoundProducer", daemon=True
+                    )
+                    self._producer.start()
+                    return True
+            except Exception:
+                pass
+            # Fallback: pull-mode.
+            self._pull_io = _PcmStream(self._mixer)
+            self._pull_io.open(QIODevice.OpenModeFlag.ReadOnly)
+            self._sink.start(self._pull_io)
+            self._push_mode = False
+            return True
+        except Exception:
+            self._sink = None
+            self._sink_io = None
+            self._pull_io = None
+            return False
+
+    def _producer_loop(self) -> None:
+        chunk_samples = self.CHUNK_SAMPLES
+        chunk_bytes = chunk_samples * 2
+        pending = b""
+        while self._producer_stop is not None and not self._producer_stop.is_set():
+            if not pending:
+                if not self._ready or self._failed:
+                    pending = b"\x00" * chunk_bytes
+                else:
+                    pending = self._mixer.mix(chunk_samples)
+            try:
+                n = self._sink_io.write(pending)
+            except Exception:
+                break
+            if n < 0:
+                time.sleep(0.005)
+                continue
+            if n == 0:
+                # Буфер полон — ждём, пока audio-поток дренирует.
+                time.sleep(0.002)
+                continue
+            pending = pending[n:]
+            if not pending:
+                # Чанк записан — микро-пауза, чтобы дать GIL другим потокам.
+                time.sleep(0.0005)
+
+    def _init_qsound_fallback(self) -> None:
         try:
             from PySide6.QtCore import QUrl
             from PySide6.QtMultimedia import QSoundEffect
-        except Exception:
-            self._failed = True
-            return
-        try:
             paths = ensure_sounds()
             for name, path in paths.items():
                 eff = QSoundEffect()
                 eff.setSource(QUrl.fromLocalFile(str(path)))
                 eff.setVolume(VOLUMES.get(name, 0.45))
-                self._effects[name] = eff
+                self._qeffects[name] = eff
         except Exception:
-            self._effects.clear()
+            self._failed = True
+
+    def _load_samples_bg(self) -> None:
+        try:
+            paths = ensure_sounds()
+            loaded: dict[str, np.ndarray] = {}
+            for name, path in paths.items():
+                raw = _load_samples(path)
+                vol = VOLUMES.get(name, 0.45)
+                scaled = np.clip(raw * vol * 32767.0, -32768, 32767).astype(np.int32)
+                loaded[name] = scaled
+            self._samples_i32 = loaded
+            self._ready = True
+        except Exception:
             self._failed = True
 
     def play(self, name: str) -> None:
-        if not self.enabled:
+        if not self.enabled or self._failed or not self._ready:
             return
-        try:
-            self._ensure()
-            eff = self._effects.get(name)
+        if self._use_qsound_fallback:
+            eff = self._qeffects.get(name)
             if eff is not None:
-                eff.play()
-        except Exception:
-            self._failed = True
+                try:
+                    eff.play()
+                except Exception:
+                    pass
+            return
+        samples_i32 = self._samples_i32.get(name)
+        if samples_i32 is not None:
+            self._mixer.add(samples_i32)

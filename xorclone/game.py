@@ -29,7 +29,11 @@ from . import theme, tiles
 from .audio import SoundEngine
 from .board import BoardView
 from .engine import (
+    CHICKEN,
+    DOLL,
     DOWN,
+    FISH,
+    H_BOMB,
     ICON_TO_CHAR,
     LEFT,
     PLAYER0,
@@ -40,6 +44,7 @@ from .engine import (
     STATUS_PLAYING,
     STATUS_WON,
     UP,
+    V_BOMB,
     GameState,
 )
 from .maps import FINAL_WORD, LEVEL_COUNT, Level
@@ -50,9 +55,6 @@ AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
 ROUND_CAP = Qt.PenCapStyle.RoundCap
 
-# --- Режим движения ---------------------------------------------------------
-# "single"     — каждое нажатие = ровно один шаг (старое поведение)
-# "continuous" — при удержании клавиши после паузы щит едет до препятствия
 MOVE_MODE = "continuous"
 HOLD_DELAY_MS = 280
 HOLD_REPEAT_MS = 55
@@ -159,14 +161,12 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
                 p.fillRect(QRectF(x + inset, y + inset, cell - 2 * inset, cell - 2 * inset),
                            QColor(col))
 
-    # faint quadrant cross
     p.setPen(QPen(_c("#9ab4ff", 0.13), 1.0))
     cx = rect.x() + rect.width() / 2.0
     cy = rect.y() + rect.height() / 2.0
     p.drawLine(QPointF(cx, rect.top()), QPointF(cx, rect.bottom()))
     p.drawLine(QPointF(rect.left(), cy), QPointF(rect.right(), cy))
 
-    # hidden quadrants: frosted hatch with a question mark
     half_w = rect.width() / 2.0
     half_h = rect.height() / 2.0
     quad_rects = [
@@ -199,7 +199,6 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
         p.drawRect(qr)
     p.restore()
 
-    # frame
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(QPen(_c("#4965a8", 0.75), 1.2))
     p.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), 12.0, 12.0)
@@ -209,8 +208,6 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
 # Sidebar cards
 # ---------------------------------------------------------------------------
 class ShieldCard(QWidget):
-    """Shows both shields; clicking the reserve shield swaps to it."""
-
     swap_requested = Signal()
 
     HEADER = 26.0
@@ -296,7 +293,6 @@ class ShieldCard(QWidget):
                 p.setPen(QPen(_c("#ff5c7a", 0.22), 1.0))
             p.drawPath(path)
 
-            # shield icon
             size = min(48.0, zr.height() - 14.0)
             ix = zr.x() + 10.0
             iy = zr.center().y() - size / 2.0
@@ -332,8 +328,6 @@ class ShieldCard(QWidget):
 
 
 class RadarCard(QWidget):
-    """Masks counter, map-piece pips and the fog-of-war minimap."""
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(164)
@@ -473,6 +467,8 @@ class GamePage(QWidget):
         Qt.Key.Key_S: DOWN,
     }
 
+    SLIDE_ICONS = (FISH, CHICKEN, H_BOMB, V_BOMB, DOLL)
+
     def __init__(self, levels: list[Level], save: SaveData, audio: SoundEngine, parent=None):
         super().__init__(parent)
         self.levels = levels
@@ -488,7 +484,6 @@ class GamePage(QWidget):
         root.setContentsMargins(22, 14, 22, 18)
         root.setSpacing(14)
 
-        # --- header -----------------------------------------------------
         header = QHBoxLayout()
         header.setSpacing(12)
         self.btn_back = QPushButton("‹  Уровни")
@@ -513,6 +508,18 @@ class GamePage(QWidget):
         header.addLayout(title_col)
         header.addStretch(1)
 
+        self.lbl_save = QLabel("")
+        self.lbl_save.setStyleSheet(
+            f"color: {theme.CYAN}; "
+            f"background: rgba(62,230,255,0.10); "
+            f"border: 1px solid rgba(62,230,255,0.35); "
+            f"border-radius: 11px; "
+            f"padding: 5px 12px; "
+            f"font-size: 11px; font-weight: 700; letter-spacing: 0.5px;"
+        )
+        self.lbl_save.setVisible(False)
+        header.addWidget(self.lbl_save)
+
         self.btn_sound = QPushButton("")
         self.btn_sound.setProperty("kind", "ghost")
         self.btn_sound.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -530,10 +537,10 @@ class GamePage(QWidget):
         header.addWidget(self.btn_help)
         root.addLayout(header)
 
-        # --- content: board + sidebar -----------------------------------
         content = QHBoxLayout()
         content.setSpacing(18)
         self.board = BoardView()
+        self.board.slide_ended.connect(self._on_slide_ended)
         content.addWidget(self.board, 1)
 
         sidebar = QWidget()
@@ -605,7 +612,6 @@ class GamePage(QWidget):
         self._sync_sound_button()
         self._sync_wall_button()
 
-        # --- удержание клавиш (continuous-режим) -----------------------
         self._held_keys: list[int] = []
         self._hold_dir: int | None = None
         self._hold_timer = QTimer(self)
@@ -614,8 +620,9 @@ class GamePage(QWidget):
         self._repeat_timer = QTimer(self)
         self._repeat_timer.timeout.connect(self._autorepeat_step)
 
-    # ------------------------------------------------------------------
-    # Widget factories
+        self._quicksave: tuple[int, GameState] | None = None
+        self._long_slides_pending = 0
+
     # ------------------------------------------------------------------
     def _make_button(self, text: str, kind: str, tooltip: str, w: int | None,
                      h: int, handler) -> QPushButton:
@@ -633,11 +640,10 @@ class GamePage(QWidget):
         return btn
 
     # ------------------------------------------------------------------
-    # Level lifecycle
-    # ------------------------------------------------------------------
     def start_level(self, level_number: int) -> None:
         self._stop_autorepeat()
         self._held_keys.clear()
+        self._long_slides_pending = 0
         level_number = max(1, min(LEVEL_COUNT, int(level_number)))
         self.level = self.levels[level_number - 1]
         self.state = GameState(self.level.rows)
@@ -665,8 +671,6 @@ class GamePage(QWidget):
         return time.monotonic()
 
     # ------------------------------------------------------------------
-    # HUD sync
-    # ------------------------------------------------------------------
     def update_hud(self) -> None:
         st = self.state
         self.shield_card.set_state(st)
@@ -691,8 +695,15 @@ class GamePage(QWidget):
         on = bool(self.save.settings.get("sound", True))
         self.btn_sound.setText("♪  Звук: вкл" if on else "♪  Звук: выкл")
 
-    # ------------------------------------------------------------------
-    # Actions
+    def _sync_save_badge(self) -> None:
+        qs = self._quicksave
+        if qs is None:
+            self.lbl_save.setVisible(False)
+            return
+        lvl_num = qs[0]
+        self.lbl_save.setText(f"● СОХРАНЕНО · УР. {lvl_num:02d} · F9")
+        self.lbl_save.setVisible(True)
+
     # ------------------------------------------------------------------
     def _try_move(self, direction: int) -> bool:
         st = self.state
@@ -702,14 +713,63 @@ class GamePage(QWidget):
         st.do_move(direction)
         events = list(st.events)
         moved = st.moves_used > before
-        self.board.notify_events(events)
-        self._play_events(events, moved, status=st.status)
+        slides = self.board.notify_events(events)
+        self._play_action_sounds(events, slides, moved)
         self.update_hud()
         self.setFocus()
         self._after_action()
-        # Возвращаем True только если щит реально сдвинулся и игра жива —
-        # это критерий для продолжения автоповтора.
         return moved and st.status == STATUS_PLAYING
+
+    # --- звуки одного действия: ровно ОДИН звук по приоритету ----------
+    def _play_action_sounds(self, events: list[tuple],
+                            slides: list[dict], moved: bool) -> None:
+        """Звуки одного действия.
+
+        Микшер (QAudioSink) поддерживает наложение — можно играть всё
+        релевантное.  Для длинных слайдов ``slide`` играет сразу, ``impact``
+        прилетит позже через ``_on_slide_ended``.  Для коротких — ``slide``
+        и ``impact`` синхронно (точно в момент визуала).
+        """
+        names = [e[0] for e in events]
+        if "explode" in names:
+            self.audio.play("explode")
+            return
+        if "death" in names:
+            self.audio.play("death")
+            return
+        if "teleport" in names:
+            self.audio.play("teleport")
+            return
+        if "toggle" in names:
+            self.audio.play("toggle")
+            return
+        for e in events:
+            if e[0] == "collect":
+                self.audio.play("map" if e[1] == "map" else "collect")
+                break
+
+        if slides:
+            self.audio.play("slide")
+            for s in slides:
+                dist = s.get("dist", 1)
+                if dist <= 1:
+                    self.audio.play("impact")
+                else:
+                    self._long_slides_pending += 1
+
+        if moved:
+            self.audio.play("move")
+        elif not slides:
+            self.audio.play("blocked")
+
+    def _on_slide_ended(self) -> None:
+        """Длинный слайд доехал — тихий «тук» столкновения."""
+        st = self.state
+        if st is None or st.status != STATUS_PLAYING:
+            return
+        if self._long_slides_pending > 0:
+            self._long_slides_pending -= 1
+            self.audio.play("impact")
 
     # --- автоповтор при удержании клавиши ------------------------------
     def _begin_autorepeat(self) -> None:
@@ -753,34 +813,7 @@ class GamePage(QWidget):
             self.shake_hint()
         self.setFocus()
 
-    def _play_events(self, events: list[tuple], moved: bool, status: str = "") -> None:
-        names = [e[0] for e in events]
-        played = False
-        if "explode" in names:
-            self.audio.play("explode")
-            played = True
-        if "death" in names:
-            self.audio.play("death")
-            played = True
-        if "teleport" in names:
-            self.audio.play("teleport")
-            played = True
-        if "toggle" in names:
-            self.audio.play("toggle")
-            played = True
-        for e in events:
-            if e[0] == "collect":
-                self.audio.play("map" if e[1] == "map" else "collect")
-                played = True
-                break
-        if not played:
-            if moved:
-                self.audio.play("move")
-            else:
-                self.audio.play("blocked")
-
     def shake_hint(self) -> None:
-        """Tiny visual cue for an ignored action (nothing to do right now)."""
         self.board.update()
 
     def _after_action(self) -> None:
@@ -813,6 +846,7 @@ class GamePage(QWidget):
 
     def _show_result(self, title: str, subtitle: str, body: str, mode: str) -> None:
         self._stop_autorepeat()
+        self._long_slides_pending = 0
         can_undo = bool(self.state is not None and self.state.can_undo)
         buttons: list[tuple] = []
         if can_undo:
@@ -825,7 +859,39 @@ class GamePage(QWidget):
         self.overlay.present(title, subtitle, body, buttons, mode=mode, accent=theme.RED)
 
     # ------------------------------------------------------------------
-    # Win flow
+    def quick_save(self) -> None:
+        st = self.state
+        lvl = self.level
+        if st is None or lvl is None or st.status != STATUS_PLAYING:
+            self.audio.play("blocked")
+            return
+        self._quicksave = (lvl.number, st.clone())
+        self.audio.play("click")
+        self._sync_save_badge()
+
+    def quick_load(self) -> None:
+        self._stop_autorepeat()
+        self._held_keys.clear()
+        self._long_slides_pending = 0
+        if self._quicksave is None:
+            self.audio.play("blocked")
+            return
+        saved_level, saved_state = self._quicksave
+        if self.level is None or self.level.number != saved_level:
+            self.level = self.levels[saved_level - 1]
+            self.lbl_title.setText(
+                f"Уровень {saved_level:02d}  ·  {self.level.title}"
+            )
+            self._sync_header()
+        self._overlay_token += 1
+        self.overlay.hide()
+        self.state = saved_state.clone()
+        self.board.set_state(self.state, reset=True)
+        self.audio.play("click")
+        self.update_hud()
+        self._sync_save_badge()
+        self.setFocus()
+
     # ------------------------------------------------------------------
     def _handle_win(self) -> None:
         st = self.state
@@ -844,6 +910,7 @@ class GamePage(QWidget):
         if token != self._overlay_token or self.state is not state_ref or self.level is None:
             return
         self._stop_autorepeat()
+        self._long_slides_pending = 0
         st = self.state
         lvl = self.level
         moves_used = st.moves_used
@@ -896,10 +963,9 @@ class GamePage(QWidget):
             self._dismiss_overlay()
 
     # ------------------------------------------------------------------
-    # Undo / restart / walls / pause / sound
-    # ------------------------------------------------------------------
     def undo(self) -> None:
         self._stop_autorepeat()
+        self._long_slides_pending = 0
         st = self.state
         if st is None or not st.can_undo:
             self.audio.play("blocked")
@@ -951,6 +1017,7 @@ class GamePage(QWidget):
             f"<b style='color:{theme.TEXT}'>Отменить ход:</b> Z / Backspace<br>"
             f"<b style='color:{theme.TEXT}'>Заново:</b> R &nbsp;·&nbsp; "
             f"<b style='color:{theme.TEXT}'>Стены (призрак / твёрдые):</b> V<br>"
+            f"<b style='color:{theme.TEXT}'>Быстрое сохр./загр.:</b> F5 / F9<br>"
             f"<b style='color:{theme.TEXT}'>Цель:</b> собрать все маски и дойти до выхода."
             f"</div>"
         )
@@ -997,8 +1064,6 @@ class GamePage(QWidget):
         self.menu_requested.emit()
 
     # ------------------------------------------------------------------
-    # Qt events
-    # ------------------------------------------------------------------
     def resizeEvent(self, event):  # noqa: N802
         self.overlay.setGeometry(self.rect())
         super().resizeEvent(event)
@@ -1015,7 +1080,6 @@ class GamePage(QWidget):
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.BG))
-        # faint ambient glow behind the header
         g = QRadialGradient(QPointF(self.width() * 0.15, 0.0), self.width() * 0.6)
         g.setColorAt(0.0, QColor(62, 230, 255, 22))
         g.setColorAt(0.5, QColor(77, 155, 255, 8))
@@ -1053,8 +1117,6 @@ class GamePage(QWidget):
             return
         if key in self.KEY_DIRS:
             d = self.KEY_DIRS[key]
-            # Уже шло удержание (в фазе паузы или в фазе повтора) —
-            # смена направления должна стартовать повтор без новой паузы.
             was_holding = self._hold_timer.isActive() or self._repeat_timer.isActive()
             if key in self._held_keys:
                 self._held_keys.remove(key)
@@ -1076,6 +1138,10 @@ class GamePage(QWidget):
             self.restart()
         elif key == Qt.Key.Key_V:
             self.toggle_walls()
+        elif key == Qt.Key.Key_F5:
+            self.quick_save()
+        elif key == Qt.Key.Key_F9:
+            self.quick_load()
         else:
             super().keyPressEvent(event)
             return
@@ -1085,25 +1151,20 @@ class GamePage(QWidget):
         if not self.isVisible():
             super().keyReleaseEvent(event)
             return
-        # Qt шлёт release с isAutoRepeat=True между автоповторами —
-        # реагируем только на «настоящий» отпуск клавиши.
         if event.isAutoRepeat():
             event.accept()
             return
         key = event.key()
         if key in self.KEY_DIRS:
             if key not in self._held_keys:
-                # клавиша не была «зажатой» в нашей модели (например, после focusOut)
                 event.accept()
                 return
             was_primary = (self._hold_dir == self.KEY_DIRS[key])
             self._held_keys.remove(key)
             if not was_primary:
-                # отпустили не текущее направление — то, что двигалось, продолжает двигаться
                 event.accept()
                 return
             if self._held_keys:
-                # возвращаемся к той клавише, что была зажата раньше — сразу в повтор
                 new_dir = self.KEY_DIRS[self._held_keys[-1]]
                 self._hold_dir = new_dir
                 self._hold_timer.stop()
