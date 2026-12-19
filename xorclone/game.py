@@ -597,10 +597,14 @@ class GamePage(QWidget):
         self.btn_walls = self._make_button("Стены: призрак", "ghost",
                                            "Переключить вид стен (V)", None, 54,
                                            self.toggle_walls)
+        self.btn_zoom = self._make_button("⛶  Зум: выкл", "ghost",
+                                          "Приблизить карту — окно 8×8 вокруг активного щита (X)",
+                                          None, 54, self.toggle_zoom)
         right_col.addWidget(self.btn_restart)
         right_col.addWidget(self.btn_undo)
-        # right_col.addWidget(self.btn_walls)
-        right_col.addWidget(QLabel())
+        right_col.addWidget(self.btn_zoom)
+        right_col.addWidget(self.btn_walls)
+        self.btn_walls.setVisible(False)
         controls.addLayout(right_col)
         side.addLayout(controls)
 
@@ -617,6 +621,7 @@ class GamePage(QWidget):
         self.overlay.setGeometry(self.rect())
         self._sync_sound_button()
         self._sync_wall_button()
+        self._sync_zoom_button()
 
         self._held_keys: list[int] = []
         self._hold_dir: int | None = None
@@ -654,11 +659,13 @@ class GamePage(QWidget):
         self._overlay_token += 1
         self.overlay.hide()
         self.board.reset_fog()
+        self.board.set_zoomed(False)
         self.board.set_state(self.state, reset=True)
         self.lbl_title.setText(f"Уровень {level_number:02d}  ·  {self.level.title}")
         self._sync_header()
         self._sync_sound_button()
         self._sync_wall_button()
+        self._sync_zoom_button()
         self.update_hud()
         self.setFocus()
 
@@ -683,6 +690,7 @@ class GamePage(QWidget):
         playing = bool(st is not None and st.status == STATUS_PLAYING)
         self.btn_undo.setEnabled(bool(st is not None and st.can_undo))
         self._sync_wall_button()
+        self._sync_zoom_button()
         for b in (self.btn_up, self.btn_down, self.btn_left, self.btn_right, self.btn_swap):
             b.setEnabled(playing)
 
@@ -698,6 +706,14 @@ class GamePage(QWidget):
     def _sync_sound_button(self) -> None:
         on = bool(self.save.settings.get("sound", True))
         self.btn_sound.setText("♪  Звук: вкл" if on else "♪  Звук: выкл")
+
+    def _sync_zoom_button(self) -> None:
+        on = bool(self.board is not None and self.board.zoomed())
+        self.btn_zoom.setText("⛶  Зум: вкл" if on else "⛶  Зум: выкл")
+        self.btn_zoom.setToolTip(
+            "Вернуть полный вид карты (X)" if on else
+            "Приблизить карту — окно 8×8 вокруг активного щита (X)"
+        )
 
     def _sync_save_badge(self) -> None:
         qs = self._quicksave
@@ -988,6 +1004,13 @@ class GamePage(QWidget):
         self._sync_wall_button()
         self.setFocus()
 
+    def toggle_zoom(self) -> None:
+        self._stop_autorepeat()
+        self.board.set_zoomed(not self.board.zoomed())
+        self._sync_zoom_button()
+        self.board.update()
+        self.setFocus()
+
     def _toggle_sound(self) -> None:
         enabled = not bool(self.save.settings.get("sound", True))
         self.save.set_sound(enabled)
@@ -1009,7 +1032,7 @@ class GamePage(QWidget):
             f"<b style='color:{theme.TEXT}'>Сменить щит:</b> Пробел / Tab &nbsp;·&nbsp; "
             f"<b style='color:{theme.TEXT}'>Отменить ход:</b> Z / Backspace<br>"
             f"<b style='color:{theme.TEXT}'>Заново:</b> R &nbsp;·&nbsp; "
-            f"<b style='color:{theme.TEXT}'>Стены (призрак / твёрдые):</b> V<br>"
+            f"<b style='color:{theme.TEXT}'>Зум 8×8:</b> X<br>"
             f"<b style='color:{theme.TEXT}'>Быстрое сохр./загр.:</b> F5 / F9<br>"
             f"<b style='color:{theme.TEXT}'>Цель:</b> собрать все маски и дойти до выхода."
             f"</div>"
@@ -1128,8 +1151,8 @@ class GamePage(QWidget):
             self.undo()
         elif key == Qt.Key.Key_R:
             self.restart()
-        # elif key == Qt.Key.Key_V:
-        #     self.toggle_walls()
+        elif key == Qt.Key.Key_X:
+            self.toggle_zoom()
         elif key == Qt.Key.Key_F5:
             self.quick_save()
         elif key == Qt.Key.Key_F9:

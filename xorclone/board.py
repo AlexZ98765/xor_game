@@ -89,6 +89,9 @@ class BoardView(QWidget):
     SLIDE_PER_CELL = 0.05
     SLIDE_MIN_DUR = 0.05
 
+    ZOOM_CELLS = 8          # окно 8×8 клеток в zoom-режиме
+    ZOOM_MARGIN = 1         # щит отстоит от края окна минимум на столько клеток
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(420, 420)
@@ -109,13 +112,97 @@ class BoardView(QWidget):
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
         self._animating_cells: set[tuple[int, int]] = set()
-        # Fog of war — два независимых кэша (main + stars)
+        # Fog of war
         self._fog = FogOfWar()
         self._fog_main_pixmap: QPixmap | None = None
         self._fog_main_key = None
         self._fog_stars_pixmap: QPixmap | None = None
         self._fog_stars_key = None
+        # Zoom
+        self._zoomed = False
+        self._cam_x = 0
+        self._cam_y = 0
 
+    # ------------------------------------------------------------------
+    # Zoom controls (public)
+    # ------------------------------------------------------------------
+    def zoomed(self) -> bool:
+        return self._zoomed
+
+    def set_zoomed(self, on: bool) -> None:
+        on = bool(on)
+        if on == self._zoomed:
+            return
+        self._zoomed = on
+        self._invalidate()
+        self._fog_main_pixmap = None
+        self._fog_main_key = None
+        self._fog_stars_pixmap = None
+        self._fog_stars_key = None
+        self._center_camera_on_active()
+        self.update()
+
+    def _center_camera_on_active(self) -> None:
+        st = self.state
+        if st is None or not self._zoomed:
+            self._cam_x = 0
+            self._cam_y = 0
+            return
+        pos = st.player_pos(st.cur)
+        if pos is None:
+            for p in (0, 1):
+                if st.alive[p]:
+                    pos = st.player_pos(p)
+                    if pos is not None:
+                        break
+        if pos is None:
+            self._cam_x = 0
+            self._cam_y = 0
+            return
+        px, py = pos
+        win = self.ZOOM_CELLS
+        m = self.ZOOM_MARGIN
+        cx = px - win // 2
+        cy = py - win // 2
+        cx = max(0, min(W - win, cx))
+        cy = max(0, min(H - win, cy))
+        if px - cx < m:
+            cx = max(0, px - m)
+        if px - cx > win - 1 - m:
+            cx = min(W - win, px - (win - 1 - m))
+        if py - cy < m:
+            cy = max(0, py - m)
+        if py - cy > win - 1 - m:
+            cy = min(H - win, py - (win - 1 - m))
+        cx = max(0, min(W - win, cx))
+        cy = max(0, min(H - win, cy))
+        self._cam_x = cx
+        self._cam_y = cy
+
+    def _update_camera(self) -> bool:
+        if not self._zoomed:
+            if self._cam_x or self._cam_y:
+                self._cam_x = 0
+                self._cam_y = 0
+                return True
+            return False
+        old = (self._cam_x, self._cam_y)
+        self._center_camera_on_active()
+        return (self._cam_x, self._cam_y) != old
+
+    def _in_view(self, gx: int, gy: int) -> bool:
+        if not self._zoomed:
+            return True
+        return (self._cam_x <= gx < self._cam_x + self.ZOOM_CELLS
+                and self._cam_y <= gy < self._cam_y + self.ZOOM_CELLS)
+
+    def _cell_size(self, side: float) -> float:
+        if self._zoomed:
+            return side / self.ZOOM_CELLS
+        return side / W
+
+    # ------------------------------------------------------------------
+    # State / lifecycle
     # ------------------------------------------------------------------
     def set_state(self, state: GameState | None, reset: bool = False) -> None:
         self.state = state
@@ -124,11 +211,13 @@ class BoardView(QWidget):
             self._animating_cells.clear()
         self._invalidate()
         self._reveal_fog_around_players()
+        self._update_camera()
         self.update()
 
     def refresh(self) -> None:
         self._invalidate()
         self._reveal_fog_around_players()
+        self._update_camera()
         self.update()
 
     def clear_effects(self) -> None:
@@ -136,6 +225,7 @@ class BoardView(QWidget):
         self._animating_cells.clear()
         self._invalidate()
         self._reveal_fog_around_players()
+        self._update_camera()
         self.update()
 
     def reset_fog(self) -> None:
@@ -160,7 +250,7 @@ class BoardView(QWidget):
             if st.alive[p]:
                 pos = st.player_pos(p)
                 if pos is not None:
-                    if self._fog.reveal_around(pos[0], pos[1], 3):  # set radius
+                    if self._fog.reveal_around(pos[0], pos[1], 3):
                         changed = True
         if changed:
             self._fog_main_pixmap = None
@@ -371,6 +461,7 @@ class BoardView(QWidget):
             self._effects = self._effects[-40:]
 
         self._reveal_fog_around_players()
+        self._update_camera()
         self.update()
         return slides
 
@@ -403,80 +494,74 @@ class BoardView(QWidget):
         path.addRoundedRect(rect, radius, radius)
         return path
 
-    def _render_floor(self, side: float, dpr: float) -> QPixmap:
-        key = (round(side, 2), round(dpr, 3))
-        if self._floor is not None and self._floor_key == key:
-            return self._floor
-        px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
-        px.setDevicePixelRatio(dpr)
-        px.fill(Qt.GlobalColor.transparent)
-        p = QPainter(px)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        radius = side * 0.024
-        path = self._rounded_path(QRectF(0, 0, side, side), radius)
-        p.setClipPath(path)
-        bg = QLinearGradient(0, 0, side, side)
-        bg.setColorAt(0.0, QColor("#091120"))
-        bg.setColorAt(0.5, QColor("#070d1a"))
-        bg.setColorAt(1.0, QColor("#050913"))
-        p.fillRect(QRectF(0, 0, side, side), QBrush(bg))
-        cs = side / W
-        for gy in range(H):
-            for gx in range(W):
-                tiles.draw_floor_cell(p, gx * cs, gy * cs, cs, gx, gy)
-        p.end()
-        self._floor = px
-        self._floor_key = key
-        return px
-
     def _render_base(self, side: float, dpr: float) -> QPixmap:
         st = self.state
         grid_bytes = bytes(st.grid) if st is not None else b""
         wall_vis = st.wall_vis if st is not None else True
         exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
         anim = frozenset(self._animating_cells)
-        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, anim)
+        cam = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
+        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, anim, cam)
         if self._base is not None and self._base_key == key:
             return self._base
-        floor = self._render_floor(side, dpr)
-        px = QPixmap(floor.size())
+
+        px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
         px.setDevicePixelRatio(dpr)
         px.fill(Qt.GlobalColor.transparent)
         p = QPainter(px)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         radius = side * 0.024
         p.setClipPath(self._rounded_path(QRectF(0, 0, side, side), radius))
-        p.drawPixmap(0, 0, floor)
+
+        bg = QLinearGradient(0, 0, side, side)
+        bg.setColorAt(0.0, QColor("#091120"))
+        bg.setColorAt(0.5, QColor("#070d1a"))
+        bg.setColorAt(1.0, QColor("#050913"))
+        p.fillRect(QRectF(0, 0, side, side), QBrush(bg))
+
+        cs = self._cell_size(side)
+        if self._zoomed:
+            x0, y0 = self._cam_x, self._cam_y
+            x1 = min(W, x0 + self.ZOOM_CELLS)
+            y1 = min(H, y0 + self.ZOOM_CELLS)
+        else:
+            x0, y0, x1, y1 = 0, 0, W, H
+
+        for gy in range(y0, y1):
+            for gx in range(x0, x1):
+                tx = (gx - x0) * cs
+                ty = (gy - y0) * cs
+                tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
+
         if st is not None:
-            cs = side / W
             grid = st.grid
             anim_lookup = self._animating_cells
-            for gy in range(H):
+            for gy in range(y0, y1):
                 base = gy * W
-                for gx in range(W):
+                for gx in range(x0, x1):
                     if (gx, gy) in anim_lookup:
                         continue
                     ch = ICON_TO_CHAR[grid[base + gx]]
                     if ch in (".", "g", "w", "G", "T", "A", "B", "?"):
                         continue
-                    tiles.draw_tile(p, gx * cs, gy * cs, cs, ch, t=0.0,
+                    tx = (gx - x0) * cs
+                    ty = (gy - y0) * cs
+                    tiles.draw_tile(p, tx, ty, cs, ch, t=0.0,
                                     wall_vis=wall_vis, exit_open=exit_open)
         p.end()
         self._base = px
         self._base_key = key
         return px
 
+    # ------------------------------------------------------------------
     def _render_fog(self, side: float, dpr: float) -> tuple[QPixmap | None, QPixmap | None]:
-        """Вернуть (main, stars). main кэшируется по reveal, stars — по reveal + t_bucket."""
         revealed = self._fog.revealed_bytes()
         if all(revealed):
             return None, None
-        # main
         main_key = (round(side, 2), round(dpr, 3), revealed)
         if self._fog_main_pixmap is None or self._fog_main_key != main_key:
             self._fog_main_pixmap = render_fog_main(side, dpr, revealed)
             self._fog_main_key = main_key
-        # stars (0.25 s bucket — 4 Гц, плавно и дёшево)
         t_bucket = int(self._time * 4) / 4
         stars_key = (round(side, 2), round(dpr, 3), revealed, t_bucket)
         if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
@@ -484,6 +569,8 @@ class BoardView(QWidget):
             self._fog_stars_key = stars_key
         return self._fog_main_pixmap, self._fog_stars_pixmap
 
+    # ------------------------------------------------------------------
+    # Painting
     # ------------------------------------------------------------------
     def paintEvent(self, event):
         p = QPainter(self)
@@ -495,10 +582,10 @@ class BoardView(QWidget):
             return
         rect = self.board_rect()
         side = rect.width()
-        cs = side / W
         dpr = self.devicePixelRatioF()
         bx, by = rect.x(), rect.y()
         t = self._time
+        cs = self._cell_size(side)
 
         glow = QRadialGradient(rect.center(), side * 0.72)
         glow.setColorAt(0.0, QColor(62, 230, 255, 26))
@@ -515,34 +602,57 @@ class BoardView(QWidget):
         p.drawPixmap(QPointF(bx, by), base)
 
         exit_open = st.masks_collected >= st.mask_total
+        cam_x = self._cam_x if self._zoomed else 0
+        cam_y = self._cam_y if self._zoomed else 0
 
         def cell_xy(gx: int, gy: int) -> tuple[float, float]:
-            return bx + gx * cs, by + gy * cs
+            return bx + (gx - cam_x) * cs, by + (gy - cam_y) * cs
 
         # Animated terrain
         for gx, gy, ch in self._fields:
+            if self._zoomed and not self._in_view(gx, gy):
+                continue
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, ch, t=t)
         for gx, gy in self._teleports:
+            if self._zoomed and not self._in_view(gx, gy):
+                continue
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, "T", t=t)
         for gx, gy in self._exits:
+            if self._zoomed and not self._in_view(gx, gy):
+                continue
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
 
-        # Fog: main (clouds + shadows), then stars (twinkling).
+        # Fog of war — не масштабируется.  В zoom берём кусок pixmap'а
+        # и растягиваем на весь rect.
         fog_main, fog_stars = self._render_fog(side, dpr)
-        if fog_main is not None:
-            p.drawPixmap(QPointF(bx, by), fog_main)
-        if fog_stars is not None:
-            p.drawPixmap(QPointF(bx, by), fog_stars)
+        if self._zoomed:
+            cs_small = side / W
+            src = QRectF(self._cam_x * cs_small,
+                         self._cam_y * cs_small,
+                         self.ZOOM_CELLS * cs_small,
+                         self.ZOOM_CELLS * cs_small)
+            dst = QRectF(bx, by, side, side)
+            if fog_main is not None:
+                p.drawPixmap(dst, fog_main, src)
+            if fog_stars is not None:
+                p.drawPixmap(dst, fog_stars, src)
+        else:
+            if fog_main is not None:
+                p.drawPixmap(QPointF(bx, by), fog_main)
+            if fog_stars is not None:
+                p.drawPixmap(QPointF(bx, by), fog_stars)
 
-        # Shields (over fog — они разведчики).
+        # Shields
         positions = [st.player_pos(0), st.player_pos(1)]
         active_pos = positions[st.cur] if st.cur in (0, 1) else None
         for idx in (0, 1):
             pos = positions[idx]
             if pos is None or idx == st.cur:
+                continue
+            if self._zoomed and not self._in_view(*pos):
                 continue
             x, y = cell_xy(*pos)
             p.save()
@@ -551,7 +661,7 @@ class BoardView(QWidget):
             p.translate(-12.0, -12.0)
             tiles.draw_shield(p, idx, active=False, t=t)
             p.restore()
-        if active_pos is not None:
+        if active_pos is not None and (not self._zoomed or self._in_view(*active_pos)):
             x, y = cell_xy(*active_pos)
             p.save()
             p.translate(x + cs / 2.0, y + cs / 2.0)
@@ -560,7 +670,7 @@ class BoardView(QWidget):
             tiles.draw_shield(p, st.cur, active=True, t=t)
             p.restore()
 
-        # Effects — только видимые (якорь в разведанной клетке).
+        # Effects
         for eff in self._effects:
             age = t - eff["t0"]
             if age < 0.0:
@@ -570,7 +680,7 @@ class BoardView(QWidget):
                 continue
             if not self._effect_visible(eff):
                 continue
-            self._paint_effect(p, eff, min(1.0, k), bx, by, cs)
+            self._paint_effect(p, eff, min(1.0, k), bx, by, cs, cam_x, cam_y)
         p.restore()
 
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -581,12 +691,20 @@ class BoardView(QWidget):
         p.end()
 
     def _paint_effect(self, p: QPainter, eff: dict, k: float,
-                      bx: float, by: float, cs: float) -> None:
+                      bx: float, by: float, cs: float,
+                      cam_x: int = 0, cam_y: int = 0) -> None:
+        # cell -> экран: bx + (gx - cam_x) * cs
+        def sx(gx: float) -> float:
+            return bx + (gx - cam_x) * cs
+
+        def sy(gy: float) -> float:
+            return by + (gy - cam_y) * cs
+
         kind = eff["kind"]
         fade = max(0.0, 1.0 - k)
         if kind == "ring":
-            cx = bx + (eff["x"] + 0.5) * cs
-            cy = by + (eff["y"] + 0.5) * cs
+            cx = sx(eff["x"] + 0.5)
+            cy = sy(eff["y"] + 0.5)
             radius = cs * (0.25 + eff["max_cells"] * _ease_out(k))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c(eff["color"], 0.85 * fade), max(1.4, cs * eff.get("width", 0.1)),
@@ -596,8 +714,8 @@ class BoardView(QWidget):
 
         if kind == "burst":
             scale = eff.get("scale", 1.0)
-            cx = bx + (eff["x"] + 0.5) * cs
-            cy = by + (eff["y"] + 0.5) * cs
+            cx = sx(eff["x"] + 0.5)
+            cy = sy(eff["y"] + 0.5)
             radius = cs * (0.2 + 1.15 * _ease_out(k)) * scale
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c(eff["color"], 0.75 * fade), max(1.2, cs * 0.085),
@@ -634,10 +752,10 @@ class BoardView(QWidget):
             return
 
         if kind == "beam":
-            cx = bx + (eff["x"] + 0.5) * cs
-            cy = by + (eff["y"] + 0.5) * cs
+            cx = sx(eff["x"] + 0.5)
+            cy = sy(eff["y"] + 0.5)
             width = cs * 0.34 * (0.45 + 0.55 * fade)
-            top = by + eff["y"] * cs
+            top = sy(eff["y"])
             gr = QLinearGradient(0.0, top, 0.0, top + cs)
             col = eff["color"]
             gr.setColorAt(0.0, _c(col, 0.0))
@@ -666,8 +784,8 @@ class BoardView(QWidget):
         if kind == "explosion":
             cells = eff["cells"]
             has_mask = eff.get("has_mask", False)
-            bcx = bx + (eff["bx"] + 0.5) * cs
-            bcy = by + (eff["by"] + 0.5) * cs
+            bcx = sx(eff["bx"] + 0.5)
+            bcy = sy(eff["by"] + 0.5)
             shock = cs * (0.5 + 3.0 * _ease_out(k))
             if has_mask:
                 t_red = max(0.0, min(1.0, (k - 0.15) / 0.85))
@@ -687,8 +805,8 @@ class BoardView(QWidget):
             p.setPen(QPen(_c(col_shock, 0.55 * fade * fade), max(1.2, cs * 0.10)))
             p.drawEllipse(QPointF(bcx, bcy), shock, shock)
             for gx, gy in cells:
-                cx = bx + (gx + 0.5) * cs
-                cy = by + (gy + 0.5) * cs
+                cx = sx(gx + 0.5)
+                cy = sy(gy + 0.5)
                 eo = _ease_out(k)
                 rad = cs * (0.45 + 1.15 * eo)
                 a = fade ** 0.8
@@ -720,8 +838,8 @@ class BoardView(QWidget):
             eo = _ease_out(k)
             x = eff["fx"] + (eff["tx"] - eff["fx"]) * eo
             y = eff["fy"] + (eff["ty"] - eff["fy"]) * eo
-            cx = bx + x * cs
-            cy = by + y * cs
+            cx = sx(x)
+            cy = sy(y)
             ch = ICON_TO_CHAR.get(eff["icon"], ".")
             tiles.draw_tile(p, cx, cy, cs, ch, t=self._time,
                             wall_vis=True, exit_open=False)
