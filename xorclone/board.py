@@ -95,7 +95,9 @@ class BoardView(QWidget):
         self.setMinimumSize(420, 420)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.state: GameState | None = None
-        # Два слоя вместо одного _base
+        # Кэш отдельных тайлов (с правильным DPR)
+        self._tile_cache: dict[tuple, QPixmap] = {}
+        # Два слоя
         self._floor_layer: QPixmap | None = None
         self._floor_layer_key = None
         self._tiles_layer: QPixmap | None = None
@@ -250,6 +252,7 @@ class BoardView(QWidget):
         self.update()
 
     def _invalidate(self) -> None:
+        self._tile_cache.clear()
         self._floor_layer = None
         self._floor_layer_key = None
         self._tiles_layer = None
@@ -514,7 +517,56 @@ class BoardView(QWidget):
         return path
 
     # ------------------------------------------------------------------
-    # ДВА СЛОЯ ВМЕСТО ОДНОГО _base (с прямой отрисовкой для качества)
+    # КЭШ ОТДЕЛЬНЫХ ТАЙЛОВ С ПРАВИЛЬНЫМ DPR
+    # ------------------------------------------------------------------
+    def _get_cached_tile(self, ch: str, cs: float, dpr: float, t: float,
+                         wall_vis: bool, exit_open: bool) -> QPixmap:
+        """Кэширует тайл в QPixmap с правильным DPR для HiDPI."""
+        t_bucket = int(t / self.ANIM_CACHE_INTERVAL) if ch in ("g", "w", "T", "G") else 0
+        key = (ch, round(cs, 2), round(dpr, 3), t_bucket, wall_vis, exit_open)
+
+        if key in self._tile_cache:
+            return self._tile_cache[key]
+
+        # Создаём pixmap с правильным DPR
+        px_size = int(round(cs * dpr))
+        px = QPixmap(px_size, px_size)
+        px.setDevicePixelRatio(dpr)
+        px.fill(Qt.GlobalColor.transparent)
+
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Рисуем в логических координатах 0, 0, cs, cs
+        tiles.draw_tile(p, 0, 0, cs, ch, t=t, wall_vis=wall_vis, exit_open=exit_open)
+        p.end()
+
+        self._tile_cache[key] = px
+        return px
+
+    def _get_cached_floor(self, gx: int, gy: int, cs: float, dpr: float) -> QPixmap:
+        """Кэширует пол в QPixmap с правильным DPR."""
+        key = ("floor", gx, gy, round(cs, 2), round(dpr, 3))
+
+        if key in self._tile_cache:
+            return self._tile_cache[key]
+
+        # Создаём pixmap с правильным DPR
+        px_size = int(round(cs * dpr))
+        px = QPixmap(px_size, px_size)
+        px.setDevicePixelRatio(dpr)
+        px.fill(Qt.GlobalColor.transparent)
+
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Рисуем в логических координатах 0, 0, cs, cs
+        tiles.draw_floor_cell(p, 0, 0, cs, gx, gy)
+        p.end()
+
+        self._tile_cache[key] = px
+        return px
+
+    # ------------------------------------------------------------------
+    # ДВА СЛОЯ ВМЕСТО ОДНОГО _base
     # ------------------------------------------------------------------
     def _render_floor_layer(self, side: float, dpr: float) -> QPixmap:
         """Рендерит только пол — кэшируется до изменения размера/зума."""
@@ -549,7 +601,9 @@ class BoardView(QWidget):
             for gx in range(x0, x1):
                 tx = (gx - x0) * cs
                 ty = (gy - y0) * cs
-                tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
+                floor_tile = self._get_cached_floor(gx, gy, cs, dpr)
+                # Используем QPointF для точного позиционирования (без сглаживания)
+                p.drawPixmap(QPointF(tx, ty), floor_tile)
 
         p.end()
         self._floor_layer = px
@@ -593,8 +647,8 @@ class BoardView(QWidget):
                         continue
                     tx = (gx - x0) * cs
                     ty = (gy - y0) * cs
-                    tiles.draw_tile(p, tx, ty, cs, ch, t=0.0,
-                                    wall_vis=wall_vis, exit_open=exit_open)
+                    tile = self._get_cached_tile(ch, cs, dpr, 0.0, wall_vis, exit_open)
+                    p.drawPixmap(QPointF(tx, ty), tile)
         p.end()
         self._tiles_layer = px
         self._tiles_layer_key = key
@@ -662,19 +716,22 @@ class BoardView(QWidget):
                 continue
             x = (gx - cam_x) * cs
             y = (gy - cam_y) * cs
-            tiles.draw_tile(p, x, y, cs, ch, t=t)
+            tile = self._get_cached_tile(ch, cs, dpr, t, True, exit_open)
+            p.drawPixmap(QPointF(x, y), tile)
         for gx, gy in self._teleports:
             if self._zoomed and not self._in_view(gx, gy):
                 continue
             x = (gx - cam_x) * cs
             y = (gy - cam_y) * cs
-            tiles.draw_tile(p, x, y, cs, "T", t=t)
+            tile = self._get_cached_tile("T", cs, dpr, t, True, exit_open)
+            p.drawPixmap(QPointF(x, y), tile)
         for gx, gy in self._exits:
             if self._zoomed and not self._in_view(gx, gy):
                 continue
             x = (gx - cam_x) * cs
             y = (gy - cam_y) * cs
-            tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
+            tile = self._get_cached_tile("G", cs, dpr, t, True, exit_open)
+            p.drawPixmap(QPointF(x, y), tile)
 
         p.end()
         self._anim_cache = px
