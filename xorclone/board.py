@@ -44,17 +44,14 @@ from .fog import FogOfWar, render_fog_main, render_fog_stars
 AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
 
-
 def _c(color: str | QColor, alpha: float = 1.0) -> QColor:
     c = QColor(color)
     c.setAlphaF(max(0.0, min(1.0, alpha)))
     return c
 
-
 def _ease_out(k: float) -> float:
     k = max(0.0, min(1.0, k))
     return 1.0 - (1.0 - k) ** 2.4
-
 
 def _blend(c1: str | QColor, c2: str | QColor, t: float) -> QColor:
     a = QColor(c1)
@@ -66,7 +63,6 @@ def _blend(c1: str | QColor, c2: str | QColor, t: float) -> QColor:
         int(a.blue() + (b.blue() - a.blue()) * t),
         int(a.alpha() + (b.alpha() - a.alpha()) * t),
     )
-
 
 def _particles(seed: int, n: int, speed_lo: float, speed_hi: float,
                size_lo: float, size_hi: float, colors: list[str]):
@@ -80,7 +76,6 @@ def _particles(seed: int, n: int, speed_lo: float, speed_hi: float,
             colors[rng.randrange(len(colors))],
         ))
     return out
-
 
 class BoardView(QWidget):
     slide_ended = Signal()
@@ -558,15 +553,39 @@ class BoardView(QWidget):
         revealed = self._fog.revealed_bytes()
         if all(revealed):
             return None, None
-        main_key = (round(side, 2), round(dpr, 3), revealed)
-        if self._fog_main_pixmap is None or self._fog_main_key != main_key:
-            self._fog_main_pixmap = render_fog_main(side, dpr, revealed)
-            self._fog_main_key = main_key
-        t_bucket = int(self._time * 4) / 4
-        stars_key = (round(side, 2), round(dpr, 3), revealed, t_bucket)
-        if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
-            self._fog_stars_pixmap = render_fog_stars(side, dpr, revealed, t=self._time)
-            self._fog_stars_key = stars_key
+
+        if self._zoomed:
+            # Генерируем туман только для видимой области в правильном масштабе
+            cam_x, cam_y = self._cam_x, self._cam_y
+            w, h = self.ZOOM_CELLS, self.ZOOM_CELLS
+
+            slice_bytes = bytearray()
+            for gy in range(cam_y, cam_y + h):
+                start_idx = gy * W + cam_x
+                slice_bytes.extend(revealed[start_idx : start_idx + w])
+            slice_revealed = bytes(slice_bytes)
+
+            main_key = (round(side, 2), round(dpr, 3), slice_revealed, "zoom")
+            if self._fog_main_pixmap is None or self._fog_main_key != main_key:
+                self._fog_main_pixmap = render_fog_main(side, dpr, slice_revealed, width=w, height=h)
+                self._fog_main_key = main_key
+
+            t_bucket = int(self._time * 4) / 4
+            stars_key = (round(side, 2), round(dpr, 3), slice_revealed, t_bucket, "zoom")
+            if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
+                self._fog_stars_pixmap = render_fog_stars(side, dpr, slice_revealed, t=self._time, width=w, height=h)
+                self._fog_stars_key = stars_key
+        else:
+            main_key = (round(side, 2), round(dpr, 3), revealed)
+            if self._fog_main_pixmap is None or self._fog_main_key != main_key:
+                self._fog_main_pixmap = render_fog_main(side, dpr, revealed)
+                self._fog_main_key = main_key
+            t_bucket = int(self._time * 4) / 4
+            stars_key = (round(side, 2), round(dpr, 3), revealed, t_bucket)
+            if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
+                self._fog_stars_pixmap = render_fog_stars(side, dpr, revealed, t=self._time)
+                self._fog_stars_key = stars_key
+
         return self._fog_main_pixmap, self._fog_stars_pixmap
 
     # ------------------------------------------------------------------
@@ -625,25 +644,13 @@ class BoardView(QWidget):
             x, y = cell_xy(gx, gy)
             tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
 
-        # Fog of war — не масштабируется.  В zoom берём кусок pixmap'а
-        # и растягиваем на весь rect.
+        # Fog of war — теперь рендерится в корректном масштабе,
+        # поэтому просто рисуется поверх без искажающих преобразований
         fog_main, fog_stars = self._render_fog(side, dpr)
-        if self._zoomed:
-            cs_small = side / W
-            src = QRectF(self._cam_x * cs_small,
-                         self._cam_y * cs_small,
-                         self.ZOOM_CELLS * cs_small,
-                         self.ZOOM_CELLS * cs_small)
-            dst = QRectF(bx, by, side, side)
-            if fog_main is not None:
-                p.drawPixmap(dst, fog_main, src)
-            if fog_stars is not None:
-                p.drawPixmap(dst, fog_stars, src)
-        else:
-            if fog_main is not None:
-                p.drawPixmap(QPointF(bx, by), fog_main)
-            if fog_stars is not None:
-                p.drawPixmap(QPointF(bx, by), fog_stars)
+        if fog_main is not None:
+            p.drawPixmap(QPointF(bx, by), fog_main)
+        if fog_stars is not None:
+            p.drawPixmap(QPointF(bx, by), fog_stars)
 
         # Shields
         positions = [st.player_pos(0), st.player_pos(1)]
