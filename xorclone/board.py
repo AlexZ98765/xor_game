@@ -84,18 +84,24 @@ class BoardView(QWidget):
     SLIDE_PER_CELL = 0.05
     SLIDE_MIN_DUR = 0.05
 
-    ZOOM_CELLS = 8          # окно 8×8 клеток в zoom-режиме
-    ZOOM_MARGIN = 1         # щит отстоит от края окна минимум на столько клеток
+    ZOOM_CELLS = 8
+    ZOOM_MARGIN = 1
+
+    ANIM_CACHE_INTERVAL = 0.1  # 100мс = 10 FPS для анимированных объектов
+    FOG_CACHE_INTERVAL = 9999.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(420, 420)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.state: GameState | None = None
-        self._base: QPixmap | None = None
-        self._base_key = None
-        self._floor: QPixmap | None = None
-        self._floor_key = None
+        # Кэш отдельных тайлов
+        self._tile_cache: dict[tuple, QPixmap] = {}
+        # Два слоя
+        self._floor_layer: QPixmap | None = None
+        self._floor_layer_key = None
+        self._tiles_layer: QPixmap | None = None
+        self._tiles_layer_key = None
         self._fields: list[tuple[int, int, str]] = []
         self._teleports: list[tuple[int, int]] = []
         self._exits: list[tuple[int, int]] = []
@@ -117,6 +123,12 @@ class BoardView(QWidget):
         self._zoomed = False
         self._cam_x = 0
         self._cam_y = 0
+        # Anim cache
+        self._anim_cache: QPixmap | None = None
+        self._anim_cache_key = None
+        # Shield cache
+        self._shield_cache: QPixmap | None = None
+        self._shield_cache_key = None
 
     # ------------------------------------------------------------------
     # Zoom controls (public)
@@ -134,6 +146,10 @@ class BoardView(QWidget):
         self._fog_main_key = None
         self._fog_stars_pixmap = None
         self._fog_stars_key = None
+        self._anim_cache = None
+        self._anim_cache_key = None
+        self._shield_cache = None
+        self._shield_cache_key = None
         self._center_camera_on_active()
         self.update()
 
@@ -229,11 +245,21 @@ class BoardView(QWidget):
         self._fog_main_key = None
         self._fog_stars_pixmap = None
         self._fog_stars_key = None
+        self._anim_cache = None
+        self._anim_cache_key = None
+        self._shield_cache = None
+        self._shield_cache_key = None
         self.update()
 
     def _invalidate(self) -> None:
-        self._base = None
-        self._base_key = None
+        self._floor_layer = None
+        self._floor_layer_key = None
+        self._tiles_layer = None
+        self._tiles_layer_key = None
+        self._anim_cache = None
+        self._anim_cache_key = None
+        self._shield_cache = None
+        self._shield_cache_key = None
         self._scan_dynamic()
 
     def _reveal_fog_around_players(self) -> None:
@@ -489,16 +515,51 @@ class BoardView(QWidget):
         path.addRoundedRect(rect, radius, radius)
         return path
 
-    def _render_base(self, side: float, dpr: float) -> QPixmap:
-        st = self.state
-        grid_bytes = bytes(st.grid) if st is not None else b""
-        wall_vis = st.wall_vis if st is not None else True
-        exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
-        anim = frozenset(self._animating_cells)
+    # ------------------------------------------------------------------
+    # КЭШ ОТДЕЛЬНЫХ ТАЙЛОВ
+    # ------------------------------------------------------------------
+    def _get_cached_tile(self, ch: str, cs: float, t: float, wall_vis: bool, exit_open: bool) -> QPixmap:
+        """Возвращает кэшированный QPixmap для тайла. Кэшируется по типу, размеру и времени."""
+        t_bucket = int(t / self.ANIM_CACHE_INTERVAL) if ch in ("g", "w", "T", "G") else 0
+        key = (ch, round(cs, 2), t_bucket, wall_vis, exit_open)
+
+        if key in self._tile_cache:
+            return self._tile_cache[key]
+
+        px = QPixmap(int(round(cs)), int(round(cs)))
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        tiles.draw_tile(p, 0, 0, cs, ch, t=t, wall_vis=wall_vis, exit_open=exit_open)
+        p.end()
+
+        self._tile_cache[key] = px
+        return px
+
+    def _get_cached_floor(self, gx: int, gy: int, cs: float) -> QPixmap:
+        """Возвращает кэшированный QPixmap для пола. Кэшируется по координатам и размеру."""
+        key = ("floor", gx, gy, round(cs, 2))
+
+        if key in self._tile_cache:
+            return self._tile_cache[key]
+
+        px = QPixmap(int(round(cs)), int(round(cs)))
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        tiles.draw_floor_cell(p, 0, 0, cs, gx, gy)
+        p.end()
+
+        self._tile_cache[key] = px
+        return px
+
+    # ------------------------------------------------------------------
+    def _render_floor_layer(self, side: float, dpr: float) -> QPixmap:
+        """Рендерит только пол — кэшируется до изменения размера/зума."""
         cam = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
-        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, anim, cam)
-        if self._base is not None and self._base_key == key:
-            return self._base
+        key = (round(side, 2), round(dpr, 3), cam)
+        if self._floor_layer is not None and self._floor_layer_key == key:
+            return self._floor_layer
 
         px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
         px.setDevicePixelRatio(dpr)
@@ -526,26 +587,56 @@ class BoardView(QWidget):
             for gx in range(x0, x1):
                 tx = (gx - x0) * cs
                 ty = (gy - y0) * cs
-                tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
+                floor_tile = self._get_cached_floor(gx, gy, cs)
+                p.drawPixmap(int(round(tx)), int(round(ty)), floor_tile)
+
+        p.end()
+        self._floor_layer = px
+        self._floor_layer_key = key
+        return px
+
+    def _render_tiles_layer(self, side: float, dpr: float) -> QPixmap:
+        """Рендерит статичные тайлы — кэшируется до изменения карты."""
+        st = self.state
+        grid_bytes = bytes(st.grid) if st is not None else b""
+        wall_vis = st.wall_vis if st is not None else True
+        exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
+        cam = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
+        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, cam)
+        if self._tiles_layer is not None and self._tiles_layer_key == key:
+            return self._tiles_layer
+
+        px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
+        px.setDevicePixelRatio(dpr)
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        radius = side * 0.024
+        p.setClipPath(self._rounded_path(QRectF(0, 0, side, side), radius))
+
+        cs = self._cell_size(side)
+        if self._zoomed:
+            x0, y0 = self._cam_x, self._cam_y
+            x1 = min(W, x0 + self.ZOOM_CELLS)
+            y1 = min(H, y0 + self.ZOOM_CELLS)
+        else:
+            x0, y0, x1, y1 = 0, 0, W, H
 
         if st is not None:
             grid = st.grid
-            anim_lookup = self._animating_cells
             for gy in range(y0, y1):
                 base = gy * W
                 for gx in range(x0, x1):
-                    if (gx, gy) in anim_lookup:
-                        continue
                     ch = ICON_TO_CHAR[grid[base + gx]]
                     if ch in (".", "g", "w", "G", "T", "A", "B", "?"):
                         continue
                     tx = (gx - x0) * cs
                     ty = (gy - y0) * cs
-                    tiles.draw_tile(p, tx, ty, cs, ch, t=0.0,
-                                    wall_vis=wall_vis, exit_open=exit_open)
+                    tile = self._get_cached_tile(ch, cs, 0.0, wall_vis, exit_open)
+                    p.drawPixmap(int(round(tx)), int(round(ty)), tile)
         p.end()
-        self._base = px
-        self._base_key = key
+        self._tiles_layer = px
+        self._tiles_layer_key = key
         return px
 
     # ------------------------------------------------------------------
@@ -555,7 +646,6 @@ class BoardView(QWidget):
             return None, None
 
         if self._zoomed:
-            # Генерируем туман только для видимой области в правильном масштабе
             cam_x, cam_y = self._cam_x, self._cam_y
             w, h = self.ZOOM_CELLS, self.ZOOM_CELLS
 
@@ -570,7 +660,7 @@ class BoardView(QWidget):
                 self._fog_main_pixmap = render_fog_main(side, dpr, slice_revealed, width=w, height=h)
                 self._fog_main_key = main_key
 
-            t_bucket = int(self._time * 4) / 4
+            t_bucket = 0
             stars_key = (round(side, 2), round(dpr, 3), slice_revealed, t_bucket, "zoom")
             if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
                 self._fog_stars_pixmap = render_fog_stars(side, dpr, slice_revealed, t=self._time, width=w, height=h)
@@ -580,13 +670,111 @@ class BoardView(QWidget):
             if self._fog_main_pixmap is None or self._fog_main_key != main_key:
                 self._fog_main_pixmap = render_fog_main(side, dpr, revealed)
                 self._fog_main_key = main_key
-            t_bucket = int(self._time * 4) / 4
+            t_bucket = 0
             stars_key = (round(side, 2), round(dpr, 3), revealed, t_bucket)
             if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
                 self._fog_stars_pixmap = render_fog_stars(side, dpr, revealed, t=self._time)
                 self._fog_stars_key = stars_key
 
         return self._fog_main_pixmap, self._fog_stars_pixmap
+
+    # ------------------------------------------------------------------
+    def _render_anim_cache(self, side: float, dpr: float,
+                           cs: float, cam_x: int, cam_y: int, t: float,
+                           exit_open: bool) -> QPixmap:
+        """Рендерит анимированные объекты (поля, телепорты, выходы) в pixmap."""
+        t_bucket = int(t / self.ANIM_CACHE_INTERVAL)
+        key = (round(side, 2), round(dpr, 3), t_bucket, cam_x, cam_y,
+               self._zoomed, exit_open,
+               tuple(self._fields), tuple(self._teleports), tuple(self._exits))
+        if self._anim_cache is not None and self._anim_cache_key == key:
+            return self._anim_cache
+
+        px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
+        px.setDevicePixelRatio(dpr)
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        for gx, gy, ch in self._fields:
+            if self._zoomed and not self._in_view(gx, gy):
+                continue
+            x = (gx - cam_x) * cs
+            y = (gy - cam_y) * cs
+            tile = self._get_cached_tile(ch, cs, t, True, exit_open)
+            p.drawPixmap(int(round(x)), int(round(y)), tile)
+        for gx, gy in self._teleports:
+            if self._zoomed and not self._in_view(gx, gy):
+                continue
+            x = (gx - cam_x) * cs
+            y = (gy - cam_y) * cs
+            tile = self._get_cached_tile("T", cs, t, True, exit_open)
+            p.drawPixmap(int(round(x)), int(round(y)), tile)
+        for gx, gy in self._exits:
+            if self._zoomed and not self._in_view(gx, gy):
+                continue
+            x = (gx - cam_x) * cs
+            y = (gy - cam_y) * cs
+            tile = self._get_cached_tile("G", cs, t, True, exit_open)
+            p.drawPixmap(int(round(x)), int(round(y)), tile)
+
+        p.end()
+        self._anim_cache = px
+        self._anim_cache_key = key
+        return px
+
+    # ------------------------------------------------------------------
+    def _render_shield_cache(self, side: float, dpr: float, cs: float,
+                             cam_x: int, cam_y: int, t: float) -> QPixmap:
+        st = self.state
+        if st is None:
+            return QPixmap()
+
+        positions = [st.player_pos(0), st.player_pos(1)]
+        active_pos = positions[st.cur] if st.cur in (0, 1) else None
+
+        key = (round(side, 2), round(dpr, 3), cs, cam_x, cam_y,
+               self._zoomed, positions[0], positions[1], st.cur,
+               tuple(st.alive))
+
+        if self._shield_cache is not None and self._shield_cache_key == key:
+            return self._shield_cache
+
+        px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
+        px.setDevicePixelRatio(dpr)
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        for idx in (0, 1):
+            pos = positions[idx]
+            if pos is None or idx == st.cur:
+                continue
+            if self._zoomed and not self._in_view(*pos):
+                continue
+            x = (pos[0] - cam_x) * cs
+            y = (pos[1] - cam_y) * cs
+            p.save()
+            p.translate(x + cs / 2.0, y + cs / 2.0)
+            p.scale(cs / 24.0, cs / 24.0)
+            p.translate(-12.0, -12.0)
+            tiles.draw_shield(p, idx, active=False, t=t)
+            p.restore()
+
+        if active_pos is not None and (not self._zoomed or self._in_view(*active_pos)):
+            x = (active_pos[0] - cam_x) * cs
+            y = (active_pos[1] - cam_y) * cs
+            p.save()
+            p.translate(x + cs / 2.0, y + cs / 2.0)
+            p.scale(cs / 24.0, cs / 24.0)
+            p.translate(-12.0, -12.0)
+            tiles.draw_shield(p, st.cur, active=True, t=t)
+            p.restore()
+
+        p.end()
+        self._shield_cache = px
+        self._shield_cache_key = key
+        return px
 
     # ------------------------------------------------------------------
     # Painting
@@ -614,71 +802,47 @@ class BoardView(QWidget):
         p.setBrush(QBrush(glow))
         p.drawRoundedRect(rect.adjusted(-10, -10, 10, 10), 26, 26)
 
-        base = self._render_base(side, dpr)
+        floor_layer = self._render_floor_layer(side, dpr)
+        tiles_layer = self._render_tiles_layer(side, dpr)
+
         board_path = self._rounded_path(rect, side * 0.024)
         p.save()
         p.setClipPath(board_path)
-        p.drawPixmap(QPointF(bx, by), base)
+        p.drawPixmap(QPointF(bx, by), floor_layer)
+        p.drawPixmap(QPointF(bx, by), tiles_layer)
 
         exit_open = st.masks_collected >= st.mask_total
         cam_x = self._cam_x if self._zoomed else 0
         cam_y = self._cam_y if self._zoomed else 0
 
-        def cell_xy(gx: int, gy: int) -> tuple[float, float]:
-            return bx + (gx - cam_x) * cs, by + (gy - cam_y) * cs
+        anim_cache = self._render_anim_cache(side, dpr, cs, cam_x, cam_y, t, exit_open)
+        p.drawPixmap(QPointF(bx, by), anim_cache)
 
-        # Animated terrain
-        for gx, gy, ch in self._fields:
-            if self._zoomed and not self._in_view(gx, gy):
-                continue
-            x, y = cell_xy(gx, gy)
-            tiles.draw_tile(p, x, y, cs, ch, t=t)
-        for gx, gy in self._teleports:
-            if self._zoomed and not self._in_view(gx, gy):
-                continue
-            x, y = cell_xy(gx, gy)
-            tiles.draw_tile(p, x, y, cs, "T", t=t)
-        for gx, gy in self._exits:
-            if self._zoomed and not self._in_view(gx, gy):
-                continue
-            x, y = cell_xy(gx, gy)
-            tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
-
-        # Fog of war — теперь рендерится в корректном масштабе,
-        # поэтому просто рисуется поверх без искажающих преобразований
         fog_main, fog_stars = self._render_fog(side, dpr)
         if fog_main is not None:
             p.drawPixmap(QPointF(bx, by), fog_main)
         if fog_stars is not None:
             p.drawPixmap(QPointF(bx, by), fog_stars)
 
-        # Shields
-        positions = [st.player_pos(0), st.player_pos(1)]
-        active_pos = positions[st.cur] if st.cur in (0, 1) else None
-        for idx in (0, 1):
-            pos = positions[idx]
-            if pos is None or idx == st.cur:
-                continue
-            if self._zoomed and not self._in_view(*pos):
-                continue
-            x, y = cell_xy(*pos)
-            p.save()
-            p.translate(x + cs / 2.0, y + cs / 2.0)
-            p.scale(cs / 24.0, cs / 24.0)
-            p.translate(-12.0, -12.0)
-            tiles.draw_shield(p, idx, active=False, t=t)
-            p.restore()
-        if active_pos is not None and (not self._zoomed or self._in_view(*active_pos)):
-            x, y = cell_xy(*active_pos)
-            p.save()
-            p.translate(x + cs / 2.0, y + cs / 2.0)
-            p.scale(cs / 24.0, cs / 24.0)
-            p.translate(-12.0, -12.0)
-            tiles.draw_shield(p, st.cur, active=True, t=t)
-            p.restore()
-
-        # Effects
         for eff in self._effects:
+            if eff["kind"] != "slide":
+                continue
+            age = t - eff["t0"]
+            if age < 0.0:
+                continue
+            k = age / eff["dur"]
+            if k > 1.25:
+                continue
+            if not self._effect_visible(eff):
+                continue
+            self._paint_effect(p, eff, min(1.0, k), bx, by, cs, cam_x, cam_y)
+
+        shield_cache = self._render_shield_cache(side, dpr, cs, cam_x, cam_y, t)
+        p.drawPixmap(QPointF(bx, by), shield_cache)
+
+        for eff in self._effects:
+            if eff["kind"] == "slide":
+                continue
             age = t - eff["t0"]
             if age < 0.0:
                 continue
@@ -700,7 +864,6 @@ class BoardView(QWidget):
     def _paint_effect(self, p: QPainter, eff: dict, k: float,
                       bx: float, by: float, cs: float,
                       cam_x: int = 0, cam_y: int = 0) -> None:
-        # cell -> экран: bx + (gx - cam_x) * cs
         def sx(gx: float) -> float:
             return bx + (gx - cam_x) * cs
 

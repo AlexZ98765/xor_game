@@ -114,14 +114,6 @@ class MenuPage(QWidget):
         col = QVBoxLayout()
         col.setSpacing(11)
 
-        self.btn_settings = QPushButton("⚙  Настройки")
-        self.btn_settings.setProperty("kind", "ghost")
-        self.btn_settings.setFixedHeight(46)
-        self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_settings.clicked.connect(self._on_settings)
-        col.addWidget(self.btn_settings)
-        col.addSpacing(8)
-
         self.btn_play = QPushButton("▶  Играть")
         self.btn_play.setProperty("kind", "primary")
         self.btn_play.setFixedHeight(58)
@@ -142,6 +134,14 @@ class MenuPage(QWidget):
         self.btn_help.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_help.clicked.connect(self._on_help)
         col.addWidget(self.btn_help)
+
+        self.btn_settings = QPushButton("⚙  Настройки")
+        self.btn_settings.setProperty("kind", "ghost")
+        self.btn_settings.setFixedHeight(46)
+        self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings.clicked.connect(self._on_settings)
+        col.addWidget(self.btn_settings)
+        col.addSpacing(8)
 
         self.btn_quit = QPushButton("Выход")
         self.btn_quit.setProperty("kind", "ghost")
