@@ -1,7 +1,4 @@
-"""Synthesised sound effects.
-
-Backend: QAudioSink (push mode) + потоковый PCM-микшер (int32).
-"""
+"""Synthesised sound effects."""
 
 from __future__ import annotations
 
@@ -37,20 +34,19 @@ VOLUMES = {
     "slide": 0.04,
     "impact": 0.05,
     "sizzle": 0.02,
+    "undo": 0.32,
+    "menu_click": 0.32,
 }
 
 A4 = 440.0
 
-
 def _hz(semitones_from_a4: float) -> float:
     return A4 * (2.0 ** (semitones_from_a4 / 12.0))
-
 
 A3n, F3n = (_hz(x) for x in (-12, -16))
 C4, D4, E4, F4, G4, A4n, B4 = (_hz(x) for x in (-9, -7, -5, -4, -2, 0, 2))
 C5, D5, E5, F5, G5, A5, B5 = (_hz(x) for x in (3, 5, 7, 8, 10, 12, 14))
 C6, E6, G6, A6, C7 = (_hz(x) for x in (15, 19, 22, 24, 27))
-
 
 def _note(freq: float, dur: float, kind: str = "sine", vol: float = 0.4,
           attack: float = 0.004, release: float | None = None,
@@ -87,7 +83,6 @@ def _note(freq: float, dur: float, kind: str = "sine", vol: float = 0.4,
     env[-nr:] *= np.linspace(1.0, 0.0, nr)
     return y * env * vol
 
-
 def _noise(dur: float, vol: float = 0.5, cut_start: float = 0.6,
            cut_end: float = 0.03, decay: float = 8.0, seed: int = 1,
            attack: float = 0.002) -> np.ndarray:
@@ -109,7 +104,6 @@ def _noise(dur: float, vol: float = 0.5, cut_start: float = 0.6,
     scale = max(1e-6, float(np.max(np.abs(y))))
     return (y / scale) * env * vol
 
-
 def _mix(dur: float, parts: list[tuple[float, np.ndarray]]) -> np.ndarray:
     buf = np.zeros(max(1, int(SR * dur)), dtype=np.float64)
     for start, samples in parts:
@@ -126,16 +120,11 @@ def _mix(dur: float, parts: list[tuple[float, np.ndarray]]) -> np.ndarray:
     buf[-nf:] *= np.linspace(1.0, 0.0, nf)
     return buf
 
-
-# ---------------------------------------------------------------------------
-# Individual effects
-# ---------------------------------------------------------------------------
 def _sfx_move() -> np.ndarray:
     return _mix(0.045, [
         (0.0, _note(240, 0.038, "sine", 0.30, glide_to=150, release=0.028)),
         (0.0, _noise(0.040, 0.32, 0.35, 0.06, 40.0, seed=11)),
     ])
-
 
 def _sfx_blocked() -> np.ndarray:
     return _mix(0.14, [
@@ -143,13 +132,11 @@ def _sfx_blocked() -> np.ndarray:
         (0.0, _noise(0.07, 0.25, 0.12, 0.03, 36.0, seed=12)),
     ])
 
-
 def _sfx_swap() -> np.ndarray:
     return _mix(0.2, [
         (0.0, _note(660, 0.075, "square", 0.26, release=0.04)),
         (0.065, _note(990, 0.12, "square", 0.30, release=0.09)),
     ])
-
 
 def _sfx_collect() -> np.ndarray:
     parts = []
@@ -158,14 +145,12 @@ def _sfx_collect() -> np.ndarray:
     parts.append((0.0, _noise(0.22, 0.10, 0.7, 0.2, 16.0, seed=13)))
     return _mix(0.5, parts)
 
-
 def _sfx_map() -> np.ndarray:
     parts = []
     for i, f in enumerate((C6, E6, G6, C7, A6)):
         parts.append((i * 0.048, _note(f, 0.24, "bell", 0.26, decay=12.0)))
     parts.append((0.02, _note(523.25, 0.3, "warm", 0.18, decay=6.0)))
     return _mix(0.55, parts)
-
 
 def _sfx_explode() -> np.ndarray:
     return _mix(0.62, [
@@ -175,14 +160,12 @@ def _sfx_explode() -> np.ndarray:
         (0.02, _note(90, 0.2, "square", 0.24, glide_to=50, release=0.16)),
     ])
 
-
 def _sfx_death() -> np.ndarray:
     return _mix(0.6, [
         (0.0, _note(520, 0.5, "saw", 0.32, glide_to=95, release=0.28)),
         (0.0, _note(260, 0.5, "square", 0.20, glide_to=60, release=0.3)),
         (0.0, _noise(0.35, 0.32, 0.4, 0.03, 10.0, seed=31)),
     ])
-
 
 def _sfx_toggle() -> np.ndarray:
     return _mix(0.22, [
@@ -191,14 +174,12 @@ def _sfx_toggle() -> np.ndarray:
         (0.0, _noise(0.12, 0.14, 0.5, 0.08, 22.0, seed=32)),
     ])
 
-
 def _sfx_teleport() -> np.ndarray:
     parts = [(0.0, _note(280, 0.4, "sine", 0.30, glide_to=1900, release=0.1, attack=0.03))]
     parts.append((0.04, _note(420, 0.36, "bell", 0.16, glide_to=2600, release=0.1, attack=0.03)))
     parts.append((0.16, _note(1200, 0.12, "sine", 0.14, glide_to=600, release=0.08)))
     parts.append((0.26, _noise(0.2, 0.10, 0.7, 0.15, 14.0, seed=33)))
     return _mix(0.55, parts)
-
 
 def _sfx_win() -> np.ndarray:
     parts: list[tuple[float, np.ndarray]] = []
@@ -213,7 +194,6 @@ def _sfx_win() -> np.ndarray:
     parts.append((0.0, _noise(0.5, 0.07, 0.8, 0.2, 8.0, seed=41)))
     return _mix(1.45, parts)
 
-
 def _sfx_fail() -> np.ndarray:
     parts: list[tuple[float, np.ndarray]] = []
     for i, f in enumerate((E4, C4, A3n, F3n)):
@@ -222,13 +202,23 @@ def _sfx_fail() -> np.ndarray:
     parts.append((0.64, _note(110, 0.45, "sine", 0.36, glide_to=70, release=0.3)))
     return _mix(1.15, parts)
 
-
 def _sfx_click() -> np.ndarray:
     return _mix(0.075, [
         (0.0, _note(880, 0.06, "sine", 0.42, glide_to=1320, release=0.04)),
         (0.0, _note(440, 0.045, "tri", 0.22, release=0.03)),
     ])
 
+def _sfx_undo() -> np.ndarray:
+    return _mix(0.09, [
+        (0.0, _note(660, 0.07, "sine", 0.38, glide_to=440, release=0.05)),
+        (0.0, _note(330, 0.05, "tri", 0.20, release=0.04)),
+    ])
+
+def _sfx_menu_click() -> np.ndarray:
+    return _mix(0.08, [
+        (0.0, _note(990, 0.065, "sine", 0.40, glide_to=1485, release=0.045)),
+        (0.0, _note(495, 0.05, "tri", 0.24, release=0.035)),
+    ])
 
 def _sfx_slide() -> np.ndarray:
     return _mix(0.24, [
@@ -237,22 +227,18 @@ def _sfx_slide() -> np.ndarray:
                     attack=0.05, release=0.14)),
     ])
 
-
 def _sfx_impact() -> np.ndarray:
     return _mix(0.13, [
         (0.0, _note(120, 0.11, "sine", 0.32, glide_to=82, release=0.08)),
         (0.0, _noise(0.065, 0.18, 0.14, 0.03, 32.0, seed=52)),
     ])
 
-
 def _sfx_sizzle() -> np.ndarray:
-    """Шуршащий звук — H/V поле разрушено."""
     return _mix(0.20, [
         (0.0, _noise(0.18, 0.42, 0.75, 0.10, 15.0, seed=61, attack=0.005)),
         (0.0, _noise(0.06, 0.22, 0.55, 0.25, 24.0, seed=62, attack=0.002)),
         (0.0, _note(620, 0.08, "tri", 0.08, glide_to=340, release=0.07)),
     ])
-
 
 GENERATORS = {
     "move": _sfx_move,
@@ -270,8 +256,9 @@ GENERATORS = {
     "slide": _sfx_slide,
     "impact": _sfx_impact,
     "sizzle": _sfx_sizzle,
+    "undo": _sfx_undo,
+    "menu_click": _sfx_menu_click,
 }
-
 
 def _write_wav(path: Path, samples: np.ndarray) -> None:
     data = np.clip(samples, -1.0, 1.0)
@@ -284,7 +271,6 @@ def _write_wav(path: Path, samples: np.ndarray) -> None:
         wf.writeframes(pcm)
     tmp.replace(path)
 
-
 def ensure_sounds(directory: str | Path | None = None) -> dict[str, Path]:
     out_dir = Path(directory) if directory is not None else default_data_dir() / "sounds"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -296,13 +282,11 @@ def ensure_sounds(directory: str | Path | None = None) -> dict[str, Path]:
         out[name] = path
     return out
 
-
 def _load_samples(path: Path) -> np.ndarray:
     with wave.open(str(path), "rb") as wf:
         n = wf.getnframes()
         raw = wf.readframes(n)
     return np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32767.0
-
 
 class _Mixer:
     def __init__(self) -> None:
@@ -342,7 +326,6 @@ class _Mixer:
         np.clip(out, -32768, 32767, out=out)
         return out.astype("<i2").tobytes()
 
-
 class _PcmStream(QIODevice):
     def __init__(self, mixer: _Mixer) -> None:
         super().__init__()
@@ -360,13 +343,18 @@ class _PcmStream(QIODevice):
     def writeData(self, data: bytes) -> int:
         return -1
 
-
 class SoundEngine:
     BUFFER_BYTES = 1024
     CHUNK_SAMPLES = 512
 
-    def __init__(self, enabled: bool = True):
+    def __init__(self, enabled: bool = True, volumes: dict[str, float] | None = None):
         self.enabled = bool(enabled)
+        self.volumes = {k: 1.0 for k in VOLUMES.keys()}
+        if volumes is not None:
+            for k, v in volumes.items():
+                if k in self.volumes:
+                    self.volumes[k] = float(v)
+
         self._samples_i32: dict[str, np.ndarray] = {}
         self._mixer = _Mixer()
         self._sink = None
@@ -402,6 +390,15 @@ class SoundEngine:
         self.enabled = bool(enabled)
         if not enabled:
             self._mixer.clear()
+
+    def set_volume(self, name: str, value: float) -> None:
+        if name in self.volumes:
+            self.volumes[name] = float(value)
+            if self._use_qsound_fallback:
+                eff = self._qeffects.get(name)
+                if eff is not None:
+                    default_vol = VOLUMES.get(name, 0.45)
+                    eff.setVolume(default_vol * self.volumes[name])
 
     def _init_sink(self) -> bool:
         try:
@@ -478,7 +475,9 @@ class SoundEngine:
             for name, path in paths.items():
                 eff = QSoundEffect()
                 eff.setSource(QUrl.fromLocalFile(str(path)))
-                eff.setVolume(VOLUMES.get(name, 0.45))
+                default_vol = VOLUMES.get(name, 0.45)
+                user_vol = self.volumes.get(name, 1.0)
+                eff.setVolume(default_vol * user_vol)
                 self._qeffects[name] = eff
         except Exception:
             self._failed = True
@@ -489,8 +488,8 @@ class SoundEngine:
             loaded: dict[str, np.ndarray] = {}
             for name, path in paths.items():
                 raw = _load_samples(path)
-                vol = VOLUMES.get(name, 0.45)
-                scaled = np.clip(raw * vol * 32767.0, -32768, 32767).astype(np.int32)
+                default_vol = VOLUMES.get(name, 0.45)
+                scaled = np.clip(raw * default_vol * 32767.0, -32768, 32767).astype(np.int32)
                 loaded[name] = scaled
             self._samples_i32 = loaded
             self._ready = True
@@ -504,10 +503,21 @@ class SoundEngine:
             eff = self._qeffects.get(name)
             if eff is not None:
                 try:
+                    default_vol = VOLUMES.get(name, 0.45)
+                    eff.setVolume(default_vol * self.volumes.get(name, 1.0))
                     eff.play()
                 except Exception:
                     pass
             return
+
+        vol_multiplier = self.volumes.get(name, 1.0)
+        if vol_multiplier <= 0.0:
+            return
+
         samples_i32 = self._samples_i32.get(name)
         if samples_i32 is not None:
-            self._mixer.add(samples_i32)
+            if vol_multiplier == 1.0:
+                self._mixer.add(samples_i32)
+            else:
+                scaled = np.clip(samples_i32.astype(np.float64) * vol_multiplier, -32768, 32767).astype(np.int32)
+                self._mixer.add(scaled)

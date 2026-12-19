@@ -76,18 +76,15 @@ MINI_COLORS = {
     "B": "#3ee6ff",
 }
 
-
 def _c(color: str | QColor, alpha: float = 1.0) -> QColor:
     c = QColor(color)
     c.setAlphaF(max(0.0, min(1.0, alpha)))
     return c
 
-
 def _card_path(w: float, h: float, radius: float = 16.0) -> QPainterPath:
     path = QPainterPath()
     path.addRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), radius, radius)
     return path
-
 
 def _paint_card(p: QPainter, w: float, h: float, accent: str | None = None,
                 accent_alpha: float = 0.35) -> None:
@@ -102,14 +99,12 @@ def _paint_card(p: QPainter, w: float, h: float, accent: str | None = None,
     p.setPen(QPen(QColor(150, 180, 255, 30), 1.0))
     p.drawLine(QPointF(18.0, 1.6), QPointF(w - 18.0, 1.6))
 
-
 def _small_caps(p: QPainter, rect: QRectF, text: str, color: str,
                 align=AMP.AlignLeft | AMP.AlignVCenter, px: int = 11) -> None:
     f = theme.ui_font(px, QFont.Weight.Bold, 1.6)
     p.setFont(f)
     p.setPen(QColor(color))
     p.drawText(rect, align, text)
-
 
 def _bar(p: QPainter, rect: QRectF, fraction: float, color_from: str,
          color_to: str, radius: float | None = None) -> None:
@@ -128,8 +123,6 @@ def _bar(p: QPainter, rect: QRectF, fraction: float, color_from: str,
     p.setBrush(QBrush(grad))
     p.drawRoundedRect(fr, r, r)
 
-
-# ---------------------------------------------------------------------------
 def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -201,11 +194,8 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
     p.setPen(QPen(_c("#4965a8", 0.75), 1.2))
     p.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), 12.0, 12.0)
 
-
-# ---------------------------------------------------------------------------
 class ShieldCard(QWidget):
     swap_requested = Signal()
-
     HEADER = 26.0
 
     def __init__(self, parent=None):
@@ -322,7 +312,6 @@ class ShieldCard(QWidget):
                        AMP.AlignLeft | AMP.AlignVCenter, status)
         p.end()
 
-
 class RadarCard(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -409,7 +398,6 @@ class RadarCard(QWidget):
                        "чтобы открыть карту.")
         p.end()
 
-
 class MovesCard(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -454,8 +442,6 @@ class MovesCard(QWidget):
             _bar(p, QRectF(16.0, 72.0, w - 32.0, 8.0), used_frac, "#1fa5c9", col)
         p.end()
 
-
-# ---------------------------------------------------------------------------
 class GamePage(QWidget):
     levels_requested = Signal()
     menu_requested = Signal()
@@ -531,6 +517,15 @@ class GamePage(QWidget):
         self.btn_sound.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_sound.clicked.connect(self._toggle_sound)
         header.addWidget(self.btn_sound)
+
+        self.btn_settings = QPushButton("⚙")
+        self.btn_settings.setProperty("kind", "ghost")
+        self.btn_settings.setFixedWidth(42)
+        self.btn_settings.setToolTip("Настройки")
+        self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_settings.clicked.connect(self._show_settings)
+        header.addWidget(self.btn_settings)
 
         self.btn_help = QPushButton("?")
         self.btn_help.setProperty("kind", "ghost")
@@ -984,7 +979,7 @@ class GamePage(QWidget):
         st.undo()
         self.board.clear_effects()
         self.board.refresh()
-        self.audio.play("click")
+        self.audio.play("undo")
         self.update_hud()
         self.setFocus()
 
@@ -1009,6 +1004,13 @@ class GamePage(QWidget):
         self.board.set_zoomed(not self.board.zoomed())
         self._sync_zoom_button()
         self.board.update()
+        self.setFocus()
+
+    def _show_settings(self) -> None:
+        from .settings import SettingsDialog
+        self._stop_autorepeat()
+        dlg = SettingsDialog(self.save, self.audio, self)
+        dlg.exec()
         self.setFocus()
 
     def _toggle_sound(self) -> None:

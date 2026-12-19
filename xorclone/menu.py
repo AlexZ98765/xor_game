@@ -42,12 +42,10 @@ from .storage import SaveData
 AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
 
-
 def _c(color: str | QColor, alpha: float = 1.0) -> QColor:
     c = QColor(color)
     c.setAlphaF(max(0.0, min(1.0, alpha)))
     return c
-
 
 def _glow(p: QPainter, cx: float, cy: float, radius: float, color: str,
           alpha: float) -> None:
@@ -59,9 +57,7 @@ def _glow(p: QPainter, cx: float, cy: float, radius: float, color: str,
     p.setBrush(QBrush(g))
     p.drawEllipse(QPointF(cx, cy), radius, radius)
 
-
 def paint_backdrop(p: QPainter, w: float, h: float, t: float = 0.0) -> None:
-    """Deep navy backdrop with drifting neon orbs and a faint tech grid."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     grad = QLinearGradient(0.0, 0.0, 0.0, h)
     grad.setColorAt(0.0, QColor("#081023"))
@@ -76,7 +72,6 @@ def paint_backdrop(p: QPainter, w: float, h: float, t: float = 0.0) -> None:
     _glow(p, w * 0.62 + sx * 0.5, h * 0.94 + sy * 0.4, w * 0.32, "#ff5fc8", 0.055)
     _glow(p, w * 0.08, h * 0.92, w * 0.26, "#4d9bff", 0.07)
 
-    # faint tech grid
     p.setPen(QPen(QColor(120, 155, 230, 11), 1.0))
     step = 54.0
     x = (w % step) / 2.0
@@ -88,14 +83,12 @@ def paint_backdrop(p: QPainter, w: float, h: float, t: float = 0.0) -> None:
         p.drawLine(QPointF(0.0, y), QPointF(w, y))
         y += step
 
-    # vignette at the edges
     edge = QRadialGradient(QPointF(w * 0.5, h * 0.45), max(w, h) * 0.72)
     edge.setColorAt(0.55, QColor(4, 7, 15, 0))
     edge.setColorAt(1.0, QColor(4, 7, 15, 170))
     p.setPen(NO_PEN)
     p.setBrush(QBrush(edge))
     p.drawRect(QRectF(0.0, 0.0, w, h))
-
 
 class MenuPage(QWidget):
     play_requested = Signal()
@@ -120,6 +113,15 @@ class MenuPage(QWidget):
         row.addStretch(1)
         col = QVBoxLayout()
         col.setSpacing(11)
+
+        self.btn_settings = QPushButton("⚙  Настройки")
+        self.btn_settings.setProperty("kind", "ghost")
+        self.btn_settings.setFixedHeight(46)
+        self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings.clicked.connect(self._on_settings)
+        col.addWidget(self.btn_settings)
+        col.addSpacing(8)
+
         self.btn_play = QPushButton("▶  Играть")
         self.btn_play.setProperty("kind", "primary")
         self.btn_play.setFixedHeight(58)
@@ -180,7 +182,7 @@ class MenuPage(QWidget):
         self.update()
 
     def _click(self, signal) -> None:
-        self.audio.play("click")
+        self.audio.play("menu_click")
         signal.emit()
 
     def _on_play(self) -> None:
@@ -192,18 +194,24 @@ class MenuPage(QWidget):
     def _on_help(self) -> None:
         self._click(self.help_requested)
 
+    def _on_settings(self) -> None:
+        from .settings import SettingsDialog
+        self.audio.play("menu_click")
+        dlg = SettingsDialog(self.save, self.audio, self)
+        dlg.exec()
+
     def _on_quit(self) -> None:
-        self.audio.play("click")
+        self.audio.play("menu_click")
         self.quit_requested.emit()
 
-    def showEvent(self, event):  # noqa: N802
+    def showEvent(self, event):
         self.refresh()
         self._last = time.monotonic()
         self._timer.start()
         self.btn_play.setFocus()
         super().showEvent(event)
 
-    def hideEvent(self, event):  # noqa: N802
+    def hideEvent(self, event):
         self._timer.stop()
         super().hideEvent(event)
 
@@ -213,18 +221,16 @@ class MenuPage(QWidget):
         self._last = now
         self.update()
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
         p = QPainter(self)
         w, h = float(self.width()), float(self.height())
         paint_backdrop(p, w, h, self._time)
 
-        # overline
         p.setFont(theme.ui_font(12, QFont.Weight.Bold, 3.0))
         p.setPen(QColor(theme.SKY))
         p.drawText(QRectF(0.0, 54.0, w, 22.0), AMP.AlignHCenter | AMP.AlignVCenter,
                    "ЛЕГЕНДАРНАЯ ГОЛОВОЛОМКА · НОВОЕ ПРОЧТЕНИЕ")
 
-        # giant gradient XOR wordmark
         font = theme.ui_font(int(max(120, min(172, w * 0.125))), QFont.Weight.Black, 16.0)
         path = QPainterPath()
         path.addText(0.0, 0.0, font, "XOR")
@@ -251,7 +257,6 @@ class MenuPage(QWidget):
         p.setPen(QPen(_c("#e8fbff", 0.55), 1.4))
         p.drawPath(path)
 
-        # subtitle and tagline
         sub_y = placed.bottom() + 16.0
         p.setFont(theme.ui_font(13, QFont.Weight.Bold, 3.2))
         p.setPen(QColor(theme.TEXT))
@@ -262,7 +267,6 @@ class MenuPage(QWidget):
         p.drawText(QRectF(0.0, sub_y + 24.0, w, 20.0), AMP.AlignHCenter | AMP.AlignVCenter,
                    "Современный ремейк культовой головоломки с ZX Spectrum")
 
-        # collected letters strip
         tile_w, tile_h, gap = 29.0, 33.0, 6.0
         total_w = 15 * tile_w + 14 * gap
         x0 = (w - total_w) / 2.0
@@ -301,10 +305,6 @@ class MenuPage(QWidget):
                    "Буквы открываются за пройденные уровни и складываются в секретное слово")
         p.end()
 
-
-# ---------------------------------------------------------------------------
-# Level select
-# ---------------------------------------------------------------------------
 class LevelCard(QWidget):
     clicked = Signal(int)
 
@@ -340,23 +340,23 @@ class LevelCard(QWidget):
             self.setToolTip(f"Уровень {n:02d} · {self.level.title}")
         self.update()
 
-    def enterEvent(self, event):  # noqa: N802
+    def enterEvent(self, event):
         self._hover = True
         self.update()
         super().enterEvent(event)
 
-    def leaveEvent(self, event):  # noqa: N802
+    def leaveEvent(self, event):
         self._hover = False
         self._pressed = False
         self.update()
         super().leaveEvent(event)
 
-    def mousePressEvent(self, event):  # noqa: N802
+    def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._pressed = True
             self.update()
 
-    def mouseReleaseEvent(self, event):  # noqa: N802
+    def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._pressed:
             self._pressed = False
             self.update()
@@ -374,7 +374,7 @@ class LevelCard(QWidget):
         p.drawEllipse(QPointF(cx, cy + 3.6), 1.8, 1.8)
         p.drawRoundedRect(QRectF(cx - 0.9, cy + 4.0, 1.8, 3.8), 0.8, 0.8)
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
@@ -414,13 +414,11 @@ class LevelCard(QWidget):
             p.setBrush(QColor(4, 8, 18, 70))
             p.drawPath(path)
 
-        # top inner highlight
         p.setPen(QPen(QColor(160, 190, 255, 28), 1.0))
         p.drawLine(QPointF(22.0, 2.2), QPointF(w - 22.0, 2.2))
 
         p.setOpacity(1.0 if not self.locked else 0.62)
 
-        # level number
         p.setFont(theme.ui_font(10, QFont.Weight.Bold, 1.8))
         p.setPen(QColor(theme.DIM))
         p.drawText(QRectF(22.0, 16.0, 120.0, 16.0), AMP.AlignLeft | AMP.AlignVCenter, "LEVEL")
@@ -434,7 +432,6 @@ class LevelCard(QWidget):
         p.drawText(QRectF(21.0, 28.0, 120.0, 42.0),
                    AMP.AlignLeft | AMP.AlignVCenter, f"{n:02d}")
 
-        # top-right badge: lock / letter / check
         badge = QRectF(w - 22.0 - 40.0, 20.0, 40.0, 40.0)
         bp = QPainterPath()
         bp.addRoundedRect(badge, 11.0, 11.0)
@@ -466,20 +463,17 @@ class LevelCard(QWidget):
             p.setBrush(_c("#4f679f", 0.9))
             p.drawEllipse(badge.center(), 3.2, 3.2)
 
-        # title
         p.setFont(theme.ui_font(15, QFont.Weight.Bold))
         p.setPen(QColor(theme.TEXT if not self.locked else theme.MUTED))
         title_rect = QRectF(22.0, 82.0, w - 44.0, 44.0)
         p.drawText(title_rect, AMP.AlignLeft | AMP.AlignTop | Qt.TextFlag.TextWordWrap, lvl.title)
 
-        # compact level facts
         p.setFont(theme.ui_font(11, QFont.Weight.DemiBold, 0.3))
         p.setPen(QColor(theme.DIM))
         p.drawText(QRectF(22.0, 128.0, w - 44.0, 18.0),
                    AMP.AlignLeft | AMP.AlignVCenter,
                    f"{self._masks} масок  ·  {self._pieces} фрагмента карты")
 
-        # bottom status
         by = h - 36.0
         p.setPen(QPen(_c(theme.BORDER, 0.55), 1.0))
         p.drawLine(QPointF(22.0, by - 4.0), QPointF(w - 22.0, by - 4.0))
@@ -495,7 +489,6 @@ class LevelCard(QWidget):
                    AMP.AlignLeft | AMP.AlignVCenter, text)
         p.setOpacity(1.0)
         p.end()
-
 
 class LevelSelectPage(QWidget):
     back_requested = Signal()
@@ -565,7 +558,7 @@ class LevelSelectPage(QWidget):
         self.lbl_progress.setText(f"Пройдено {done} / {LEVEL_COUNT}")
         self.update()
 
-    def showEvent(self, event):  # noqa: N802
+    def showEvent(self, event):
         self.refresh()
         super().showEvent(event)
 
@@ -578,7 +571,7 @@ class LevelSelectPage(QWidget):
             self.audio.play("click")
             self.level_chosen.emit(number)
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
         p = QPainter(self)
         paint_backdrop(p, float(self.width()), float(self.height()), 0.0)
         p.end()
