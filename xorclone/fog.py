@@ -149,7 +149,7 @@ def render_fog_main(side: float, dpr: float, revealed: bytes,
                     continue
                 edge_x = x + cs * 0.5 + ddx * cs * 0.5
                 edge_y = y + cs * 0.5 + ddy * cs * 0.5
-                gr = cs * 0.95
+                gr = cs * 0.6
                 grad = QRadialGradient(QPointF(edge_x, edge_y), gr)
                 grad.setColorAt(0.0, QColor(0, 1, 5, 200))
                 grad.setColorAt(0.35, QColor(0, 1, 5, 120))
