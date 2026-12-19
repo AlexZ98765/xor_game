@@ -6,7 +6,7 @@ import math
 import random
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap
+from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QRadialGradient
 
 from .engine import W, H
 
@@ -50,6 +50,7 @@ _CELL_CACHE: dict[
 ] = {}
 
 def _cell_data(gx: int, gy: int):
+    """Детерминированные (tint, stars) для клетки — кэшируется."""
     key = (gx, gy)
     data = _CELL_CACHE.get(key)
     if data is not None:
@@ -75,17 +76,18 @@ def _cell_data(gx: int, gy: int):
     return data
 
 # ---------------------------------------------------------------------------
-# Cloud texture (БЕЗ drop shadow, БЕЗ анимации)
+# Cloud texture + shadows (cached by reveal only)
 # ---------------------------------------------------------------------------
 def render_fog_main(side: float, dpr: float, revealed: bytes,
                     width: int = W, height: int = H) -> QPixmap:
-    """Pixmap: облачная подложка в fog-клетках. Оптимизировано для скорости."""
+    """Pixmap: облачная подложка в fog-клетках + drop shadow на разведанных
+    клетках у границы с туманом (8-направленно, многослойно)."""
     px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
     px.setDevicePixelRatio(dpr)
     px.fill(Qt.GlobalColor.transparent)
 
     p = QPainter(px)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     p.setPen(Qt.PenStyle.NoPen)
     cs = side / width
 
@@ -108,6 +110,36 @@ def render_fog_main(side: float, dpr: float, revealed: bytes,
             b = int(15 + tint * 25)
             p.fillRect(QRectF(x, y, cs + 0.5, cs + 0.5), QColor(r, g, b))
 
+    # ---- Drop shadow on revealed cells adjacent to fog ----
+    # 8 направлений (включая диагонали) для равномерного покрытия.
+    dirs = ((1, 0), (-1, 0), (0, 1), (0, -1),
+            (1, 1), (1, -1), (-1, 1), (-1, -1))
+    for gy in range(height):
+        for gx in range(width):
+            if not revealed[gy * width + gx]:
+                continue
+            x = gx * cs
+            y = gy * cs
+            for ddx, ddy in dirs:
+                nx, ny = gx + ddx, gy + ddy
+                if not (0 <= nx < width and 0 <= ny < height):
+                    continue
+                if revealed[ny * width + nx]:
+                    continue
+                edge_x = x + cs * 0.5 + ddx * cs * 0.5
+                edge_y = y + cs * 0.5 + ddy * cs * 0.5
+                gr = cs * 0.6
+                grad = QRadialGradient(QPointF(edge_x, edge_y), gr)
+                grad.setColorAt(0.0, QColor(0, 1, 5, 200))
+                grad.setColorAt(0.35, QColor(0, 1, 5, 120))
+                grad.setColorAt(0.70, QColor(0, 1, 5, 40))
+                grad.setColorAt(1.0, QColor(0, 1, 5, 0))
+                p.setBrush(QBrush(grad))
+                p.save()
+                p.setClipRect(QRectF(x, y, cs, cs))
+                p.drawEllipse(QPointF(edge_x, edge_y), gr, gr)
+                p.restore()
+
     p.end()
     return px
 
@@ -122,7 +154,7 @@ def render_fog_stars(side: float, dpr: float, revealed: bytes, t: float = 0.0,
     px.fill(Qt.GlobalColor.transparent)
 
     p = QPainter(px)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     p.setPen(Qt.PenStyle.NoPen)
     cs = side / width
 
