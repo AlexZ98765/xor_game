@@ -160,7 +160,7 @@ class BoardView(QWidget):
             if st.alive[p]:
                 pos = st.player_pos(p)
                 if pos is not None:
-                    if self._fog.reveal_around(pos[0], pos[1], 3):
+                    if self._fog.reveal_around(pos[0], pos[1], 3):  # set radius
                         changed = True
         if changed:
             self._fog_main_pixmap = None
