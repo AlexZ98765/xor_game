@@ -52,17 +52,14 @@ def _particles(seed: int, n: int, speed_lo: float, speed_hi: float,
 class BoardView(QWidget):
     slide_ended = Signal()
 
-    # =====================================================================
-    # ВКЛЮЧИТЕ ЭТОТ ФЛАГ В True ДЛЯ ЗАМЕРА ПРОИЗВОДИТЕЛЬНОСТИ
-    # =====================================================================
     ENABLE_PERFORMANCE_LOGGING = False
+
     PAD = 8.0
     SLIDE_PER_CELL = 0.05
     SLIDE_MIN_DUR = 0.05
     ZOOM_CELLS = 8
     ZOOM_MARGIN = 1
-    # Увеличено с 0.1 до 0.3 — анимация обновляется реже, но визуально незаметно
-    ANIM_CACHE_INTERVAL = 0.3  # 300мс ≈ 3.3 FPS для анимированных объектов
+    ANIM_CACHE_INTERVAL = 0.3
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -79,7 +76,6 @@ class BoardView(QWidget):
         self._prev_exit_open: bool = False
         self._prev_cam: tuple[int, int] = (0, 0)
 
-        # Кэш анимированных объектов
         self._anim_cache: QPixmap | None = None
         self._anim_cache_key = None
 
@@ -108,13 +104,11 @@ class BoardView(QWidget):
         self._shield_cache: QPixmap | None = None
         self._shield_cache_key = None
 
-        # Кэши для статичных элементов (Glow и Border)
         self._glow_cache: QPixmap | None = None
         self._glow_cache_key = None
         self._border_cache: QPixmap | None = None
         self._border_cache_key = None
 
-        # --- PERFORMANCE LOGGING STATE ---
         self._perf_frame_count = 0
         self._perf_totals = {
             "frame": 0.0, "base": 0.0, "anim": 0.0,
@@ -133,13 +127,10 @@ class BoardView(QWidget):
             return
 
         count = self._perf_frame_count
-
         base_total = self._base_hits + self._base_misses
         base_hit_rate = (self._base_hits / base_total * 100) if base_total > 0 else 0.0
-
         anim_total = self._anim_hits + self._anim_misses
         anim_hit_rate = (self._anim_hits / anim_total * 100) if anim_total > 0 else 0.0
-
         shield_total = self._shield_hits + self._shield_misses
         shield_hit_rate = (self._shield_hits / shield_total * 100) if shield_total > 0 else 0.0
 
@@ -403,11 +394,47 @@ class BoardView(QWidget):
                 prev = {"icon": icon, "fx": fx, "fy": fy, "tx": tx, "ty": ty}
         if prev is not None: slides.append(prev)
 
+        first_slide_dur = None
         for s in slides:
             dist = abs(s["tx"] - s["fx"]) + abs(s["ty"] - s["fy"])
             s["dist"] = dist
-            self._effects.append({"kind": "slide", "t0": t0, "dur": max(self.SLIDE_MIN_DUR, dist * self.SLIDE_PER_CELL), **s})
-        if slides: self._rebuild_animating_cells()
+            dur = max(self.SLIDE_MIN_DUR, dist * self.SLIDE_PER_CELL)
+            if first_slide_dur is None:
+                first_slide_dur = dur
+            self._effects.append({"kind": "slide", "t0": t0, "dur": dur, **s})
+
+        if slides:
+            self._rebuild_animating_cells()
+            # Сбрасываем базу ОДИН РАЗ при старте анимации
+            self._base = None
+            self._base_key = None
+
+            # === СИНХРОНИЗАЦИЯ ДВИЖЕНИЯ ЩИТА С ТОЛКАЕМЫМ ОБЪЕКТОМ ===
+            if self.state is not None and first_slide_dur is not None:
+                active_icon = PLAYER0 if self.state.cur == 0 else PLAYER1
+                shield_slide = None
+                for ev in events:
+                    if ev and ev[0] == "move":
+                        _, icon, fx, fy, tx, ty = ev
+                        if icon == active_icon:
+                            shield_slide = (fx, fy, tx, ty)
+                            break
+
+                if shield_slide is not None:
+                    self._effects.append({
+                        "kind": "slide",
+                        "t0": t0,
+                        "dur": first_slide_dur,
+                        "icon": active_icon,
+                        "fx": shield_slide[0],
+                        "fy": shield_slide[1],
+                        "tx": shield_slide[2],
+                        "ty": shield_slide[3],
+                        "dist": 1,
+                    })
+                    self._animating_cells.add((shield_slide[0], shield_slide[1]))
+                    self._animating_cells.add((shield_slide[2], shield_slide[3]))
+
         if len(self._effects) > 40: self._effects = self._effects[-40:]
 
         self._reveal_fog_around_players()
@@ -452,12 +479,12 @@ class BoardView(QWidget):
 
         # Dirty Rect: если база существует и изменились только тайлы — перерисовываем только изменённые клетки
         if (self._base is not None and
-                self._prev_grid_bytes is not None and
-                self._prev_wall_vis == wall_vis and
-                self._prev_exit_open == exit_open and
-                self._prev_cam == cam and
-                len(self._prev_grid_bytes) == len(grid_bytes)):
-            # Находим и перерисовываем только изменённые клетки
+            self._prev_grid_bytes is not None and
+            self._prev_wall_vis == wall_vis and
+            self._prev_exit_open == exit_open and
+            self._prev_cam == cam and
+            len(self._prev_grid_bytes) == len(grid_bytes)):
+
             self._update_dirty_cells(self._prev_grid_bytes, grid_bytes, side, dpr, wall_vis, exit_open)
             self._base_key = key
             self._prev_grid_bytes = grid_bytes
@@ -512,8 +539,7 @@ class BoardView(QWidget):
         self._prev_cam = cam
         return px
 
-    def _update_dirty_cells(self, old_grid: bytes, new_grid: bytes, side: float, dpr: float, wall_vis: bool,
-                            exit_open: bool):
+    def _update_dirty_cells(self, old_grid: bytes, new_grid: bytes, side: float, dpr: float, wall_vis: bool, exit_open: bool):
         """Перерисовывает только изменённые клетки в существующем _base (Dirty Rect)."""
         if self._base is None:
             return
@@ -523,7 +549,6 @@ class BoardView(QWidget):
         x1 = min(W, x0 + self.ZOOM_CELLS) if self._zoomed else W
         y1 = min(H, y0 + self.ZOOM_CELLS) if self._zoomed else H
 
-        # Находим все изменённые клетки
         dirty_cells = []
         for gy in range(y0, y1):
             base_idx = gy * W
@@ -535,23 +560,18 @@ class BoardView(QWidget):
         if not dirty_cells:
             return
 
-        # Создаём QPainter на существующем _base
         p = QPainter(self._base)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        # Рисуем только изменённые клетки с небольшим отступом для захвата теней/эффектов
         padding = 2.0
         for gx, gy in dirty_cells:
             tx = (gx - x0) * cs
             ty = (gy - y0) * cs
 
-            # Устанавливаем clip rect с отступом
             p.setClipRect(QRectF(tx - padding, ty - padding, cs + 2 * padding, cs + 2 * padding))
 
-            # Рисуем пол
             tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
 
-            # Рисуем тайл, если есть
             ch = ICON_TO_CHAR[new_grid[gy * W + gx]]
             if ch not in (".", "g", "w", "G", "T", "A", "B", "?"):
                 tiles.draw_tile(p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis, exit_open=exit_open)
@@ -629,7 +649,14 @@ class BoardView(QWidget):
         if st is None: return QPixmap()
         positions = [st.player_pos(0), st.player_pos(1)]
         active_pos = positions[st.cur] if st.cur in (0, 1) else None
-        key = (round(side, 2), round(dpr, 3), cs, cam_x, cam_y, self._zoomed, positions[0], positions[1], st.cur, tuple(st.alive))
+
+        # Проверяем, есть ли slide-эффект для активного щита
+        has_shield_slide = any(
+            eff["kind"] == "slide" and eff["icon"] in (PLAYER0, PLAYER1)
+            for eff in self._effects
+        )
+
+        key = (round(side, 2), round(dpr, 3), cs, cam_x, cam_y, self._zoomed, positions[0], positions[1], st.cur, tuple(st.alive), has_shield_slide)
         if self._shield_cache is not None and self._shield_cache_key == key:
             if self.ENABLE_PERFORMANCE_LOGGING:
                 self._shield_hits += 1
@@ -646,7 +673,9 @@ class BoardView(QWidget):
 
         for idx in (0, 1):
             pos = positions[idx]
-            if pos is None or idx == st.cur: continue
+            if pos is None: continue
+            if idx == st.cur:
+                if has_shield_slide: continue  # Активный щит рисуется через slide-эффект
             if self._zoomed and not self._in_view(*pos): continue
             x, y = (pos[0] - cam_x) * cs, (pos[1] - cam_y) * cs
             p.save()
@@ -657,13 +686,14 @@ class BoardView(QWidget):
             p.restore()
 
         if active_pos is not None and (not self._zoomed or self._in_view(*active_pos)):
-            x, y = (active_pos[0] - cam_x) * cs, (active_pos[1] - cam_y) * cs
-            p.save()
-            p.translate(x + cs / 2.0, y + cs / 2.0)
-            p.scale(cs / 24.0, cs / 24.0)
-            p.translate(-12.0, -12.0)
-            tiles.draw_shield(p, st.cur, active=True, t=t)
-            p.restore()
+            if not has_shield_slide:  # Рисуем активного щита только если нет slide-эффекта
+                x, y = (active_pos[0] - cam_x) * cs, (active_pos[1] - cam_y) * cs
+                p.save()
+                p.translate(x + cs / 2.0, y + cs / 2.0)
+                p.scale(cs / 24.0, cs / 24.0)
+                p.translate(-12.0, -12.0)
+                tiles.draw_shield(p, st.cur, active=True, t=t)
+                p.restore()
 
         p.end()
         self._shield_cache = px
@@ -688,11 +718,9 @@ class BoardView(QWidget):
         t = self._time
         cs = self._cell_size(side)
 
-        # --- GLOW (кэшируется) ---
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
         glow_key = (round(side, 2), round(dpr, 3))
         if self._glow_cache is None or self._glow_cache_key != glow_key:
-            # Создаём pixmap размером (side + 20) x (side + 20) для захвата glow-эффекта
             glow_w = side + 20.0
             glow_h = side + 20.0
             glow_px = QPixmap(int(round(glow_w * dpr)), int(round(glow_h * dpr)))
@@ -757,46 +785,25 @@ class BoardView(QWidget):
 
         p.restore()
 
-        # # --- BORDER (кэшируется) ---
-        # if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
-        # border_key = (round(side, 2), round(dpr, 3))
-        # if self._border_cache is None or self._border_cache_key != border_key:
-        #     # Создаём pixmap размером (side + 6) x (side + 6) для захвата внешней рамки
-        #     border_w = side + 6.0
-        #     border_h = side + 6.0
-        #     border_px = QPixmap(int(round(border_w * dpr)), int(round(border_h * dpr)))
-        #     border_px.setDevicePixelRatio(dpr)
-        #     border_px.fill(Qt.GlobalColor.transparent)
-        #     bp = QPainter(border_px)
-        #     bp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        #     bp.setBrush(Qt.BrushStyle.NoBrush)
-        #     # Смещение на 3 пикселя, чтобы центрировать содержимое
-        #     bp.setPen(QPen(_c("#5c7cd0", 0.42), 1.4))
-        #     bp.drawRoundedRect(QRectF(3.7, 3.7, side - 1.4, side - 1.4), side * 0.024, side * 0.024)
-        #     bp.setPen(QPen(_c("#3ee6ff", 0.16), 3.0))
-        #     bp.drawRoundedRect(QRectF(0.5, 0.5, side + 5, side + 5), side * 0.024 + 2, side * 0.024 + 2)
-        #     bp.end()
-        #     self._border_cache = border_px
-        #     self._border_cache_key = border_key
-        # p.drawPixmap(QPointF(bx - 3, by - 3), self._border_cache)
-        # if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["border"] += time.perf_counter() - t0
-
-        # --- BORDER (кэшируется, упрощённая версия) ---
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
         border_key = (round(side, 2), round(dpr, 3))
         if self._border_cache is None or self._border_cache_key != border_key:
-            border_px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
+            border_w = side + 6.0
+            border_h = side + 6.0
+            border_px = QPixmap(int(round(border_w * dpr)), int(round(border_h * dpr)))
             border_px.setDevicePixelRatio(dpr)
             border_px.fill(Qt.GlobalColor.transparent)
             bp = QPainter(border_px)
             bp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             bp.setBrush(Qt.BrushStyle.NoBrush)
             bp.setPen(QPen(_c("#5c7cd0", 0.42), 1.4))
-            bp.drawRoundedRect(QRectF(0.7, 0.7, side - 1.4, side - 1.4), side * 0.024, side * 0.024)
+            bp.drawRoundedRect(QRectF(3.7, 3.7, side - 1.4, side - 1.4), side * 0.024, side * 0.024)
+            bp.setPen(QPen(_c("#3ee6ff", 0.16), 3.0))
+            bp.drawRoundedRect(QRectF(0.5, 0.5, side + 5, side + 5), side * 0.024 + 2, side * 0.024 + 2)
             bp.end()
             self._border_cache = border_px
             self._border_cache_key = border_key
-        p.drawPixmap(QPointF(bx, by), self._border_cache)
+        p.drawPixmap(QPointF(bx - 3, by - 3), self._border_cache)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["border"] += time.perf_counter() - t0
 
         p.end()
@@ -923,4 +930,17 @@ class BoardView(QWidget):
             eo = _ease_out(k)
             x = eff["fx"] + (eff["tx"] - eff["fx"]) * eo
             y = eff["fy"] + (eff["ty"] - eff["fy"]) * eo
-            tiles.draw_tile(p, sx(x), sy(y), cs, ICON_TO_CHAR.get(eff["icon"], "."), t=self._time, wall_vis=True, exit_open=False)
+            cx, cy = sx(x), sy(y)
+            icon = eff["icon"]
+            if icon in (PLAYER0, PLAYER1):
+                # Рисуем щит
+                idx = 0 if icon == PLAYER0 else 1
+                p.save()
+                p.translate(cx + cs / 2.0, cy + cs / 2.0)
+                p.scale(cs / 24.0, cs / 24.0)
+                p.translate(-12.0, -12.0)
+                tiles.draw_shield(p, idx, active=True, t=self._time)
+                p.restore()
+            else:
+                tiles.draw_tile(p, cx, cy, cs, ICON_TO_CHAR.get(icon, "."), t=self._time, wall_vis=True, exit_open=False)
+            return
