@@ -757,28 +757,46 @@ class BoardView(QWidget):
 
         p.restore()
 
-        # --- BORDER (кэшируется) ---
+        # # --- BORDER (кэшируется) ---
+        # if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
+        # border_key = (round(side, 2), round(dpr, 3))
+        # if self._border_cache is None or self._border_cache_key != border_key:
+        #     # Создаём pixmap размером (side + 6) x (side + 6) для захвата внешней рамки
+        #     border_w = side + 6.0
+        #     border_h = side + 6.0
+        #     border_px = QPixmap(int(round(border_w * dpr)), int(round(border_h * dpr)))
+        #     border_px.setDevicePixelRatio(dpr)
+        #     border_px.fill(Qt.GlobalColor.transparent)
+        #     bp = QPainter(border_px)
+        #     bp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        #     bp.setBrush(Qt.BrushStyle.NoBrush)
+        #     # Смещение на 3 пикселя, чтобы центрировать содержимое
+        #     bp.setPen(QPen(_c("#5c7cd0", 0.42), 1.4))
+        #     bp.drawRoundedRect(QRectF(3.7, 3.7, side - 1.4, side - 1.4), side * 0.024, side * 0.024)
+        #     bp.setPen(QPen(_c("#3ee6ff", 0.16), 3.0))
+        #     bp.drawRoundedRect(QRectF(0.5, 0.5, side + 5, side + 5), side * 0.024 + 2, side * 0.024 + 2)
+        #     bp.end()
+        #     self._border_cache = border_px
+        #     self._border_cache_key = border_key
+        # p.drawPixmap(QPointF(bx - 3, by - 3), self._border_cache)
+        # if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["border"] += time.perf_counter() - t0
+
+        # --- BORDER (кэшируется, упрощённая версия) ---
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
         border_key = (round(side, 2), round(dpr, 3))
         if self._border_cache is None or self._border_cache_key != border_key:
-            # Создаём pixmap размером (side + 6) x (side + 6) для захвата внешней рамки
-            border_w = side + 6.0
-            border_h = side + 6.0
-            border_px = QPixmap(int(round(border_w * dpr)), int(round(border_h * dpr)))
+            border_px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
             border_px.setDevicePixelRatio(dpr)
             border_px.fill(Qt.GlobalColor.transparent)
             bp = QPainter(border_px)
             bp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             bp.setBrush(Qt.BrushStyle.NoBrush)
-            # Смещение на 3 пикселя, чтобы центрировать содержимое
             bp.setPen(QPen(_c("#5c7cd0", 0.42), 1.4))
-            bp.drawRoundedRect(QRectF(3.7, 3.7, side - 1.4, side - 1.4), side * 0.024, side * 0.024)
-            bp.setPen(QPen(_c("#3ee6ff", 0.16), 3.0))
-            bp.drawRoundedRect(QRectF(0.5, 0.5, side + 5, side + 5), side * 0.024 + 2, side * 0.024 + 2)
+            bp.drawRoundedRect(QRectF(0.7, 0.7, side - 1.4, side - 1.4), side * 0.024, side * 0.024)
             bp.end()
             self._border_cache = border_px
             self._border_cache_key = border_key
-        p.drawPixmap(QPointF(bx - 3, by - 3), self._border_cache)
+        p.drawPixmap(QPointF(bx, by), self._border_cache)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["border"] += time.perf_counter() - t0
 
         p.end()
