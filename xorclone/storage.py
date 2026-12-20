@@ -31,18 +31,13 @@ class SaveData:
     def __init__(self, path: str | os.PathLike | None = None):
         self.path = Path(path) if path is not None else default_save_path()
         self.completed: dict[int, dict[str, int]] = {}
-        self.settings: dict[str, any] = {
-            "sound": True,
-            "volumes": {},
-            "cache_tiles": False,
-            "cache_quality": "high"
-        }
+        self.settings: dict[str, any] = {"sound": True, "volumes": {}}
         self.load_error = False
         self.load()
 
     def load(self) -> None:
         self.completed = {}
-        self.settings = {"sound": True, "volumes": {}, "cache_tiles": False, "cache_quality": "high"}
+        self.settings = {"sound": True, "volumes": {}}
         self.load_error = False
         if not self.path.is_file():
             return
@@ -58,15 +53,12 @@ class SaveData:
                 score = int(entry.get("score", moves))
                 if moves > 0:
                     self.completed[level] = {"moves": moves, "score": score}
-
             settings = raw.get("settings") or {}
             self.settings["sound"] = bool(settings.get("sound", True))
             self.settings["volumes"] = dict(settings.get("volumes", {}))
-            self.settings["cache_tiles"] = bool(settings.get("cache_tiles", False))
-            self.settings["cache_quality"] = str(settings.get("cache_quality", "high"))
         except Exception:
             self.completed = {}
-            self.settings = {"sound": True, "volumes": {}, "cache_tiles": False, "cache_quality": "high"}
+            self.settings = {"sound": True, "volumes": {}}
             self.load_error = True
 
     def save(self) -> bool:
@@ -79,8 +71,6 @@ class SaveData:
             "settings": {
                 "sound": bool(self.settings.get("sound", True)),
                 "volumes": {k: float(v) for k, v in self.settings.get("volumes", {}).items()},
-                "cache_tiles": bool(self.settings.get("cache_tiles", False)),
-                "cache_quality": str(self.settings.get("cache_quality", "high"))
             },
         }
         try:
@@ -152,12 +142,6 @@ class SaveData:
             self.settings["volumes"] = {}
         self.settings["volumes"][name] = float(value)
         self.save()
-
-    def set_cache_settings(self, enabled: bool, quality: str) -> None:
-        if self.settings.get("cache_tiles") != enabled or self.settings.get("cache_quality") != quality:
-            self.settings["cache_tiles"] = bool(enabled)
-            self.settings["cache_quality"] = str(quality)
-            self.save()
 
     def reset_progress(self) -> None:
         self.completed = {}

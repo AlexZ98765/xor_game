@@ -4,8 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QTabWidget, QWidget,
-    QLabel, QSlider, QGridLayout, QPushButton, QScrollArea,
-    QCheckBox, QRadioButton, QButtonGroup, QGroupBox
+    QLabel, QSlider, QGridLayout, QPushButton, QScrollArea
 )
 
 from . import theme
@@ -60,19 +59,6 @@ class SettingsDialog(QDialog):
                 background: {theme.CYAN};
                 border-radius: 3px;
             }}
-            QGroupBox {{
-                font-weight: 600;
-                border: 1px solid {theme.BORDER};
-                border-radius: 6px;
-                margin-top: 12px;
-                padding-top: 16px;
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                left: 12px;
-                padding: 0 6px;
-                color: {theme.CYAN};
-            }}
         """)
 
         layout = QVBoxLayout(self)
@@ -81,7 +67,6 @@ class SettingsDialog(QDialog):
 
         tabs = QTabWidget()
         tabs.addTab(self._create_sound_tab(), "Звук")
-        tabs.addTab(self._create_system_tab(), "Система")
         layout.addWidget(tabs)
 
         btn_close = QPushButton("Закрыть")
@@ -193,55 +178,3 @@ class SettingsDialog(QDialog):
         grid.setColumnStretch(1, 1)
         group_layout.addLayout(grid)
         return group
-
-    def _create_system_tab(self) -> QWidget:
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(16)
-
-        self.chk_cache = QCheckBox("Кэшировать тайлы (увеличивает производительность)")
-        self.chk_cache.setStyleSheet(f"color: {theme.TEXT}; font-size: 15px; font-weight: 600;")
-        self.chk_cache.setChecked(self.save.settings.get("cache_tiles", False))
-        layout.addWidget(self.chk_cache)
-
-        self.quality_group = QGroupBox("Режим кэширования")
-        self.quality_layout = QVBoxLayout(self.quality_group)
-        self.quality_layout.setSpacing(12)
-
-        self.quality_btn_group = QButtonGroup(self)
-
-        self.radio_high = QRadioButton("Высокое качество (без потери визуала, умеренный прирост скорости)")
-        self.radio_high.setStyleSheet(f"color: {theme.TEXT}; font-size: 14px;")
-        self.radio_high.setChecked(self.save.settings.get("cache_quality", "high") == "high")
-
-        self.radio_low = QRadioButton("Низкое качество (максимальная скорость, возможно лёгкое размытие)")
-        self.radio_low.setStyleSheet(f"color: {theme.TEXT}; font-size: 14px;")
-        self.radio_low.setChecked(self.save.settings.get("cache_quality", "high") == "low")
-
-        self.quality_btn_group.addButton(self.radio_high)
-        self.quality_btn_group.addButton(self.radio_low)
-
-        self.quality_layout.addWidget(self.radio_high)
-        self.quality_layout.addWidget(self.radio_low)
-        layout.addWidget(self.quality_group)
-
-        def toggle_quality(enabled: bool):
-            self.quality_group.setEnabled(enabled)
-            self.save.set_cache_settings(enabled, "high" if self.radio_high.isChecked() else "low")
-            if hasattr(self.parent(), "notify_cache_settings_changed"):
-                self.parent().notify_cache_settings_changed()
-
-        self.chk_cache.toggled.connect(toggle_quality)
-        self.radio_high.toggled.connect(lambda: self.save.set_cache_settings(self.chk_cache.isChecked(), "high"))
-        self.radio_low.toggled.connect(lambda: self.save.set_cache_settings(self.chk_cache.isChecked(), "low"))
-
-        toggle_quality(self.chk_cache.isChecked())
-        layout.addStretch(1)
-
-        info = QLabel("Изменения вступают в силу немедленно. Если игра начала тормозить, попробуйте отключить кэш или сменить режим качества.")
-        info.setWordWrap(True)
-        info.setStyleSheet(f"color: {theme.MUTED}; font-size: 12px; font-style: italic;")
-        layout.addWidget(info)
-
-        return widget

@@ -123,6 +123,7 @@ def _bar(p: QPainter, rect: QRectF, fraction: float, color_from: str,
     p.setBrush(QBrush(grad))
     p.drawRoundedRect(fr, r, r)
 
+# ---------------------------------------------------------------------------
 def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -194,8 +195,10 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
     p.setPen(QPen(_c("#4965a8", 0.75), 1.2))
     p.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), 12.0, 12.0)
 
+# ---------------------------------------------------------------------------
 class ShieldCard(QWidget):
     swap_requested = Signal()
+
     HEADER = 26.0
 
     def __init__(self, parent=None):
@@ -442,6 +445,7 @@ class MovesCard(QWidget):
             _bar(p, QRectF(16.0, 72.0, w - 32.0, 8.0), used_frac, "#1fa5c9", col)
         p.end()
 
+# ---------------------------------------------------------------------------
 class GamePage(QWidget):
     levels_requested = Signal()
     menu_requested = Signal()
@@ -520,7 +524,7 @@ class GamePage(QWidget):
 
         self.btn_settings = QPushButton("⚙")
         self.btn_settings.setProperty("kind", "ghost")
-        self.btn_settings.setFixedWidth(42)
+        self.btn_settings.setFixedWidth(50)
         self.btn_settings.setToolTip("Настройки")
         self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_settings.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -539,7 +543,7 @@ class GamePage(QWidget):
 
         content = QHBoxLayout()
         content.setSpacing(18)
-        self.board = BoardView(settings_getter=lambda: self.save.settings)
+        self.board = BoardView()
         self.board.slide_ended.connect(self._on_slide_ended)
         content.addWidget(self.board, 1)
 
@@ -628,10 +632,6 @@ class GamePage(QWidget):
 
         self._quicksave: tuple[int, GameState] | None = None
         self._long_slides_pending = 0
-
-    def notify_cache_settings_changed(self) -> None:
-        if hasattr(self.board, "clear_tile_cache"):
-            self.board.clear_tile_cache()
 
     def _make_button(self, text: str, kind: str, tooltip: str, w: int | None,
                      h: int, handler) -> QPushButton:
