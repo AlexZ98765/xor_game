@@ -405,9 +405,11 @@ class BoardView(QWidget):
 
         if slides:
             self._rebuild_animating_cells()
-            # Сбрасываем базу ОДИН РАЗ при старте анимации
+            # Сбрасываем кэши
             self._base = None
             self._base_key = None
+            self._shield_cache = None
+            self._shield_cache_key = None
 
             # === СИНХРОНИЗАЦИЯ ДВИЖЕНИЯ ЩИТА С ТОЛКАЕМЫМ ОБЪЕКТОМ ===
             if self.state is not None and first_slide_dur is not None:
@@ -434,6 +436,12 @@ class BoardView(QWidget):
                     })
                     self._animating_cells.add((shield_slide[0], shield_slide[1]))
                     self._animating_cells.add((shield_slide[2], shield_slide[3]))
+
+            # Немедленно перерисовываем базу, чтобы в первом кадре анимации
+            # не было дублирования объектов и задержки щита
+            side = self.board_rect().width()
+            dpr = self.devicePixelRatioF()
+            self._render_base(side, dpr)
 
         if len(self._effects) > 40: self._effects = self._effects[-40:]
 
