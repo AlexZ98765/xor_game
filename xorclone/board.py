@@ -55,8 +55,7 @@ class BoardView(QWidget):
     # =====================================================================
     # ВКЛЮЧИТЕ ЭТОТ ФЛАГ В True ДЛЯ ЗАМЕРА ПРОИЗВОДИТЕЛЬНОСТИ
     # =====================================================================
-    ENABLE_PERFORMANCE_LOGGING = True
-
+    ENABLE_PERFORMANCE_LOGGING = False
     PAD = 8.0
     SLIDE_PER_CELL = 0.05
     SLIDE_MIN_DUR = 0.05
@@ -73,6 +72,12 @@ class BoardView(QWidget):
 
         self._base: QPixmap | None = None
         self._base_key = None
+
+        # Для Dirty Rect
+        self._prev_grid_bytes: bytes | None = None
+        self._prev_wall_vis: bool = True
+        self._prev_exit_open: bool = False
+        self._prev_cam: tuple[int, int] = (0, 0)
 
         # Кэш анимированных объектов
         self._anim_cache: QPixmap | None = None
@@ -170,7 +175,10 @@ class BoardView(QWidget):
     def clear_tile_cache(self) -> None:
         self._base = self._base_key = None
         self._anim_cache = self._anim_cache_key = None
-        # НЕ сбрасываем glow и border — они зависят только от размера окна
+        self._prev_grid_bytes = None
+        self._prev_wall_vis = True
+        self._prev_exit_open = False
+        self._prev_cam = (0, 0)
 
     def set_zoomed(self, on: bool) -> None:
         on = bool(on)
@@ -442,6 +450,23 @@ class BoardView(QWidget):
         if self.ENABLE_PERFORMANCE_LOGGING:
             self._base_misses += 1
 
+        # Dirty Rect: если база существует и изменились только тайлы — перерисовываем только изменённые клетки
+        if (self._base is not None and
+                self._prev_grid_bytes is not None and
+                self._prev_wall_vis == wall_vis and
+                self._prev_exit_open == exit_open and
+                self._prev_cam == cam and
+                len(self._prev_grid_bytes) == len(grid_bytes)):
+            # Находим и перерисовываем только изменённые клетки
+            self._update_dirty_cells(self._prev_grid_bytes, grid_bytes, side, dpr, wall_vis, exit_open)
+            self._base_key = key
+            self._prev_grid_bytes = grid_bytes
+            self._prev_wall_vis = wall_vis
+            self._prev_exit_open = exit_open
+            self._prev_cam = cam
+            return self._base
+
+        # Полная перерисовка
         px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
         px.setDevicePixelRatio(dpr)
         px.fill(Qt.GlobalColor.transparent)
@@ -481,7 +506,57 @@ class BoardView(QWidget):
         p.end()
         self._base = px
         self._base_key = key
+        self._prev_grid_bytes = grid_bytes
+        self._prev_wall_vis = wall_vis
+        self._prev_exit_open = exit_open
+        self._prev_cam = cam
         return px
+
+    def _update_dirty_cells(self, old_grid: bytes, new_grid: bytes, side: float, dpr: float, wall_vis: bool,
+                            exit_open: bool):
+        """Перерисовывает только изменённые клетки в существующем _base (Dirty Rect)."""
+        if self._base is None:
+            return
+
+        cs = self._cell_size(side)
+        x0, y0 = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
+        x1 = min(W, x0 + self.ZOOM_CELLS) if self._zoomed else W
+        y1 = min(H, y0 + self.ZOOM_CELLS) if self._zoomed else H
+
+        # Находим все изменённые клетки
+        dirty_cells = []
+        for gy in range(y0, y1):
+            base_idx = gy * W
+            for gx in range(x0, x1):
+                idx = base_idx + gx
+                if old_grid[idx] != new_grid[idx]:
+                    dirty_cells.append((gx, gy))
+
+        if not dirty_cells:
+            return
+
+        # Создаём QPainter на существующем _base
+        p = QPainter(self._base)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # Рисуем только изменённые клетки с небольшим отступом для захвата теней/эффектов
+        padding = 2.0
+        for gx, gy in dirty_cells:
+            tx = (gx - x0) * cs
+            ty = (gy - y0) * cs
+
+            # Устанавливаем clip rect с отступом
+            p.setClipRect(QRectF(tx - padding, ty - padding, cs + 2 * padding, cs + 2 * padding))
+
+            # Рисуем пол
+            tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
+
+            # Рисуем тайл, если есть
+            ch = ICON_TO_CHAR[new_grid[gy * W + gx]]
+            if ch not in (".", "g", "w", "G", "T", "A", "B", "?"):
+                tiles.draw_tile(p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis, exit_open=exit_open)
+
+        p.end()
 
     def _render_anim_cache(self, side: float, dpr: float, cs: float, cam_x: int, cam_y: int, t: float, exit_open: bool) -> QPixmap:
         """Рендерит анимированные объекты в pixmap — кэшируется по времени."""
