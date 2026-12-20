@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 import time
+from typing import Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -67,15 +68,8 @@ def _blend(c1: str | QColor, c2: str | QColor, t: float) -> QColor:
 def _particles(seed: int, n: int, speed_lo: float, speed_hi: float,
                size_lo: float, size_hi: float, colors: list[str]):
     rng = random.Random(seed)
-    out = []
-    for _ in range(n):
-        out.append((
-            rng.uniform(0.0, math.tau),
-            rng.uniform(speed_lo, speed_hi),
-            rng.uniform(size_lo, size_hi),
-            colors[rng.randrange(len(colors))],
-        ))
-    return out
+    return [(rng.uniform(0.0, math.tau), rng.uniform(speed_lo, speed_hi),
+             rng.uniform(size_lo, size_hi), colors[rng.randrange(len(colors))]) for _ in range(n)]
 
 class BoardView(QWidget):
     slide_ended = Signal()
@@ -88,20 +82,27 @@ class BoardView(QWidget):
     ZOOM_MARGIN = 1
 
     ANIM_CACHE_INTERVAL = 0.1  # 100мс = 10 FPS для анимированных объектов
-    FOG_CACHE_INTERVAL = 9999.0  # Статичный туман
+    FOG_CACHE_INTERVAL = 9999.0
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, settings_getter: Callable[[], dict] | None = None):
         super().__init__(parent)
         self.setMinimumSize(420, 420)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.state: GameState | None = None
-        # Кэш отдельных тайлов (с правильным DPR)
+        self._settings_getter = settings_getter or (lambda: {})
+
+        # Кэш отдельных тайлов
         self._tile_cache: dict[tuple, QPixmap] = {}
+        self._last_cache_settings = None
+
         # Два слоя
         self._floor_layer: QPixmap | None = None
         self._floor_layer_key = None
         self._tiles_layer: QPixmap | None = None
         self._tiles_layer_key = None
+        self._base: QPixmap | None = None  # Для режима без кэша (оригинал)
+        self._base_key = None
+
         self._fields: list[tuple[int, int, str]] = []
         self._teleports: list[tuple[int, int]] = []
         self._exits: list[tuple[int, int]] = []
@@ -113,19 +114,23 @@ class BoardView(QWidget):
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
         self._animating_cells: set[tuple[int, int]] = set()
+
         # Fog of war
         self._fog = FogOfWar()
         self._fog_main_pixmap: QPixmap | None = None
         self._fog_main_key = None
         self._fog_stars_pixmap: QPixmap | None = None
         self._fog_stars_key = None
+
         # Zoom
         self._zoomed = False
         self._cam_x = 0
         self._cam_y = 0
+
         # Anim cache
         self._anim_cache: QPixmap | None = None
         self._anim_cache_key = None
+
         # Shield cache
         self._shield_cache: QPixmap | None = None
         self._shield_cache_key = None
@@ -135,6 +140,13 @@ class BoardView(QWidget):
     # ------------------------------------------------------------------
     def zoomed(self) -> bool:
         return self._zoomed
+
+    def clear_tile_cache(self) -> None:
+        self._tile_cache.clear()
+        self._floor_layer = self._floor_layer_key = None
+        self._tiles_layer = self._tiles_layer_key = None
+        self._base = self._base_key = None
+        self._last_cache_settings = None
 
     def set_zoomed(self, on: bool) -> None:
         on = bool(on)
@@ -252,11 +264,7 @@ class BoardView(QWidget):
         self.update()
 
     def _invalidate(self) -> None:
-        self._tile_cache.clear()
-        self._floor_layer = None
-        self._floor_layer_key = None
-        self._tiles_layer = None
-        self._tiles_layer_key = None
+        self.clear_tile_cache()
         self._anim_cache = None
         self._anim_cache_key = None
         self._shield_cache = None
@@ -517,25 +525,35 @@ class BoardView(QWidget):
         return path
 
     # ------------------------------------------------------------------
-    # КЭШ ОТДЕЛЬНЫХ ТАЙЛОВ С ПРАВИЛЬНЫМ DPR
+    # ЛОГИКА КЭШИРОВАНИЯ (БЫСТРАЯ + HiDPI КАЧЕСТВО)
     # ------------------------------------------------------------------
-    def _get_cached_tile(self, ch: str, cs: float, dpr: float, t: float,
-                         wall_vis: bool, exit_open: bool) -> QPixmap:
-        """Кэширует тайл в QPixmap с правильным DPR для HiDPI."""
+    def _get_cache_settings(self):
+        settings = self._settings_getter()
+        return bool(settings.get("cache_tiles", False)), str(settings.get("cache_quality", "high"))
+
+    def _check_cache_invalidation(self):
+        current = self._get_cache_settings()
+        if current != self._last_cache_settings:
+            self.clear_tile_cache()
+
+    def _get_cached_tile(self, ch: str, cs: float, dpr: float, t: float, wall_vis: bool, exit_open: bool) -> QPixmap:
+        """Возвращает кэшированный QPixmap для тайла с идеальным качеством HiDPI."""
+        cache_enabled, quality = self._get_cache_settings()
         t_bucket = int(t / self.ANIM_CACHE_INTERVAL) if ch in ("g", "w", "T", "G") else 0
-        key = (ch, round(cs, 2), round(dpr, 3), t_bucket, wall_vis, exit_open)
+        key = (ch, round(cs, 2), round(dpr, 3), t_bucket, wall_vis, exit_open, quality)
 
         if key in self._tile_cache:
             return self._tile_cache[key]
 
-        # Создаём pixmap с правильным DPR
+        # Создаем pixmap физического размера для идеального качества на HiDPI
         px_size = int(round(cs * dpr))
         px = QPixmap(px_size, px_size)
-        px.setDevicePixelRatio(dpr)
+        px.setDevicePixelRatio(dpr)  # Ключевой момент: Qt знает реальный размер
         px.fill(Qt.GlobalColor.transparent)
 
         p = QPainter(px)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Для высокого качества включаем сглаживание, для низкого - выключаем
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, quality == "high")
         # Рисуем в логических координатах 0, 0, cs, cs
         tiles.draw_tile(p, 0, 0, cs, ch, t=t, wall_vis=wall_vis, exit_open=exit_open)
         p.end()
@@ -544,21 +562,20 @@ class BoardView(QWidget):
         return px
 
     def _get_cached_floor(self, gx: int, gy: int, cs: float, dpr: float) -> QPixmap:
-        """Кэширует пол в QPixmap с правильным DPR."""
-        key = ("floor", gx, gy, round(cs, 2), round(dpr, 3))
+        """Возвращает кэшированный QPixmap для пола с идеальным качеством HiDPI."""
+        cache_enabled, quality = self._get_cache_settings()
+        key = ("floor", gx, gy, round(cs, 2), round(dpr, 3), quality)
 
         if key in self._tile_cache:
             return self._tile_cache[key]
 
-        # Создаём pixmap с правильным DPR
         px_size = int(round(cs * dpr))
         px = QPixmap(px_size, px_size)
         px.setDevicePixelRatio(dpr)
         px.fill(Qt.GlobalColor.transparent)
 
         p = QPainter(px)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        # Рисуем в логических координатах 0, 0, cs, cs
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, quality == "high")
         tiles.draw_floor_cell(p, 0, 0, cs, gx, gy)
         p.end()
 
@@ -566,10 +583,66 @@ class BoardView(QWidget):
         return px
 
     # ------------------------------------------------------------------
-    # ДВА СЛОЯ ВМЕСТО ОДНОГО _base
-    # ------------------------------------------------------------------
+    def _render_base_original(self, side: float, dpr: float) -> QPixmap:
+        """Оригинальный метод отрисовки (используется, если кэш выключен)"""
+        st = self.state
+        grid_bytes = bytes(st.grid) if st is not None else b""
+        wall_vis = st.wall_vis if st is not None else True
+        exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
+        anim = frozenset(self._animating_cells)
+        cam = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
+        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, anim, cam)
+        if self._base is not None and self._base_key == key:
+            return self._base
+
+        px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
+        px.setDevicePixelRatio(dpr)
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        radius = side * 0.024
+        p.setClipPath(self._rounded_path(QRectF(0, 0, side, side), radius))
+
+        bg = QLinearGradient(0, 0, side, side)
+        bg.setColorAt(0.0, QColor("#091120"))
+        bg.setColorAt(0.5, QColor("#070d1a"))
+        bg.setColorAt(1.0, QColor("#050913"))
+        p.fillRect(QRectF(0, 0, side, side), QBrush(bg))
+
+        cs = self._cell_size(side)
+        x0, y0 = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
+        x1 = min(W, x0 + self.ZOOM_CELLS) if self._zoomed else W
+        y1 = min(H, y0 + self.ZOOM_CELLS) if self._zoomed else H
+
+        for gy in range(y0, y1):
+            for gx in range(x0, x1):
+                tx = (gx - x0) * cs
+                ty = (gy - y0) * cs
+                tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
+
+        if st is not None:
+            anim_lookup = self._animating_cells
+            for gy in range(y0, y1):
+                base = gy * W
+                for gx in range(x0, x1):
+                    if (gx, gy) in anim_lookup:
+                        continue
+                    ch = ICON_TO_CHAR[st.grid[base + gx]]
+                    if ch in (".", "g", "w", "G", "T", "A", "B", "?"):
+                        continue
+                    tx = (gx - x0) * cs
+                    ty = (gy - y0) * cs
+                    tiles.draw_tile(p, tx, ty, cs, ch, t=0.0,
+                                    wall_vis=wall_vis, exit_open=exit_open)
+        p.end()
+        self._base = px
+        self._base_key = key
+        return px
+
     def _render_floor_layer(self, side: float, dpr: float) -> QPixmap:
         """Рендерит только пол — кэшируется до изменения размера/зума."""
+        self._check_cache_invalidation()
+        cache_enabled, _ = self._get_cache_settings()
         cam = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
         key = (round(side, 2), round(dpr, 3), cam)
         if self._floor_layer is not None and self._floor_layer_key == key:
@@ -601,9 +674,12 @@ class BoardView(QWidget):
             for gx in range(x0, x1):
                 tx = (gx - x0) * cs
                 ty = (gy - y0) * cs
-                floor_tile = self._get_cached_floor(gx, gy, cs, dpr)
-                # Используем QPointF для точного позиционирования (без сглаживания)
-                p.drawPixmap(QPointF(tx, ty), floor_tile)
+                if cache_enabled:
+                    floor_tile = self._get_cached_floor(gx, gy, cs, dpr)
+                    # QPointF гарантирует корректную отрисовку с учетом DevicePixelRatio
+                    p.drawPixmap(QPointF(tx, ty), floor_tile)
+                else:
+                    tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
 
         p.end()
         self._floor_layer = px
@@ -612,11 +688,15 @@ class BoardView(QWidget):
 
     def _render_tiles_layer(self, side: float, dpr: float) -> QPixmap:
         """Рендерит статичные тайлы — кэшируется до изменения карты."""
+        self._check_cache_invalidation()
+        cache_enabled, _ = self._get_cache_settings()
         st = self.state
         grid_bytes = bytes(st.grid) if st is not None else b""
         wall_vis = st.wall_vis if st is not None else True
         exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
         cam = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
+
+        # ВАЖНО: 'anim' НАМЕРЕННО ИСКЛЮЧЁН из ключа. Это предотвращает перерисовку 1024 клеток при анимации.
         key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, cam)
         if self._tiles_layer is not None and self._tiles_layer_key == key:
             return self._tiles_layer
@@ -639,16 +719,23 @@ class BoardView(QWidget):
 
         if st is not None:
             grid = st.grid
+            anim_lookup = self._animating_cells  # ЭТО УБИРАЕТ ДВОЕНИЕ!
             for gy in range(y0, y1):
                 base = gy * W
                 for gx in range(x0, x1):
+                    if (gx, gy) in anim_lookup:
+                        continue  # Пропускаем анимируемые клетки, они рисуются в эффектах
                     ch = ICON_TO_CHAR[grid[base + gx]]
                     if ch in (".", "g", "w", "G", "T", "A", "B", "?"):
                         continue
                     tx = (gx - x0) * cs
                     ty = (gy - y0) * cs
-                    tile = self._get_cached_tile(ch, cs, dpr, 0.0, wall_vis, exit_open)
-                    p.drawPixmap(QPointF(tx, ty), tile)
+                    if cache_enabled:
+                        tile = self._get_cached_tile(ch, cs, dpr, 0.0, wall_vis, exit_open)
+                        p.drawPixmap(QPointF(tx, ty), tile)
+                    else:
+                        tiles.draw_tile(p, tx, ty, cs, ch, t=0.0,
+                                        wall_vis=wall_vis, exit_open=exit_open)
         p.end()
         self._tiles_layer = px
         self._tiles_layer_key = key
@@ -698,6 +785,8 @@ class BoardView(QWidget):
                            cs: float, cam_x: int, cam_y: int, t: float,
                            exit_open: bool) -> QPixmap:
         """Рендерит анимированные объекты (поля, телепорты, выходы) в pixmap."""
+        self._check_cache_invalidation()
+        cache_enabled, _ = self._get_cache_settings()
         t_bucket = int(t / self.ANIM_CACHE_INTERVAL)
         key = (round(side, 2), round(dpr, 3), t_bucket, cam_x, cam_y,
                self._zoomed, exit_open,
@@ -716,22 +805,31 @@ class BoardView(QWidget):
                 continue
             x = (gx - cam_x) * cs
             y = (gy - cam_y) * cs
-            tile = self._get_cached_tile(ch, cs, dpr, t, True, exit_open)
-            p.drawPixmap(QPointF(x, y), tile)
+            if cache_enabled:
+                tile = self._get_cached_tile(ch, cs, dpr, t, True, exit_open)
+                p.drawPixmap(QPointF(x, y), tile)
+            else:
+                tiles.draw_tile(p, x, y, cs, ch, t=t)
         for gx, gy in self._teleports:
             if self._zoomed and not self._in_view(gx, gy):
                 continue
             x = (gx - cam_x) * cs
             y = (gy - cam_y) * cs
-            tile = self._get_cached_tile("T", cs, dpr, t, True, exit_open)
-            p.drawPixmap(QPointF(x, y), tile)
+            if cache_enabled:
+                tile = self._get_cached_tile("T", cs, dpr, t, True, exit_open)
+                p.drawPixmap(QPointF(x, y), tile)
+            else:
+                tiles.draw_tile(p, x, y, cs, "T", t=t)
         for gx, gy in self._exits:
             if self._zoomed and not self._in_view(gx, gy):
                 continue
             x = (gx - cam_x) * cs
             y = (gy - cam_y) * cs
-            tile = self._get_cached_tile("G", cs, dpr, t, True, exit_open)
-            p.drawPixmap(QPointF(x, y), tile)
+            if cache_enabled:
+                tile = self._get_cached_tile("G", cs, dpr, t, True, exit_open)
+                p.drawPixmap(QPointF(x, y), tile)
+            else:
+                tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
 
         p.end()
         self._anim_cache = px
@@ -817,57 +915,81 @@ class BoardView(QWidget):
         p.setBrush(QBrush(glow))
         p.drawRoundedRect(rect.adjusted(-10, -10, 10, 10), 26, 26)
 
-        floor_layer = self._render_floor_layer(side, dpr)
-        tiles_layer = self._render_tiles_layer(side, dpr)
-
+        cache_enabled, _ = self._get_cache_settings()
         board_path = self._rounded_path(rect, side * 0.024)
         p.save()
         p.setClipPath(board_path)
-        p.drawPixmap(QPointF(bx, by), floor_layer)
-        p.drawPixmap(QPointF(bx, by), tiles_layer)
+
+        if cache_enabled:
+            p.drawPixmap(QPointF(bx, by), self._render_floor_layer(side, dpr))
+            p.drawPixmap(QPointF(bx, by), self._render_tiles_layer(side, dpr))
+        else:
+            p.drawPixmap(QPointF(bx, by), self._render_base_original(side, dpr))
 
         exit_open = st.masks_collected >= st.mask_total
         cam_x = self._cam_x if self._zoomed else 0
         cam_y = self._cam_y if self._zoomed else 0
 
-        anim_cache = self._render_anim_cache(side, dpr, cs, cam_x, cam_y, t, exit_open)
-        p.drawPixmap(QPointF(bx, by), anim_cache)
+        # Анимированные объекты (поля, телепорты, выходы) должны рисоваться ВСЕГДА
+        if cache_enabled:
+            p.drawPixmap(QPointF(bx, by), self._render_anim_cache(side, dpr, cs, cam_x, cam_y, t, exit_open))
+        else:
+            for gx, gy, ch in self._fields:
+                if self._zoomed and not self._in_view(gx, gy): continue
+                x, y = bx + (gx - cam_x) * cs, by + (gy - cam_y) * cs
+                tiles.draw_tile(p, x, y, cs, ch, t=t)
+            for gx, gy in self._teleports:
+                if self._zoomed and not self._in_view(gx, gy): continue
+                x, y = bx + (gx - cam_x) * cs, by + (gy - cam_y) * cs
+                tiles.draw_tile(p, x, y, cs, "T", t=t)
+            for gx, gy in self._exits:
+                if self._zoomed and not self._in_view(gx, gy): continue
+                x, y = bx + (gx - cam_x) * cs, by + (gy - cam_y) * cs
+                tiles.draw_tile(p, x, y, cs, "G", t=t, exit_open=exit_open)
 
         fog_main, fog_stars = self._render_fog(side, dpr)
-        if fog_main is not None:
-            p.drawPixmap(QPointF(bx, by), fog_main)
-        if fog_stars is not None:
-            p.drawPixmap(QPointF(bx, by), fog_stars)
+        if fog_main is not None: p.drawPixmap(QPointF(bx, by), fog_main)
+        if fog_stars is not None: p.drawPixmap(QPointF(bx, by), fog_stars)
 
-        # Slide effects — ПЕРЕД щитами (щит толкает объект сзади)
+        # Slide effects — ПЕРЕД щитами
         for eff in self._effects:
-            if eff["kind"] != "slide":
-                continue
+            if eff["kind"] != "slide": continue
             age = t - eff["t0"]
-            if age < 0.0:
-                continue
-            k = age / eff["dur"]
-            if k > 1.25:
-                continue
-            if not self._effect_visible(eff):
-                continue
+            if age < 0.0 or (k := age / eff["dur"]) > 1.25 or not self._effect_visible(eff): continue
             self._paint_effect(p, eff, min(1.0, k), bx, by, cs, cam_x, cam_y)
 
-        shield_cache = self._render_shield_cache(side, dpr, cs, cam_x, cam_y, t)
-        p.drawPixmap(QPointF(bx, by), shield_cache)
+        # Щиты должны рисоваться ВСЕГДА
+        if cache_enabled:
+            p.drawPixmap(QPointF(bx, by), self._render_shield_cache(side, dpr, cs, cam_x, cam_y, t))
+        else:
+            positions = [st.player_pos(0), st.player_pos(1)]
+            active_pos = positions[st.cur] if st.cur in (0, 1) else None
+            for idx in (0, 1):
+                pos = positions[idx]
+                if pos is None or idx == st.cur: continue
+                if self._zoomed and not self._in_view(*pos): continue
+                x, y = bx + (pos[0] - cam_x) * cs, by + (pos[1] - cam_y) * cs
+                p.save()
+                p.translate(x + cs / 2.0, y + cs / 2.0)
+                p.scale(cs / 24.0, cs / 24.0)
+                p.translate(-12.0, -12.0)
+                tiles.draw_shield(p, idx, active=False, t=t)
+                p.restore()
+
+            if active_pos is not None and (not self._zoomed or self._in_view(*active_pos)):
+                x, y = bx + (active_pos[0] - cam_x) * cs, by + (active_pos[1] - cam_y) * cs
+                p.save()
+                p.translate(x + cs / 2.0, y + cs / 2.0)
+                p.scale(cs / 24.0, cs / 24.0)
+                p.translate(-12.0, -12.0)
+                tiles.draw_shield(p, st.cur, active=True, t=t)
+                p.restore()
 
         # Остальные эффекты — ПОСЛЕ щитов
         for eff in self._effects:
-            if eff["kind"] == "slide":
-                continue
+            if eff["kind"] == "slide": continue
             age = t - eff["t0"]
-            if age < 0.0:
-                continue
-            k = age / eff["dur"]
-            if k > 1.25:
-                continue
-            if not self._effect_visible(eff):
-                continue
+            if age < 0.0 or (k := age / eff["dur"]) > 1.25 or not self._effect_visible(eff): continue
             self._paint_effect(p, eff, min(1.0, k), bx, by, cs, cam_x, cam_y)
         p.restore()
 

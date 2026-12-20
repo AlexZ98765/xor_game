@@ -539,7 +539,7 @@ class GamePage(QWidget):
 
         content = QHBoxLayout()
         content.setSpacing(18)
-        self.board = BoardView()
+        self.board = BoardView(settings_getter=lambda: self.save.settings)
         self.board.slide_ended.connect(self._on_slide_ended)
         content.addWidget(self.board, 1)
 
@@ -628,6 +628,10 @@ class GamePage(QWidget):
 
         self._quicksave: tuple[int, GameState] | None = None
         self._long_slides_pending = 0
+
+    def notify_cache_settings_changed(self) -> None:
+        if hasattr(self.board, "clear_tile_cache"):
+            self.board.clear_tile_cache()
 
     def _make_button(self, text: str, kind: str, tooltip: str, w: int | None,
                      h: int, handler) -> QPushButton:
