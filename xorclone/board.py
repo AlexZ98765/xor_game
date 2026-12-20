@@ -62,7 +62,8 @@ class BoardView(QWidget):
     SLIDE_MIN_DUR = 0.05
     ZOOM_CELLS = 8
     ZOOM_MARGIN = 1
-    ANIM_CACHE_INTERVAL = 0.1  # 100мс = 10 FPS для анимированных объектов
+    # Увеличено с 0.1 до 0.3 — анимация обновляется реже, но визуально незаметно
+    ANIM_CACHE_INTERVAL = 0.3  # 300мс ≈ 3.3 FPS для анимированных объектов
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -101,6 +102,12 @@ class BoardView(QWidget):
 
         self._shield_cache: QPixmap | None = None
         self._shield_cache_key = None
+
+        # Кэши для статичных элементов (Glow и Border)
+        self._glow_cache: QPixmap | None = None
+        self._glow_cache_key = None
+        self._border_cache: QPixmap | None = None
+        self._border_cache_key = None
 
         # --- PERFORMANCE LOGGING STATE ---
         self._perf_frame_count = 0
@@ -163,6 +170,7 @@ class BoardView(QWidget):
     def clear_tile_cache(self) -> None:
         self._base = self._base_key = None
         self._anim_cache = self._anim_cache_key = None
+        # НЕ сбрасываем glow и border — они зависят только от размера окна
 
     def set_zoomed(self, on: bool) -> None:
         on = bool(on)
@@ -605,14 +613,29 @@ class BoardView(QWidget):
         t = self._time
         cs = self._cell_size(side)
 
+        # --- GLOW (кэшируется) ---
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
-        glow = QRadialGradient(rect.center(), side * 0.72)
-        glow.setColorAt(0.0, QColor(62, 230, 255, 26))
-        glow.setColorAt(0.62, QColor(77, 155, 255, 12))
-        glow.setColorAt(1.0, QColor(7, 11, 22, 0))
-        p.setPen(NO_PEN)
-        p.setBrush(QBrush(glow))
-        p.drawRoundedRect(rect.adjusted(-10, -10, 10, 10), 26, 26)
+        glow_key = (round(side, 2), round(dpr, 3))
+        if self._glow_cache is None or self._glow_cache_key != glow_key:
+            # Создаём pixmap размером (side + 20) x (side + 20) для захвата glow-эффекта
+            glow_w = side + 20.0
+            glow_h = side + 20.0
+            glow_px = QPixmap(int(round(glow_w * dpr)), int(round(glow_h * dpr)))
+            glow_px.setDevicePixelRatio(dpr)
+            glow_px.fill(Qt.GlobalColor.transparent)
+            gp = QPainter(glow_px)
+            gp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            glow = QRadialGradient(QPointF(glow_w / 2.0, glow_h / 2.0), side * 0.72)
+            glow.setColorAt(0.0, QColor(62, 230, 255, 26))
+            glow.setColorAt(0.62, QColor(77, 155, 255, 12))
+            glow.setColorAt(1.0, QColor(7, 11, 22, 0))
+            gp.setPen(NO_PEN)
+            gp.setBrush(QBrush(glow))
+            gp.drawRoundedRect(QRectF(0, 0, glow_w, glow_h), 26, 26)
+            gp.end()
+            self._glow_cache = glow_px
+            self._glow_cache_key = glow_key
+        p.drawPixmap(QPointF(bx - 10, by - 10), self._glow_cache)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["glow"] += time.perf_counter() - t0
 
         board_path = self._rounded_path(rect, side * 0.024)
@@ -659,12 +682,28 @@ class BoardView(QWidget):
 
         p.restore()
 
+        # --- BORDER (кэшируется) ---
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_c("#5c7cd0", 0.42), 1.4))
-        p.drawRoundedRect(rect.adjusted(0.7, 0.7, -0.7, -0.7), side * 0.024, side * 0.024)
-        p.setPen(QPen(_c("#3ee6ff", 0.16), 3.0))
-        p.drawRoundedRect(rect.adjusted(-2.5, -2.5, 2.5, 2.5), side * 0.024 + 2, side * 0.024 + 2)
+        border_key = (round(side, 2), round(dpr, 3))
+        if self._border_cache is None or self._border_cache_key != border_key:
+            # Создаём pixmap размером (side + 6) x (side + 6) для захвата внешней рамки
+            border_w = side + 6.0
+            border_h = side + 6.0
+            border_px = QPixmap(int(round(border_w * dpr)), int(round(border_h * dpr)))
+            border_px.setDevicePixelRatio(dpr)
+            border_px.fill(Qt.GlobalColor.transparent)
+            bp = QPainter(border_px)
+            bp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            bp.setBrush(Qt.BrushStyle.NoBrush)
+            # Смещение на 3 пикселя, чтобы центрировать содержимое
+            bp.setPen(QPen(_c("#5c7cd0", 0.42), 1.4))
+            bp.drawRoundedRect(QRectF(3.7, 3.7, side - 1.4, side - 1.4), side * 0.024, side * 0.024)
+            bp.setPen(QPen(_c("#3ee6ff", 0.16), 3.0))
+            bp.drawRoundedRect(QRectF(0.5, 0.5, side + 5, side + 5), side * 0.024 + 2, side * 0.024 + 2)
+            bp.end()
+            self._border_cache = border_px
+            self._border_cache_key = border_key
+        p.drawPixmap(QPointF(bx - 3, by - 3), self._border_cache)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["border"] += time.perf_counter() - t0
 
         p.end()
