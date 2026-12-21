@@ -4,8 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -15,6 +23,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSizePolicy,
@@ -30,7 +39,9 @@ from .levelkit import (
     TILE_ORDER,
     MapFileError,
     Validation,
+    enforce_border_walls,
     export_embedded_maps,
+    is_border_cell,
     load_map_file,
     renumber,
     save_map_file,
@@ -95,7 +106,7 @@ class TilePalette(QWidget):
     tile_changed = Signal(str)
 
     COLS = 3
-    CELL = 56
+    CELL = 50
     GAP = 6
 
     def __init__(self, tile: str = "m", parent=None):
@@ -186,9 +197,16 @@ class TilePalette(QWidget):
 # Board
 # ---------------------------------------------------------------------------
 class EditorBoard(QWidget):
-    """Interactive 32x32 map canvas.  LMB paints the selected tile, RMB erases."""
+    """Interactive 32x32 map canvas with a locked outer wall frame.
+
+    LMB paints the selected tile and RMB erases.  Shift+LMB (or ordinary LMB
+    while selection mode is on) drags a rectangular selection inside the
+    editable 30x30 interior; the outer one-cell border is always walls.
+    """
 
     cell_changed = Signal(int, int, str)
+    content_changed = Signal()
+    selection_changed = Signal()
 
     PAD = 8.0
 
@@ -205,17 +223,21 @@ class EditorBoard(QWidget):
         self._hover: tuple[int, int] | None = None
         self._painting = False
         self._paint_char = "."
+        self._selection: tuple[int, int, int, int] | None = None
+        self._selection_mode = False
+        self._selecting = False
+        self._sel_anchor: tuple[int, int] | None = None
         self._pixmap: QPixmap | None = None
         self._pix_surface: tuple[float, float] | None = None
         self._pix_grid: bytes | None = None
 
     # -- model -------------------------------------------------------------
     def set_rows(self, rows) -> None:
-        parsed = [list(str(r)) for r in rows]
-        while len(parsed) < H:
-            parsed.append(["#"] * W)
+        raw = [list(str(r)) for r in rows]
+        while len(raw) < H:
+            raw.append(["#"] * W)
         for y in range(H):
-            row = parsed[y]
+            row = raw[y]
             if len(row) < W:
                 row.extend(["#"] * (W - len(row)))
             elif len(row) > W:
@@ -223,8 +245,13 @@ class EditorBoard(QWidget):
             for x in range(W):
                 if row[x] not in TILE_NAMES:
                     row[x] = "#"
-        self._rows = parsed[:H]
+        rows_locked = enforce_border_walls("".join(r) for r in raw[:H])
+        self._rows = [list(r) for r in rows_locked]
+        self._selection = None
+        self._selecting = False
+        self._sel_anchor = None
         self._invalidate()
+        self.selection_changed.emit()
         self.update()
 
     def rows(self) -> tuple[str, ...]:
@@ -235,12 +262,116 @@ class EditorBoard(QWidget):
 
     def set_read_only(self, on: bool) -> None:
         self._read_only = bool(on)
-        self.setCursor(Qt.CursorShape.ArrowCursor if self._read_only
-                       else Qt.CursorShape.CrossCursor)
         self._painting = False
+        self._selecting = False
+        self._sel_anchor = None
+        if self._read_only:
+            self._selection_mode = False
+            self._selection = None
+            self.selection_changed.emit()
+        self._update_cursor()
+        self.update()
 
     def read_only(self) -> bool:
         return self._read_only
+
+    def selection_mode(self) -> bool:
+        return self._selection_mode
+
+    def set_selection_mode(self, on: bool) -> None:
+        if self._read_only:
+            on = False
+        self._selection_mode = bool(on)
+        self._painting = False
+        self._update_cursor()
+        self.update()
+
+    def selection(self) -> tuple[int, int, int, int] | None:
+        return self._selection
+
+    def set_selection(self, rect: tuple[int, int, int, int] | None) -> None:
+        new: tuple[int, int, int, int] | None = None
+        if rect is not None and not self._read_only:
+            x0, y0, x1, y1 = (int(v) for v in rect)
+            x0, x1 = sorted((x0, x1))
+            y0, y1 = sorted((y0, y1))
+            x0 = max(1, min(W - 2, x0))
+            x1 = max(1, min(W - 2, x1))
+            y0 = max(1, min(H - 2, y0))
+            y1 = max(1, min(H - 2, y1))
+            if x0 <= x1 and y0 <= y1:
+                new = (x0, y0, x1, y1)
+        if new != self._selection:
+            self._selection = new
+            self.selection_changed.emit()
+            self.update()
+
+    def clear_selection(self) -> None:
+        self.set_selection(None)
+
+    def selection_rows(self) -> tuple[str, ...] | None:
+        """Characters inside the current selection (never border cells)."""
+        if self._selection is None:
+            return None
+        x0, y0, x1, y1 = self._selection
+        return tuple("".join(self._rows[y][x0:x1 + 1]) for y in range(y0, y1 + 1))
+
+    def apply_block(self, block, x0: int, y0: int) -> tuple[int, int, int, int] | None:
+        """Paste ``block`` with its top-left at ``(x0, y0)``, clipped to interior.
+
+        Returns the rectangle actually covered (in board coordinates), or
+        ``None`` if nothing could be pasted.  The locked border is never
+        touched.
+        """
+        if self._read_only or not block:
+            return None
+        src = [str(r) for r in block]
+        changed: list[tuple[int, int, str]] = []
+        min_x = min_y = 10 ** 6
+        max_x = max_y = -1
+        for dy, row in enumerate(src):
+            ty = int(y0) + dy
+            if ty <= 0 or ty >= H - 1:
+                continue
+            for dx, ch in enumerate(row):
+                tx = int(x0) + dx
+                if tx <= 0 or tx >= W - 1 or ch not in TILE_NAMES:
+                    continue
+                min_x, max_x = min(min_x, tx), max(max_x, tx)
+                min_y, max_y = min(min_y, ty), max(max_y, ty)
+                if self._rows[ty][tx] != ch:
+                    self._rows[ty][tx] = ch
+                    changed.append((tx, ty, ch))
+        if max_x < 0:
+            return None
+        if changed:
+            self._invalidate()
+            self.update()
+            self.content_changed.emit()
+        return (min_x, min_y, max_x, max_y)
+
+    def erase_selection(self) -> bool:
+        """Erase the selected interior rectangle to floor; returns True if changed."""
+        if self._selection is None or self._read_only:
+            return False
+        x0, y0, x1, y1 = self._selection
+        block = tuple("." * (x1 - x0 + 1) for _ in range(y1 - y0 + 1))
+        before = self.rows()
+        self.apply_block(block, x0, y0)
+        return self.rows() != before
+
+    def is_locked(self, x: int, y: int) -> bool:
+        return is_border_cell(x, y)
+
+    def _update_cursor(self) -> None:
+        if self._read_only:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        elif self._selection_mode:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        elif self._hover is not None and is_border_cell(*self._hover):
+            self.setCursor(Qt.CursorShape.ForbiddenCursor)
+        else:
+            self.setCursor(Qt.CursorShape.CrossCursor)
 
     def cell_at(self, pos: QPointF) -> tuple[int, int] | None:
         rect = self.board_rect()
@@ -253,9 +384,15 @@ class EditorBoard(QWidget):
             return gx, gy
         return None
 
+    @staticmethod
+    def _clamp_interior(x: int, y: int) -> tuple[int, int]:
+        return max(1, min(W - 2, x)), max(1, min(H - 2, y))
+
     def apply_cell(self, x: int, y: int, ch: str) -> bool:
         """Programmatic edit — handy for tests and for the generator hand-off."""
         if self._read_only or not (0 <= x < W and 0 <= y < H) or ch not in TILE_NAMES:
+            return False
+        if is_border_cell(x, y):
             return False
         if self._rows[y][x] == ch:
             return False
@@ -372,9 +509,45 @@ class EditorBoard(QWidget):
         p.setPen(QPen(QColor(92, 124, 208, 110), 1.4))
         p.drawRoundedRect(rect, side * 0.024, side * 0.024)
 
-        if self._hover is not None and not self._read_only:
+        cs = side / W
+        # Locked outer frame overlay: a dim band and an inner cyan guide.
+        band = QColor(4, 8, 18, 90)
+        p.fillRect(QRectF(rect.x(), rect.y(), side, cs), band)
+        p.fillRect(QRectF(rect.x(), rect.bottom() - cs, side, cs), band)
+        p.fillRect(QRectF(rect.x(), rect.y() + cs, cs, side - 2 * cs), band)
+        p.fillRect(QRectF(rect.right() - cs, rect.y() + cs, cs, side - 2 * cs), band)
+        inner = rect.adjusted(cs, cs, -cs, -cs)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(120, 160, 255, 90), 1.2, Qt.PenStyle.DashLine))
+        p.drawRect(inner)
+        # Tiny corner "wall bolts" make the lock affordance visible without text.
+        bolt = max(2.0, cs * 0.22)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(140, 180, 255, 150))
+        for bx in (rect.x() + cs * 0.5, rect.right() - cs * 0.5):
+            for by in (rect.y() + cs * 0.5, rect.bottom() - cs * 0.5):
+                p.drawEllipse(QPointF(bx, by), bolt, bolt)
+
+        if self._selection is not None:
+            sx0, sy0, sx1, sy1 = self._selection
+            sr = QRectF(rect.x() + sx0 * cs, rect.y() + sy0 * cs,
+                        (sx1 - sx0 + 1) * cs, (sy1 - sy0 + 1) * cs)
+            p.setPen(QPen(QColor(125, 243, 255, 235), 2.0))
+            p.setBrush(QColor(62, 230, 255, 38))
+            p.drawRect(sr)
+            # Bright corner ticks for the marquee.
+            tick = max(3.0, cs * 0.45)
+            p.setPen(QPen(QColor(220, 252, 255, 255), 2.4))
+            for cx, cy, dx, dy in (
+                (sr.left(), sr.top(), 1, 1), (sr.right(), sr.top(), -1, 1),
+                (sr.left(), sr.bottom(), 1, -1), (sr.right(), sr.bottom(), -1, -1),
+            ):
+                p.drawLine(QPointF(cx, cy), QPointF(cx + dx * tick, cy))
+                p.drawLine(QPointF(cx, cy), QPointF(cx, cy + dy * tick))
+
+        if (self._hover is not None and not self._read_only
+                and not is_border_cell(*self._hover)):
             gx, gy = self._hover
-            cs = side / W
             hr = QRectF(rect.x() + gx * cs, rect.y() + gy * cs, cs, cs)
             p.setPen(QPen(QColor(125, 243, 255, 230), 2.0))
             p.setBrush(QColor(62, 230, 255, 28))
@@ -388,13 +561,30 @@ class EditorBoard(QWidget):
     def mousePressEvent(self, event):
         if self._read_only:
             return
-        if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
-            cell = self.cell_at(QPointF(event.position()))
-            if cell is not None:
-                ch = self._tile if event.button() == Qt.MouseButton.LeftButton else "."
+        cell = self.cell_at(QPointF(event.position()))
+        if cell is None:
+            super().mousePressEvent(event)
+            return
+        left = event.button() == Qt.MouseButton.LeftButton
+        right = event.button() == Qt.MouseButton.RightButton
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if left and (self._selection_mode or shift):
+            ax, ay = self._clamp_interior(*cell)
+            self._selecting = True
+            self._sel_anchor = (ax, ay)
+            self._painting = False
+            self.set_selection((ax, ay, ax, ay))
+        elif left:
+            self._painting = True
+            self._paint_char = self._tile
+            self.apply_cell(cell[0], cell[1], self._tile)
+        elif right:
+            if self._selection_mode:
+                self.clear_selection()
+            else:
                 self._painting = True
-                self._paint_char = ch
-                self.apply_cell(cell[0], cell[1], ch)
+                self._paint_char = "."
+                self.apply_cell(cell[0], cell[1], ".")
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -402,18 +592,27 @@ class EditorBoard(QWidget):
         cell = self.cell_at(pos)
         if cell != self._hover:
             self._hover = cell
+            self._update_cursor()
             self.update()
-        if self._painting and cell is not None and not self._read_only:
+        if self._selecting and self._sel_anchor is not None:
+            if cell is not None:
+                cx, cy = self._clamp_interior(*cell)
+                ax, ay = self._sel_anchor
+                self.set_selection((ax, ay, cx, cy))
+        elif self._painting and cell is not None and not self._read_only:
             self.apply_cell(cell[0], cell[1], self._paint_char)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         self._painting = False
+        self._selecting = False
+        self._sel_anchor = None
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event):
         self._hover = None
         self._painting = False
+        self._update_cursor()
         self.update()
         super().leaveEvent(event)
 
@@ -421,6 +620,12 @@ class EditorBoard(QWidget):
 # ---------------------------------------------------------------------------
 # Editor page
 # ---------------------------------------------------------------------------
+DEFAULT_EDITOR_HINT = (
+    "32×32 · рамка заблокирована · ЛКМ — рисовать, ПКМ — стирать · "
+    "Shift+ЛКМ — выделить · Ctrl+C/X/V — буфер"
+)
+
+
 class EditorPage(QWidget):
     back_requested = Signal()
     play_requested = Signal(object, int)  # (list[Level], 0-based index)
@@ -432,9 +637,16 @@ class EditorPage(QWidget):
         self.current = 0
         self.dirty = False
         self._syncing = False
+        # Clipboard belongs to the editor page, not to a map, so it survives
+        # switching maps, loading another pack or navigating to the menu.
+        self.clipboard: tuple[str, ...] | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.setStyleSheet(CARD_STYLE)
+        # The page owns the keyboard shortcuts (Ctrl+C/X/V/A, Delete, Esc).
+        # Focus is pulled back here whenever the user clicks anything except
+        # the title field, so the shortcuts do not interrupt text editing.
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 14, 24, 16)
@@ -454,9 +666,10 @@ class EditorPage(QWidget):
         tcol.setSpacing(0)
         title = QLabel("Редактор карт")
         title.setStyleSheet(
-            f"color: {theme.TEXT}; font-size: 23px; font-weight: 800; letter-spacing: 0.2px;"
+            f"color: {theme.TEXT}; font-size: 21px; font-weight: 800; letter-spacing: 0.2px;"
         )
-        self.lbl_sub = QLabel("32×32  ·  ЛКМ — рисовать, ПКМ — стирать  ·  изменения сохраняются в файл или запускаются сразу")
+        self.lbl_sub = QLabel(DEFAULT_EDITOR_HINT)
+        self.lbl_sub.setWordWrap(True)
         self.lbl_sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 12px; font-weight: 500;")
         tcol.addWidget(title)
         tcol.addWidget(self.lbl_sub)
@@ -469,21 +682,33 @@ class EditorPage(QWidget):
         self.btn_save = QPushButton("Сохранить…")
         self.btn_save.setProperty("kind", "ghost")
         self.btn_save.setToolTip("Сохранить текущий набор карт в файл")
-        self.btn_export_set = QPushButton("Экспорт набора…")
-        self.btn_export_set.setProperty("kind", "ghost")
-        self.btn_export_set.setToolTip("Экспортировать набор в JSON или в Python-модуль LEVEL_MAPS")
-        self.btn_export_builtin = QPushButton("Экспорт встроенных…")
-        self.btn_export_builtin.setProperty("kind", "ghost")
-        self.btn_export_builtin.setToolTip("Выгрузить 15 встроенных карт в файл (JSON или Python-модуль)")
-        for btn in (self.btn_open, self.btn_save, self.btn_export_set, self.btn_export_builtin):
+        self.btn_export = QPushButton("Экспорт…")
+        self.btn_export.setProperty("kind", "ghost")
+        self.btn_export.setToolTip("Экспортировать текущий набор или 15 встроенных карт в JSON / Python")
+        self.btn_export.setFixedHeight(36)
+        self.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_export.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        export_menu = QMenu(self.btn_export)
+        export_menu.setStyleSheet(
+            f"QMenu {{ background: #101a30; color: {theme.TEXT}; border: 1px solid #233154; "
+            "padding: 6px; font-size: 12px; font-weight: 600; }"
+            "QMenu::item { padding: 7px 16px; border-radius: 6px; }"
+            "QMenu::item:selected { background: rgba(62, 230, 255, 0.18); }"
+        )
+        self.act_export_set = export_menu.addAction("Текущий набор…")
+        self.act_export_set.setToolTip("Сохранить набор в JSON, Python-модуль LEVEL_MAPS или текст")
+        self.act_export_builtin = export_menu.addAction("Встроенные 15 карт…")
+        self.act_export_builtin.setToolTip("Выгрузить 15 встроенных карт в JSON или Python-модуль")
+        self.act_export_set.triggered.connect(self._on_export_set)
+        self.act_export_builtin.triggered.connect(self._on_export_builtin)
+        self.btn_export.setMenu(export_menu)
+        for btn in (self.btn_open, self.btn_save, self.btn_export):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setFixedHeight(36)
             header.addWidget(btn)
         self.btn_open.clicked.connect(self._on_open)
         self.btn_save.clicked.connect(self._on_save)
-        self.btn_export_set.clicked.connect(self._on_export_set)
-        self.btn_export_builtin.clicked.connect(self._on_export_builtin)
         root.addLayout(header)
 
         # --------------------------------------------------------------- body
@@ -500,13 +725,61 @@ class EditorPage(QWidget):
         self.lbl_tile = _label(f"Кисть: {TILE_NAMES['m']}", theme.CYAN, 12, 700)
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
-        tip = _label("Щёлкните символ, затем рисуйте по полю.\nПравая кнопка мыши — стереть в пол.",
+        tip = _label("Щёлкните символ и рисуйте по полю; ПКМ — стереть в пол.\n"
+                     "Внешняя рамка — стены, она заблокирована.",
                      theme.DIM, 11, 500)
         tip.setWordWrap(True)
         left.addWidget(tip)
+
+        left.addSpacing(4)
+        left.addWidget(_caps("ВЫДЕЛЕНИЕ И БУФЕР"))
+        compact_btn = (
+            "padding: 6px 4px; font-size: 11px; border-radius: 8px;"
+        )
+        self.btn_select = QPushButton("Выделить")
+        self.btn_select.setCheckable(True)
+        self.btn_select.setFixedHeight(30)
+        self.btn_select.setToolTip("Режим выделения: тяните ЛКМ по полю (или Shift+ЛКМ в обычном режиме)")
+        self.btn_select.setStyleSheet(compact_btn)
+        self.btn_select.toggled.connect(self._on_select_mode_toggled)
+        left.addWidget(self.btn_select)
+
+        sel_row = QHBoxLayout()
+        sel_row.setSpacing(6)
+        self.btn_copy = QPushButton("Копировать")
+        self.btn_copy.setToolTip("Скопировать выделенную область (Ctrl+C)")
+        self.btn_cut = QPushButton("Вырезать")
+        self.btn_cut.setToolTip("Скопировать выделение и стереть его в пол (Ctrl+X)")
+        for btn in (self.btn_copy, self.btn_cut):
+            btn.setProperty("kind", "ghost")
+            btn.setStyleSheet(compact_btn)
+            btn.setFixedHeight(30)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            sel_row.addWidget(btn)
+        left.addLayout(sel_row)
+
+        paste_row = QHBoxLayout()
+        paste_row.setSpacing(6)
+        self.btn_paste = QPushButton("Вставить")
+        self.btn_paste.setToolTip("Вставить из буфера в левый верхний угол выделения (Ctrl+V)")
+        self.btn_match = QPushButton("Снять")
+        self.btn_match.setToolTip("Снять выделение (Esc)")
+        for btn in (self.btn_paste, self.btn_match):
+            btn.setProperty("kind", "ghost")
+            btn.setStyleSheet(compact_btn)
+            btn.setFixedHeight(30)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            paste_row.addWidget(btn)
+        left.addLayout(paste_row)
+
+        self.lbl_selection = _label("Выделение: нет  ·  буфер: пуст", theme.DIM, 11, 500)
+        self.lbl_selection.setWordWrap(True)
+        left.addWidget(self.lbl_selection)
         left.addStretch(1)
         left_holder = QWidget()
-        left_holder.setFixedWidth(204)
+        left_holder.setFixedWidth(232)
         left_holder.setLayout(left)
         left_holder.setStyleSheet("background: transparent;")
         body.addWidget(left_holder, 0)
@@ -515,6 +788,12 @@ class EditorPage(QWidget):
         self.board = EditorBoard()
         self.board.set_tile(self.palette.tile)
         self.board.cell_changed.connect(self._on_board_changed)
+        self.board.content_changed.connect(self._on_board_content_changed)
+        self.board.selection_changed.connect(self._on_selection_changed)
+        self.btn_copy.clicked.connect(self._on_copy_clicked)
+        self.btn_cut.clicked.connect(self._on_cut_clicked)
+        self.btn_paste.clicked.connect(self._on_paste_clicked)
+        self.btn_match.clicked.connect(self._on_clear_selection)
         body.addWidget(self.board, 1)
 
         # Right: inspector
@@ -602,9 +881,17 @@ class EditorPage(QWidget):
         body.addWidget(panel, 0)
         root.addLayout(body, 1)
 
+        # Keep keyboard focus on the page (not on buttons/board), but never
+        # steal it from the title field or the built-in level combo box.
+        for child in self.findChildren(QWidget):
+            if not isinstance(child, (QLineEdit, QComboBox)):
+                child.installEventFilter(self)
+        self.list_maps.viewport().installEventFilter(self)
+
         self._refresh_list()
         self._load_into_ui(0)
         self._refresh_validation()
+        self._update_selection_ui()
 
     # ------------------------------------------------------------------ model
     def _current_title(self) -> str:
@@ -661,6 +948,150 @@ class EditorPage(QWidget):
         self._mark_dirty()
         self._refresh_validation()
 
+    def _on_board_content_changed(self) -> None:
+        if self._syncing:
+            return
+        self._sync_current()
+        self._mark_dirty()
+        self._refresh_validation()
+        self._update_selection_ui()
+
+    def _on_selection_changed(self) -> None:
+        self._update_selection_ui()
+
+    def _update_selection_ui(self) -> None:
+        sel = self.board.selection()
+        if sel is None:
+            sel_text = "нет"
+        else:
+            x0, y0, x1, y1 = sel
+            sel_text = f"{x1 - x0 + 1}×{y1 - y0 + 1} @ {x0},{y0}"
+        if self.clipboard:
+            clip_text = f"{len(self.clipboard[0])}×{len(self.clipboard)}"
+        else:
+            clip_text = "пуст"
+        if hasattr(self, "lbl_selection"):
+            self.lbl_selection.setText(f"Выделение: {sel_text}  ·  буфер: {clip_text}")
+        if hasattr(self, "btn_copy"):
+            self.btn_copy.setEnabled(sel is not None)
+            self.btn_cut.setEnabled(sel is not None)
+            self.btn_paste.setEnabled(bool(self.clipboard))
+            self.btn_match.setEnabled(sel is not None)
+
+    def _on_select_mode_toggled(self, on: bool) -> None:
+        self.board.set_selection_mode(bool(on))
+        self.btn_select.setStyleSheet(
+            "padding: 6px 4px; font-size: 11px; border-radius: 8px;"
+            + (" background: rgba(62, 230, 255, 0.24); border-color: #3ee6ff;"
+               if on else "")
+        )
+        self.audio.play("menu_click")
+
+    def _on_clear_selection(self) -> None:
+        self.clear_selection()
+        self.audio.play("menu_click")
+
+    def _on_delete_selection(self) -> None:
+        if self.board.erase_selection():
+            self.audio.play("menu_click")
+
+    # ------------------------------------------------------- selection/clipboard
+    def copy_selection(self) -> bool:
+        """Copy the selected interior rectangle into the persistent clipboard."""
+        block = self.board.selection_rows()
+        if not block:
+            return False
+        self.clipboard = tuple(block)
+        self._update_selection_ui()
+        return True
+
+    def cut_selection(self) -> bool:
+        """Copy the selection and erase it to floor, keeping the border intact."""
+        if not self.copy_selection():
+            return False
+        self.board.erase_selection()
+        self._update_selection_ui()
+        return True
+
+    def paste_clipboard(self) -> bool:
+        """Paste the clipboard at the selection's top-left, clipped to interior."""
+        if not self.clipboard:
+            return False
+        sel = self.board.selection()
+        if sel is not None:
+            x0, y0 = sel[0], sel[1]
+        elif self.board._hover is not None:
+            hx, hy = self.board._hover
+            x0, y0 = self.board._clamp_interior(hx, hy)
+        else:
+            w = len(self.clipboard[0])
+            h = len(self.clipboard)
+            x0 = max(1, (W - w) // 2)
+            y0 = max(1, (H - h) // 2)
+        x0, y0 = self.board._clamp_interior(x0, y0)
+        rect = self.board.apply_block(self.clipboard, x0, y0)
+        if rect is None:
+            return False
+        self.board.set_selection(rect)
+        self._update_selection_ui()
+        return True
+
+    def select_all_interior(self) -> None:
+        self.board.set_selection((1, 1, W - 2, H - 2))
+
+    def clear_selection(self) -> None:
+        self.board.clear_selection()
+
+    def _on_copy_clicked(self) -> None:
+        if self.copy_selection():
+            self.audio.play("menu_click")
+
+    def _on_cut_clicked(self) -> None:
+        if self.cut_selection():
+            self.audio.play("menu_click")
+
+    def _on_paste_clicked(self) -> None:
+        if self.paste_clipboard():
+            self.audio.play("menu_click")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.MouseButtonPress and obj is not self.edit_title:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.StandardKey.Copy):
+            if self.copy_selection():
+                event.accept()
+                return
+        elif event.matches(QKeySequence.StandardKey.Cut):
+            if self.cut_selection():
+                event.accept()
+                return
+        elif event.matches(QKeySequence.StandardKey.Paste):
+            if self.paste_clipboard():
+                event.accept()
+                return
+        elif event.matches(QKeySequence.StandardKey.SelectAll):
+            self.select_all_interior()
+            event.accept()
+            return
+        elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self._on_delete_selection()
+            event.accept()
+            return
+        elif event.key() == Qt.Key.Key_Escape:
+            if self.btn_select.isChecked():
+                self.btn_select.setChecked(False)
+            self.clear_selection()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def _on_title_edited(self, _text: str) -> None:
         if self._syncing:
             return
@@ -714,10 +1145,12 @@ class EditorPage(QWidget):
     # ------------------------------------------------------------------ public API
     def set_pack(self, levels, index: int = 0, source: str = "") -> None:
         """Replace the working set (e.g. after loading a file or from generator)."""
-        lvls = renumber([Level(number=i + 1, title=lv.title, rows=tuple(lv.rows))
+        lvls = renumber([Level(number=i + 1, title=lv.title,
+                               rows=enforce_border_walls(lv.rows))
                          for i, lv in enumerate(levels)])
         if not lvls:
             lvls = [template_level()]
+            lvls[0] = Level(1, lvls[0].title, enforce_border_walls(lvls[0].rows))
         self.levels = lvls
         self.current = max(0, min(len(lvls) - 1, int(index)))
         self.dirty = False
@@ -726,7 +1159,7 @@ class EditorPage(QWidget):
         if source:
             self.lbl_sub.setText(f"Загружено: {source}")
         else:
-            self.lbl_sub.setText("32×32  ·  ЛКМ — рисовать, ПКМ — стирать  ·  изменения сохраняются в файл или запускаются сразу")
+            self.lbl_sub.setText(DEFAULT_EDITOR_HINT)
 
     def current_level(self) -> Level:
         self._sync_current()

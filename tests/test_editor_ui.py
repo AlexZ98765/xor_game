@@ -24,7 +24,12 @@ from xorclone.app import MainWindow, _extract_option  # noqa: E402
 from xorclone.audio import SoundEngine  # noqa: E402
 from xorclone.editor import EditorBoard, EditorPage  # noqa: E402
 from xorclone.generator_ui import GeneratorPage  # noqa: E402
-from xorclone.levelkit import MapFileError, load_map_file, template_level  # noqa: E402
+from xorclone.levelkit import (  # noqa: E402
+    MapFileError,
+    load_map_file,
+    save_map_file,
+    template_level,
+)
 from xorclone.maps import LEVEL_COUNT, Level, embedded_levels  # noqa: E402
 from xorclone.solver import SWAP, parse_solution  # noqa: E402
 from xorclone.storage import SaveData  # noqa: E402
@@ -180,6 +185,183 @@ class TestEditorBoard(QtCase):
         board.set_read_only(True)
         self.assertFalse(board.apply_cell(11, 10, "m"))
         self.assertEqual(board.rows()[10][10], "m")
+
+    def test_outer_frame_is_locked(self):
+        board = EditorBoard()
+        board.set_rows(template_level().rows)
+        self.track(board)
+        before = board.rows()
+        for y in range(32):
+            for x in range(32):
+                if x in (0, 31) or y in (0, 31):
+                    self.assertTrue(board.is_locked(x, y))
+                    self.assertFalse(board.apply_cell(x, y, "m"))
+                    self.assertFalse(board.apply_cell(x, y, "."))
+                    self.assertEqual(board.rows()[y][x], before[y][x])
+                else:
+                    self.assertFalse(board.is_locked(x, y))
+        # the editable interior is still paintable
+        self.assertTrue(board.apply_cell(10, 10, "m"))
+        self.assertEqual(board.rows()[10][10], "m")
+
+    def test_set_rows_forces_a_closed_border(self):
+        original = template_level().rows
+        rows = [list(r) for r in original]
+        rows[0] = ["."] * 32
+        rows[31] = ["G"] * 32
+        for y in range(1, 31):
+            rows[y][0] = "."
+            rows[y][31] = "B"
+        board = EditorBoard()
+        self.track(board)
+        board.set_rows(["".join(r) for r in rows])
+        out = board.rows()
+        self.assertEqual(len(out), 32)
+        self.assertTrue(all(len(r) == 32 for r in out))
+        self.assertTrue(set(out[0]) <= {"#", "!"})
+        self.assertTrue(set(out[31]) <= {"#", "!"})
+        for y in range(32):
+            self.assertIn(out[y][0], "#!")
+            self.assertIn(out[y][-1], "#!")
+        # interior cells were not touched by the border repair
+        for y in range(1, 31):
+            self.assertEqual(out[y][1:31], original[y][1:31])
+        # malformed, short rows are sanitised to a valid 32x32 frame
+        board.set_rows(["....", "B"])
+        short = board.rows()
+        self.assertEqual(len(short), 32)
+        self.assertTrue(all(len(r) == 32 for r in short))
+        self.assertTrue(set(short[0]) <= {"#", "!"})
+        self.assertTrue(set(short[31]) <= {"#", "!"})
+
+    def test_mouse_painting_and_erasing_cannot_touch_border(self):
+        board = EditorBoard()
+        board.resize(520, 520)
+        board.set_rows(template_level().rows)
+        board.set_tile("m")
+        board.show()
+        self.track(board)
+        _pump(40)
+        rect = board.board_rect()
+        cs = rect.width() / 32.0
+
+        def point(gx, gy):
+            return QPoint(int(rect.x() + (gx + 0.5) * cs), int(rect.y() + (gy + 0.5) * cs))
+
+        before = board.rows()
+        for gx, gy in ((0, 0), (31, 0), (0, 15), (31, 15), (15, 0), (15, 31), (0, 31), (31, 31)):
+            QTest.mouseClick(board, Qt.MouseButton.LeftButton, pos=point(gx, gy))
+            _pump(10)
+            QTest.mouseClick(board, Qt.MouseButton.RightButton, pos=point(gx, gy))
+            _pump(10)
+        self.assertEqual(board.rows(), before)
+        # dragging from the interior across the border only changes interior cells
+        QTest.mousePress(board, Qt.MouseButton.LeftButton, pos=point(10, 10))
+        QTest.mouseMove(board, point(10, 9))
+        QTest.mouseMove(board, point(10, 0))  # border cell: ignored
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton, pos=point(10, 0))
+        _pump(20)
+        after = board.rows()
+        self.assertEqual(after[10][10], "m")
+        self.assertEqual(after[9][10], "m")
+        self.assertEqual(after[0], before[0])
+        self.assertEqual(after[15][0], before[15][0])
+        self.assertEqual(after[15][31], before[15][31])
+
+    def test_shift_and_selection_mode_drag_clamp_to_interior(self):
+        board = EditorBoard()
+        board.resize(520, 520)
+        board.set_rows(template_level().rows)
+        board.set_tile("m")
+        board.show()
+        self.track(board)
+        _pump(40)
+        rect = board.board_rect()
+        cs = rect.width() / 32.0
+
+        def point(gx, gy):
+            return QPoint(int(rect.x() + (gx + 0.5) * cs), int(rect.y() + (gy + 0.5) * cs))
+
+        # plain LMB paints and never selects
+        QTest.mouseClick(board, Qt.MouseButton.LeftButton, pos=point(12, 12))
+        _pump(10)
+        self.assertIsNone(board.selection())
+        self.assertEqual(board.rows()[12][12], "m")
+        painted = board.rows()
+        # Shift+drag started on the border is clamped to the 30x30 interior
+        QTest.mousePress(board, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier,
+                         pos=point(0, 0))
+        _pump(10)
+        QTest.mouseMove(board, point(31, 31))
+        _pump(10)
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier,
+                           pos=point(31, 31))
+        _pump(10)
+        self.assertEqual(board.selection(), (1, 1, 30, 30))
+        self.assertEqual(board.rows(), painted)
+        # selection mode: ordinary LMB drags a selection instead of painting
+        board.clear_selection()
+        board.set_selection_mode(True)
+        QTest.mousePress(board, Qt.MouseButton.LeftButton, pos=point(3, 4))
+        _pump(10)
+        QTest.mouseMove(board, point(7, 6))
+        _pump(10)
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton, pos=point(7, 6))
+        _pump(10)
+        self.assertEqual(board.selection(), (3, 4, 7, 6))
+        self.assertEqual(board.rows(), painted)
+        # RMB clears the selection in selection mode instead of erasing floor
+        QTest.mouseClick(board, Qt.MouseButton.RightButton, pos=point(12, 12))
+        _pump(10)
+        self.assertIsNone(board.selection())
+        self.assertEqual(board.rows(), painted)
+        # overlapping border coordinates are clipped when set programmatically
+        board.set_selection((-5, -5, 100, 100))
+        self.assertEqual(board.selection(), (1, 1, 30, 30))
+
+    def test_apply_block_and_erase_selection(self):
+        board = EditorBoard()
+        board.set_rows(template_level().rows)
+        self.track(board)
+        before = board.rows()
+        board.set_selection((6, 8, 7, 9))
+        block = board.selection_rows()
+        self.assertEqual(len(block), 2)
+        self.assertTrue(all(len(r) == 2 for r in block))
+        # paste at the bottom-right corner: only interior cells are covered
+        rect = board.apply_block(tuple("mmmm" for _ in range(4)), 29, 29)
+        self.assertEqual(rect, (29, 29, 30, 30))
+        out = board.rows()
+        for y in range(29, 31):
+            for x in range(29, 31):
+                self.assertEqual(out[y][x], "m")
+        for y in range(32):
+            self.assertEqual(out[y][0], before[y][0])
+            self.assertEqual(out[y][31], before[y][31])
+        self.assertTrue(set(out[0]) <= {"#", "!"})
+        self.assertTrue(set(out[31]) <= {"#", "!"})
+        # completely on the border / outside: nothing is pasted
+        self.assertIsNone(board.apply_block(("m",), 0, 5))
+        self.assertIsNone(board.apply_block(("m",), 5, 31))
+        self.assertIsNone(board.apply_block(("m",), 5, 0))
+        # unknown characters are skipped: ("Z", ".", "m") is a 1x3 column
+        rect = board.apply_block(("Z", ".", "m"), 10, 10)
+        self.assertEqual(rect, (10, 11, 10, 12))
+        self.assertEqual(board.rows()[10][10], before[10][10])
+        self.assertEqual(board.rows()[11][10], ".")
+        self.assertEqual(board.rows()[12][10], "m")
+        # erase_selection only affects the interior rectangle
+        board.set_selection((10, 12, 10, 12))
+        self.assertTrue(board.erase_selection())
+        self.assertEqual(board.rows()[12][10], ".")
+        self.assertFalse(board.erase_selection())
+        # read-only: no selection, no block edits, no erase
+        board.set_read_only(True)
+        board.set_selection((2, 2, 3, 3))
+        self.assertIsNone(board.selection())
+        self.assertIsNone(board.apply_block(("m",), 10, 10))
+        self.assertFalse(board.erase_selection())
+        self.assertEqual(board.rows()[10][10], before[10][10])
 
 
 class TestEditorPage(QtCase):
@@ -368,9 +550,298 @@ class TestEditorPage(QtCase):
         editor = self.make_editor()
         editor.resize(1180, 840)
         _pump(60)
+        self.assertEqual(editor.width(), 1180)
+        self.assertEqual(editor.height(), 840)
+        # the selection/clipboard controls stay inside the visible panel
+        holder = editor.palette.parentWidget()
+        for btn in (editor.btn_select, editor.btn_copy, editor.btn_cut,
+                    editor.btn_paste, editor.btn_match, editor.lbl_selection):
+            bottom = btn.mapTo(editor, QPoint(0, 0)).y() + btn.height()
+            self.assertLessEqual(bottom, editor.height(), btn.text())
+            self.assertLessEqual(btn.mapTo(holder, QPoint(0, 0)).x() + btn.width(), holder.width())
         shot = editor.grab()
         self.assertFalse(shot.isNull())
         self.assertGreater(shot.width(), 1000)
+
+    def test_editor_creates_and_keeps_locked_border(self):
+        editor = self.make_editor()
+        rows = editor.board.rows()
+        for i in range(32):
+            for x, y in ((i, 0), (31 - i, 31), (0, i), (31, 31 - i)):
+                self.assertTrue(editor.board.is_locked(x, y))
+                self.assertIn(rows[y][x], "#!")
+                self.assertFalse(editor.board.apply_cell(x, y, "m"))
+                self.assertFalse(editor.board.apply_cell(x, y, "."))
+        self.assertEqual(editor.board.rows(), rows)
+
+        # a level with a broken frame is repaired when loaded into the editor
+        original = template_level().rows
+        broken = list(original)
+        broken[0] = "." * 32
+        broken[31] = "G" * 32
+        broken[16] = "." + original[16][1:31] + "B"
+        editor.set_pack([Level(1, "Holes", tuple(broken))])
+        fixed = editor.current_level().rows
+        self.assertTrue(set(fixed[0]) <= {"#", "!"})
+        self.assertTrue(set(fixed[31]) <= {"#", "!"})
+        self.assertEqual(fixed[16][0], "#")
+        self.assertEqual(fixed[16][31], "#")
+        self.assertEqual(fixed[16][1:31], original[16][1:31])
+        self.assertEqual(len(editor.current_level().rows[16]), 32)
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertTrue(editor.btn_play.isEnabled())
+
+        # editing and saving keep the closed frame
+        self.assertTrue(editor.board.apply_cell(10, 10, "m"))
+        path = self._case_dir / "bordered.json"
+        editor.save_pack(path)
+        saved = load_map_file(path)[0].rows
+        self.assertTrue(set(saved[0]) <= {"#", "!"})
+        self.assertTrue(set(saved[31]) <= {"#", "!"})
+        self.assertTrue(all(r[0] in "#!" and r[31] in "#!" for r in saved))
+
+    def test_clipboard_copy_cut_paste_and_survives_switches(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 0)
+        board = editor.board
+        self.assertIsNone(editor.clipboard)
+        self.assertFalse(editor.btn_copy.isEnabled())
+        self.assertFalse(editor.btn_cut.isEnabled())
+        self.assertFalse(editor.btn_paste.isEnabled())
+        self.assertFalse(editor.btn_match.isEnabled())
+        # build a 2x2 patch and copy it
+        source = {(10, 10): "m", (11, 10): "x", (10, 11): "g", (11, 11): "w"}
+        for (x, y), ch in source.items():
+            self.assertTrue(board.apply_cell(x, y, ch))
+        _pump(20)
+        board.set_selection((10, 10, 11, 11))
+        _pump(20)
+        self.assertTrue(editor.btn_copy.isEnabled())
+        self.assertTrue(editor.btn_cut.isEnabled())
+        self.assertTrue(editor.btn_match.isEnabled())
+        self.assertTrue(editor.copy_selection())
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+        self.assertTrue(editor.btn_paste.isEnabled())
+        self.assertIn("2×2", editor.lbl_selection.text())
+        self.assertIn("2×2", editor.lbl_selection.text().split("буфер")[-1])
+
+        # paste at another interior spot
+        board.set_selection((14, 14, 14, 14))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        self.assertEqual(board.rows()[14][14:16], "mx")
+        self.assertEqual(board.rows()[15][14:16], "gw")
+        self.assertEqual(board.selection(), (14, 14, 15, 15))
+
+        # cut copies the block and erases the source to floor
+        self.assertTrue(editor.cut_selection())
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+        self.assertEqual(board.rows()[14][14:16], "..")
+        self.assertEqual(board.rows()[15][14:16], "..")
+        self.assertTrue(editor.dirty)
+
+        # switching to another map clears the selection but keeps the clipboard
+        editor.list_maps.setCurrentRow(1)
+        _pump(20)
+        self.assertEqual(editor.current, 1)
+        self.assertEqual(editor.current_level().title, "Beta")
+        self.assertIsNone(board.selection())
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+        self.assertTrue(editor.btn_paste.isEnabled())
+        self.assertFalse(editor.btn_copy.isEnabled())
+        board.set_selection((12, 12, 12, 12))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        self.assertEqual(editor.current_level().rows[12][12:14], "mx")
+        self.assertEqual(editor.current_level().rows[13][12:14], "gw")
+
+        # loading a completely different pack keeps the clipboard
+        editor.set_pack([template_level("Other")], 0)
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+        self.assertTrue(editor.btn_paste.isEnabled())
+        board.set_selection((16, 16, 16, 16))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        self.assertEqual(editor.current_level().rows[16][16:18], "mx")
+
+        # new map, duplicate, builtin copy and loading from file keep it too
+        editor._on_new()
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+        editor._on_duplicate()
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+        editor.load_builtin(1)
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+        pack_path = self._case_dir / "other_pack.json"
+        save_map_file(pack_path, [template_level("Saved")])
+        editor.load_pack(pack_path)
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+        editor.set_pack(_custom_pack(), 1)
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+
+        # the clipboard content is independent from later edits of the source
+        board.set_selection((15, 15, 15, 15))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        self.assertEqual(board.rows()[15][15:17], "mx")
+        self.assertEqual(editor.clipboard, ("mx", "gw"))
+
+    def test_paste_and_selection_are_clipped_to_interior(self):
+        editor = self.make_editor()
+        board = editor.board
+        for (x, y), ch in {(5, 5): "m", (6, 5): "x", (5, 6): "g", (6, 6): "w"}.items():
+            board.apply_cell(x, y, ch)
+        _pump(20)
+        board.set_selection((5, 5, 6, 6))
+        _pump(10)
+        self.assertTrue(editor.copy_selection())
+
+        # paste with the selection touching the bottom-right border: 1x1 only
+        board.set_selection((30, 30, 30, 30))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        self.assertEqual(board.selection(), (30, 30, 30, 30))
+        rows = board.rows()
+        self.assertEqual(rows[30][30], "m")
+        self.assertTrue(set(rows[31]) <= {"#", "!"})
+        self.assertTrue(all(r[31] in "#!" for r in rows))
+        self.assertTrue(all(r[0] in "#!" for r in rows))
+
+        # paste with the selection at (1, 1): never touches the frame
+        board.set_selection((1, 1, 1, 1))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        rows = board.rows()
+        self.assertEqual(rows[1][1:3], "mx")
+        self.assertEqual(rows[2][1:3], "gw")
+        self.assertTrue(set(rows[0]) <= {"#", "!"})
+        self.assertTrue(all(r[0] in "#!" for r in rows))
+
+        # programmatic selection is clipped to the 30x30 interior
+        board.set_selection((0, 0, 31, 31))
+        self.assertEqual(board.selection(), (1, 1, 30, 30))
+        editor.select_all_interior()
+        self.assertEqual(board.selection(), (1, 1, 30, 30))
+
+    def test_selection_shortcuts_and_toolbar_buttons(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 0)
+        board = editor.board
+        board.apply_cell(6, 6, "m")
+        board.apply_cell(7, 6, "x")
+        _pump(20)
+        rect = board.board_rect()
+        cs = rect.width() / 32.0
+
+        def point(gx, gy):
+            return QPoint(int(rect.x() + (gx + 0.5) * cs), int(rect.y() + (gy + 0.5) * cs))
+
+        # selection-mode toggle makes plain LMB drag a marquee instead of painting
+        before = board.rows()
+        editor.btn_select.click()
+        _pump(20)
+        self.assertTrue(editor.btn_select.isChecked())
+        self.assertTrue(board.selection_mode())
+        QTest.mousePress(board, Qt.MouseButton.LeftButton, pos=point(6, 6))
+        QTest.mouseMove(board, point(6, 7))
+        _pump(10)
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton, pos=point(6, 7))
+        _pump(20)
+        self.assertEqual(board.selection(), (6, 6, 6, 7))
+        self.assertEqual(board.rows(), before)
+        self.assertEqual(board.selection_rows(), ("m", "."))
+
+        # toolbar Copy, then keyboard Paste at a new selection
+        editor.btn_copy.click()
+        _pump(20)
+        self.assertEqual(editor.clipboard, ("m", "."))
+        board.set_selection((20, 20, 20, 20))
+        _pump(10)
+        QTest.keyClick(editor, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(board.rows()[20][20], "m")
+        self.assertEqual(board.selection(), (20, 20, 20, 21))
+
+        # keyboard Cut empties the source but refreshes the clipboard
+        board.set_selection((6, 6, 6, 6))
+        _pump(10)
+        QTest.keyClick(editor, Qt.Key.Key_X, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(editor.clipboard, ("m",))
+        self.assertEqual(board.rows()[6][6], ".")
+        # Delete / Backspace erase the selection to floor
+        board.set_selection((20, 20, 20, 20))
+        _pump(10)
+        QTest.keyClick(editor, Qt.Key.Key_Delete)
+        _pump(20)
+        self.assertEqual(board.rows()[20][20], ".")
+        # Ctrl+A selects the whole editable interior (never the border)
+        QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(board.selection(), (1, 1, 30, 30))
+        self.assertTrue(editor.btn_copy.isEnabled())
+        # Esc clears the selection and leaves selection mode
+        QTest.keyClick(editor, Qt.Key.Key_Escape)
+        _pump(20)
+        self.assertIsNone(board.selection())
+        self.assertFalse(board.selection_mode())
+        self.assertFalse(editor.btn_select.isChecked())
+        self.assertFalse(editor.btn_copy.isEnabled())
+        self.assertTrue(editor.btn_paste.isEnabled())
+
+        # toolbar Cut and "Снять" buttons work the same way
+        self.assertTrue(board.apply_cell(6, 6, "m"))
+        _pump(10)
+        board.set_selection((6, 6, 7, 6))
+        _pump(10)
+        editor.btn_cut.click()
+        _pump(20)
+        self.assertEqual(board.rows()[6][6:8], "..")
+        self.assertEqual(editor.clipboard, ("mx",))
+        editor.btn_match.click()
+        _pump(20)
+        self.assertIsNone(board.selection())
+        # paste button inserts at the top-left of a fresh selection
+        board.set_selection((22, 22, 22, 22))
+        _pump(10)
+        editor.btn_paste.click()
+        _pump(20)
+        self.assertEqual(board.rows()[22][22:24], "mx")
+
+    def test_title_field_keeps_native_clipboard_shortcuts(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 0)
+        board = editor.board
+        board.apply_cell(5, 5, "m")
+        _pump(20)
+        board.set_selection((5, 5, 6, 6))
+        _pump(10)
+        editor.edit_title.setFocus()
+        _pump(20)
+        editor.edit_title.setText("Заголовок")
+        editor.edit_title.selectAll()
+        QTest.keyClick(editor.edit_title, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        # the map clipboard is untouched; the text went to the system clipboard
+        self.assertIsNone(editor.clipboard)
+        self.assertEqual(QApplication.clipboard().text(), "Заголовок")
+        QTest.keyClick(editor.edit_title, Qt.Key.Key_X, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertIsNone(editor.clipboard)
+        self.assertEqual(editor.edit_title.text(), "")
+        # clicking the board (even on its locked border) returns focus to the
+        # page, so the map shortcuts work again
+        rect = board.board_rect()
+        cs = rect.width() / 32.0
+        QTest.mouseClick(board, Qt.MouseButton.LeftButton,
+                         pos=QPoint(int(rect.x() + 0.5 * cs), int(rect.y() + 0.5 * cs)))
+        _pump(20)
+        self.assertIs(QApplication.focusWidget(), editor)
+        QTest.keyClick(editor, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(editor.clipboard, ("mG", ".."))
+        QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(board.selection(), (1, 1, 30, 30))
 
 
 class TestGeneratorPage(QtCase):
@@ -409,11 +880,44 @@ class TestGeneratorPage(QtCase):
         self.assertEqual(result[0].min_moves, 1)
         self.assertTrue(any(g.min_moves > 1 for g in result))
         self.assertEqual(gen.list_results.count(), 4)
+        multi = [g for g in result if g.family != "study"]
+        self.assertTrue(multi)
+        self.assertTrue(all(g.logical_actions >= 3 for g in multi))
+        for i, g in enumerate(result):
+            text = gen.list_results.item(i).text()
+            self.assertIn(g.title, text)
+            self.assertIn(f"действий: {g.logical_actions}", text)
+            self.assertIn(f"минимум {g.min_moves}", text)
         gen.list_results.setCurrentRow(2)
         _pump(20)
         self.assertEqual(gen.current, 2)
         self.assertIn("Карта 03", gen.lbl_preview.text())
         self.assertIn("BFS", gen.lbl_solution.text())
+        self.assertIn("Логические действия", gen.lbl_solution.text())
+        self.assertIn(f"действий: {result[2].logical_actions}", gen.lbl_preview.text())
+
+    def test_generated_puzzles_are_built_from_interacting_objects(self):
+        gen = self.make_generator()
+        result = gen.generate(count=6, difficulty="mixed", seed_text="42")
+        self.assertEqual(len(result), 6)
+        # rows 0, 3 (and so on every third card) are one-move studies
+        studies = [g for g in result if g.family == "study"]
+        puzzles = [g for g in result if g.family != "study"]
+        self.assertEqual(len(studies), 2)
+        self.assertTrue(puzzles)
+        for g in puzzles:
+            text = "".join(g.rows)
+            self.assertTrue(set(text) & set("dscpb"), g.title)
+            self.assertGreaterEqual(g.logical_actions, 3)
+            self.assertGreater(g.min_moves, g.logical_actions * 2)
+            self.assertIn("exit", g.action_trace)
+        # select a doll puzzle and check its solution description is meaningful
+        index = next(i for i, g in enumerate(result) if g.family == "doll")
+        gen.list_results.setCurrentRow(index)
+        _pump(20)
+        self.assertIn("толчок куклы", gen.lbl_solution.text())
+        self.assertIn("масок", gen.lbl_preview.text())
+        self.assertIn(result[index].title, gen.lbl_preview.text())
 
     def test_invalid_seed_is_reported(self):
         gen = self.make_generator()
@@ -501,6 +1005,33 @@ class TestMainWindowCustomFlow(QtCase):
         win.generator._on_back()
         _pump(40)
         self.assertIs(win.stack.currentWidget(), win.menu)
+
+    def test_editor_border_and_clipboard_survive_menu_navigation(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        ed = win.editor
+        ed.set_pack(_custom_pack(), 0)
+        ed.board.set_selection((5, 5, 6, 5))
+        _pump(10)
+        ed.btn_copy.click()
+        _pump(20)
+        self.assertEqual(ed.clipboard, ("mG",))
+        # a clean editor returns to the menu without a confirmation dialog
+        ed._on_back()
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.menu)
+        win.menu.btn_editor.click()
+        _pump(40)
+        self.assertIs(win.editor, ed)
+        self.assertEqual(ed.clipboard, ("mG",))
+        ed.board.set_selection((10, 10, 10, 10))
+        _pump(10)
+        self.assertTrue(ed.paste_clipboard())
+        _pump(20)
+        self.assertEqual(ed.board.rows()[10][10:12], "mG")
+        self.assertTrue(set(ed.board.rows()[0]) <= {"#", "!"})
+        self.assertTrue(set(ed.board.rows()[31]) <= {"#", "!"})
 
     def test_play_from_editor_custom_win_flow_and_builtin_return(self):
         win = self.make_window(self._micro_builtin())

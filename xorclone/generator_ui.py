@@ -40,6 +40,7 @@ from .editor import (
 from .generator import (
     DIFFICULTIES,
     DIFFICULTY_ORDER,
+    FAMILY_TITLES,
     GeneratedLevel,
     GenerationError,
     describe_difficulty,
@@ -56,9 +57,6 @@ SPIN_STYLE = (
     "font-size: 13px; font-weight: 600; }"
     f"QSpinBox:focus {{ border-color: {theme.CYAN}; }}"
 )
-FAMILY_TITLES = {"study": "Этюд", "maze": "Лабиринт", "duo": "Дуэт щитов"}
-
-
 class GeneratorPage(QWidget):
     back_requested = Signal()
     play_levels_requested = Signal(object, int)  # (list[Level], 0-based start index)
@@ -169,12 +167,15 @@ class GeneratorPage(QWidget):
         left.addSpacing(6)
         left.addWidget(_caps("КАК УСТРОЕНА ГЕНЕРАЦИЯ"))
         logic = _label(
-            "• Этюд — решение ровно в 1 ход: единственный верный щелчок ведёт к открытому выходу.\n"
-            "• Лабиринт — идеальный лабиринт из DFS: щит идёт по единственному пути, собирает маски на пути "
-            "и в боковых карманах, а прямые коридоры пересекают H/V-поля.\n"
-            "• Дуэт щитов — два изолированных лабиринта: Квестор (B) собирает все маски, затем ход тратится "
-            "на смену щита, и Магус (A) идёт к выходу.\n"
-            "• Решатель подтверждает минимальное число ходов и что оно попадает в выбранный диапазон.",
+            "• Карта строится вокруг цепочки логических действий с объектами, а не вокруг прогулки по коридорам.\n"
+            "• Кукла-стоппер: куклу нельзя протолкнуть вперёд — её обходят петлёй и задвигают в нишу.\n"
+            "• Рыба-подрывник / куриный заряд: объект сталкивают с края; рыба падает на бомбу, "
+            "курица бежит в бомбу сквозь H-поля — взрыв открывает стену хранилища.\n"
+            "• Дуэт щитов: Квестор (B) добывает маски подрывом, затем ход тратится на смену щита, "
+            "и Магус (A) идёт к выходу.\n"
+            "• Каскад: кукла, рыба, поле и бомба в одной зависимой цепочке.\n"
+            "• Сложность считается по числу логических действий (толчки, падения, взрывы, поля, маски, "
+            "смена щита, выход), а не по числу шагов щита; BFS подтверждает минимум.",
             theme.MUTED, 11, 500,
         )
         logic.setWordWrap(True)
@@ -211,6 +212,8 @@ class GeneratorPage(QWidget):
         self.list_results = QListWidget()
         self.list_results.setStyleSheet(LIST_STYLE)
         self.list_results.setMinimumHeight(160)
+        self.list_results.setWordWrap(True)
+        self.list_results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_results.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.list_results.currentRowChanged.connect(self._on_select_result)
         right.addWidget(self.list_results, 1)
@@ -272,12 +275,16 @@ class GeneratorPage(QWidget):
         self.list_results.blockSignals(True)
         self.list_results.clear()
         for i, gen in enumerate(self.generated):
-            family = FAMILY_TITLES.get(gen.family, gen.family)
+            family = gen.family_title
+            head = gen.title if gen.title.startswith(family) else f"[{family}] {gen.title}"
             moves_word = "ход" if gen.min_moves == 1 else "ходов"
-            self.list_results.addItem(
-                QListWidgetItem(f"{i + 1:02d} · [{family}] {gen.title}\n"
-                                f"      минимум {gen.min_moves} {moves_word} · масок: {gen.masks}")
+            item = QListWidgetItem(
+                f"{i + 1:02d} · {head}\n"
+                f"      минимум {gen.min_moves} {moves_word} · "
+                f"действий: {gen.logical_actions} · масок: {gen.masks}"
             )
+            item.setToolTip(gen.summary() + "\n" + gen.actions_text)
+            self.list_results.addItem(item)
         if self.generated:
             self.list_results.setCurrentRow(0)
         self.list_results.blockSignals(False)
@@ -290,13 +297,16 @@ class GeneratorPage(QWidget):
 
     def _show_generated(self, gen: GeneratedLevel) -> None:
         self.board.set_rows(gen.rows)
-        family = FAMILY_TITLES.get(gen.family, gen.family)
+        family = gen.family_title
+        head = gen.title if gen.title.startswith(family) else f"{gen.title}  ·  {family}"
         self.lbl_preview.setText(
-            f"Карта {self.current + 1:02d} · {gen.title}  ·  {family}  ·  "
-            f"минимум {gen.min_moves} ход(ов)  ·  масок: {gen.masks}"
+            f"Карта {self.current + 1:02d} · {head}  ·  "
+            f"минимум {gen.min_moves} ход(ов)  ·  действий: {gen.logical_actions}  ·  "
+            f"масок: {gen.masks}"
         )
         self.lbl_solution.setText(
-            f"Оптимальное решение (проверено решателем): {gen.solution_text}    ·    "
+            f"Оптимальное решение (проверено решателем): {gen.solution_text}\n"
+            f"Логические действия: {gen.actions_text}    ·    "
             f"состояний в BFS: {gen.solver_states}    ·    зерно: {gen.seed}"
         )
 
@@ -332,14 +342,17 @@ class GeneratorPage(QWidget):
         if generated:
             self._on_select_result(0)
         self._refresh_buttons()
-        studies = sum(1 for g in generated if g.min_moves == 1)
+        studies = sum(1 for g in generated if g.family == "study")
         multi = len(generated) - studies
         if studies and multi:
-            mix = f" (этюдов в 1 ход: {studies}, многоходовых: {multi})"
+            mix = f" (этюдов в 1 ход: {studies}, объектных головоломок: {multi})"
         elif studies:
-            mix = f" (все — этюды в 1 ход)"
+            mix = " (все — этюды в 1 ход)"
         else:
-            mix = f" (минимум ходов: {min(g.min_moves for g in generated)}–{max(g.min_moves for g in generated)})"
+            acts = [g.logical_actions for g in generated]
+            moves = [g.min_moves for g in generated]
+            mix = (f" (логических действий: {min(acts)}–{max(acts)}, "
+                   f"ходов: {min(moves)}–{max(moves)})")
         self.lbl_gen_status.setText(
             f"✓ Готово: {len(generated)} карт{mix}. Все проверены решателем за {elapsed:.2f} с."
         )

@@ -157,6 +157,35 @@ def blank_rows() -> list[str]:
     return ["#" * W for _ in range(H)]
 
 
+def is_border_cell(x: int, y: int) -> bool:
+    """True for the immutable one-cell outer wall frame."""
+    return x <= 0 or x >= W - 1 or y <= 0 or y >= H - 1
+
+
+def enforce_border_walls(rows: Iterable[str]) -> tuple[str, ...]:
+    """Return 32 rows with the outer one-cell frame forced to walls.
+
+    Non-wall characters on the border are replaced with ``#``; existing wall
+    variants (``!``) are preserved.  Rows are padded/truncated to 32x32.
+    """
+    out: list[str] = []
+    for y, raw in enumerate(list(rows)[:H]):
+        row = list(str(raw)[:W])
+        if len(row) < W:
+            row.extend("#" * (W - len(row)))
+        for x in (0, W - 1):
+            if row[x] not in WALL_CHARS:
+                row[x] = "#"
+        if y in (0, H - 1):
+            for x in range(W):
+                if row[x] not in WALL_CHARS:
+                    row[x] = "#"
+        out.append("".join(row))
+    while len(out) < H:
+        out.append("#" * W)
+    return tuple(out)
+
+
 def template_level(title: str = "Новая карта") -> Level:
     """A small valid room with two shields, three masks and an exit."""
     rows = [["#"] * W for _ in range(H)]

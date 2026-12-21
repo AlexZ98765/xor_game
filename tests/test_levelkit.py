@@ -62,6 +62,36 @@ class TestValidate(unittest.TestCase):
         self.assertFalse(v.ok)
         self.assertTrue(any("рамка" in e for e in v.errors))
 
+    def test_enforce_border_walls_repairs_only_the_frame(self):
+        self.assertTrue(levelkit.is_border_cell(0, 0))
+        self.assertTrue(levelkit.is_border_cell(31, 15))
+        self.assertTrue(levelkit.is_border_cell(15, 31))
+        self.assertFalse(levelkit.is_border_cell(1, 1))
+        self.assertFalse(levelkit.is_border_cell(30, 30))
+        original = template_level().rows
+        rows = [list(r) for r in original]
+        rows[0] = ["m"] * 32
+        rows[31] = ["."] * 32
+        rows[10][0] = "B"
+        rows[10][31] = "G"
+        rows[5][31] = "!"  # an existing wall variant on the frame is kept
+        fixed = levelkit.enforce_border_walls("".join(r) for r in rows)
+        self.assertEqual(len(fixed), 32)
+        self.assertTrue(set(fixed[0]) <= {"#", "!"})
+        self.assertTrue(set(fixed[31]) <= {"#", "!"})
+        self.assertEqual(fixed[5][31], "!")
+        self.assertEqual(fixed[10][0], "#")
+        self.assertEqual(fixed[10][31], "#")
+        for y in range(1, 31):
+            self.assertEqual(fixed[y][1:31], original[y][1:31])
+        # short and malformed input is padded to a 32x32 walled grid
+        short = levelkit.enforce_border_walls(["...", "B"])
+        self.assertEqual(len(short), 32)
+        self.assertTrue(all(len(r) == 32 for r in short))
+        self.assertTrue(set(short[0]) <= {"#", "!"})
+        self.assertTrue(set(short[1]) <= {"#", "!"})
+        self.assertTrue(all(r == "#" * 32 for r in short[2:]))
+
     def test_warnings_for_teleports_and_map_pieces(self):
         rows = [list(r) for r in template_level().rows]
         rows[10][10] = "T"

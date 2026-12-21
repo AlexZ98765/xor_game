@@ -1,58 +1,75 @@
-"""Procedural puzzle generator for XOR maps (pure Python).
+"""Constructive puzzle generator for XOR maps (pure Python).
 
-Generation logic
-----------------
-A generator that just scatters objects on a grid mostly produces unsolvable
-or trivial boards.  This generator works the other way around: it *constructs
-a clean intended solution first*, then verifies the finished map with the
-exact breadth-first solver from :mod:`xorclone.solver`.  A map is accepted
-only when the solver confirms that the solver-optimal number of moves falls
-into the requested difficulty band.
+The generator no longer carves mazes.  Every map is built around a short
+chain of *substantive logical actions* involving the XOR objects, and the
+finished board is verified with the exact breadth-first solver from
+:mod:`xorclone.solver`.
 
-Three construction families are used:
+Construction families
+---------------------
+``study``
+    A one-move miniature: the active shield has exactly one legal move, into
+    an open exit.  Useful as an introduction.
 
-``study`` (этюд, 1 ход)
-    Zero masks; the active shield stands in a tiny chamber with the open exit
-    as its only passable neighbour.  The unique winning move takes exactly one
-    move (``SolveResult.instant_wins`` contains exactly that direction).
+``doll``  (Кукла-стоппер)
+    A hard-pushed doll blocks the corridor.  Pushing it forward jams the
+    passage forever; the player must walk around a loop, get below/above the
+    doll and push it sideways into a niche, then continue to the masks/exit.
 
-``maze`` (лабиринт)
-    A perfect maze carved by randomized depth-first search.  The shield starts
-    in one cell and walks the unique corridor path to the exit, collecting
-    masks placed on the path.  For more interesting routing, extra masks sit
-    at the ends of side branches, so the player has to detour and come back.
-    Straight corridor tiles on the route can become H/V force fields matching
-    the direction of travel, which the shield breaks through on its way.
+``fish``  (Рыба-подрывник)
+    A fish sits on a ledge over a shaft.  Push it off the ledge: it falls
+    onto an H-bomb and the explosion blasts a wall out of the vault.
 
-``duo`` (дуэт щитов)
-    Two disconnected mini-mazes.  Questor (B) collects all masks in the first
-    one, then the player has to swap to Magus (A) who reaches the exit in the
-    second one.  The swap move is therefore part of every optimal solution.
+``chicken``  (Куриный заряд)
+    A chicken is pushed off its perch; it runs through H-fields into a
+    V-bomb, and the vertical explosion opens the vault below.
 
-Difficulty bands (minimum number of moves, verified by BFS):
+``duo``  (Дуэт щитов)
+    Questor (B) has to solve the fish/bomb vault to collect the masks, then
+    the player swaps to Magus (A), who is sealed in a separate corridor and
+    reaches the exit.  The swap is a mandatory logical action.
 
-===========  =========================
-``study``    1 (unique winning move)
-``easy``     2–6
-``medium``   7–12
-``hard``     13–20
-``expert``   21–36
-``mixed``    pack with studies + multi-move maps
-===========  =========================
+``cascade``  (Каскад)
+    A doll gate, a fish-bomb vault and an optional force field are chained in
+    one room: push the doll into its niche, push the fish off the ledge, use
+    the blast to enter the vault, collect the masks and leave through the exit.
+
+Difficulty is defined by the number of logical actions (push / fall /
+explosion / field destruction / mask pickup / shield swap / exit) extracted
+from the solver's shortest solution — *not* by the raw number of shield
+steps.  Walking along corridors does not count as a logical action.
+
+===========  ==========================  ===========================
+``study``    1 move                      1 logical action
+``easy``     8–40 moves                  3–4 logical actions (doll)
+``medium``   12–55 moves                 4–5 logical actions (fish/chicken)
+``hard``     16–75 moves                 5–6 logical actions (duo/cascade)
+``expert``   16–120 moves                6+ logical actions (field cascade / duo)
+``mixed``    pack of studies + multi-move object puzzles
+===========  ==========================  ===========================
 """
 
 from __future__ import annotations
 
 import random
 import secrets
-from collections import deque
 from dataclasses import dataclass
 from typing import Iterable
 
-from .engine import H, W
+from .engine import (
+    CHICKEN,
+    DOLL,
+    FISH,
+    H,
+    H_BOMB,
+    ICON_TO_CHAR,
+    V_BOMB,
+    W,
+    GameState,
+)
 from .levelkit import template_level, validate_rows
 from .maps import Level
-from .solver import solve
+from .solver import ACTION_ARROWS, SWAP, solve
 
 
 @dataclass(frozen=True)
@@ -62,40 +79,72 @@ class Difficulty:
     short: str
     lo: int
     hi: int
+    min_actions: int
+    max_actions: int | None
     description: str
 
 
 DIFFICULTIES: dict[str, Difficulty] = {
     "study": Difficulty(
-        "study", "Этюд · решение в 1 ход", "1 ход", 1, 1,
-        "Изящная миниатюра: единственный верный ход сразу приводит щит к открытому выходу.",
+        "study", "Этюд · 1 ход", "1 ход", 1, 1, 1, 1,
+        "Миниатюра для разминки: единственный верный ход сразу ведёт к открытому выходу.",
     ),
     "easy": Difficulty(
-        "easy", "Лёгкая · 2–6 ходов", "2–6", 2, 6,
-        "Небольшой лабиринт или дуэт щитов: пара масок и короткий путь.",
+        "easy", "Лёгкая · 3–4 логических действия", "3–4", 8, 40, 3, 4,
+        "Кукла-стоппер: бесполезно толкать её вперёд — обойдите петлю и задвиньте куклу в нишу, "
+        "освободив путь к маскам и выходу.",
     ),
     "medium": Difficulty(
-        "medium", "Средняя · 7–12 ходов", "7–12", 7, 12,
-        "Лабиринт с боковыми карманами или два щита, которые действуют по очереди.",
+        "medium", "Средняя · 4–5 логических действий", "4–5", 12, 55, 4, 5,
+        "Рыба или курица и бомба: подтолкните объект к краю, дайте ему упасть или пробежать "
+        "в бомбу — взрыв откроет стену хранилища с масками.",
     ),
     "hard": Difficulty(
-        "hard", "Сложная · 13–20 ходов", "13–20", 13, 20,
-        "Длинный маршрут с несколькими масками, полями и обязательной сменой щита.",
+        "hard", "Сложная · 5–6 логических действий", "5–6", 16, 75, 5, 6,
+        "Дуэт щитов или каскад: сначала объекты открывают хранилище с масками, затем ход "
+        "тратится на смену щита (или на куклу перед подрывом).",
     ),
     "expert": Difficulty(
-        "expert", "Эксперт · 21–36 ходов", "21–36", 21, 36,
-        "Большой лабиринт или дуэт щитов с длинным оптимальным решением.",
+        "expert", "Эксперт · 6+ логических действий", "6+", 16, 120, 6, None,
+        "Каскад с куклой, рыбой, полем и бомбой либо усиленный дуэт: несколько зависимых "
+        "действий подряд, каждое из которых обязательно в оптимальном решении.",
     ),
     "mixed": Difficulty(
-        "mixed", "Смешанный набор · 1 ход + многоходовые", "микс", 1, 36,
-        "В наборе чередуются этюды с решением в один ход и многоходовые головоломки.",
+        "mixed", "Смешанный набор · этюды и объектные головоломки", "микс", 1, 120, 1, None,
+        "В наборе чередуются этюды в один ход и головоломки с куклой, рыбой, курицей, "
+        "бомбами, полями и сменой щита.",
     ),
 }
 
 DIFFICULTY_ORDER: tuple[str, ...] = ("study", "easy", "medium", "hard", "expert", "mixed")
 MULTI_KEYS: tuple[str, ...] = ("easy", "medium", "hard", "expert")
 
-_DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+_OBJECT_ICONS = frozenset({FISH, CHICKEN, H_BOMB, V_BOMB, DOLL})
+_ACTION_TITLES: dict[str, str] = {
+    "push:s": "толчок рыбы",
+    "push:c": "толчок курицы",
+    "push:b": "толчок бомбы",
+    "push:p": "толчок бомбы",
+    "push:d": "толчок куклы",
+    "blast": "взрыв",
+    "field": "разрушение поля",
+    "mask": "сбор маски",
+    "swap": "смена щита",
+    "teleport": "телепорт",
+    "switch": "переключатель",
+    "death": "гибель щита",
+    "exit": "выход",
+}
+
+FAMILY_TITLES: dict[str, str] = {
+    "study": "Этюд",
+    "doll": "Кукла-стоппер",
+    "fish": "Рыба-подрывник",
+    "chicken": "Куриный заряд",
+    "duo": "Дуэт щитов",
+    "cascade": "Каскад",
+}
+
 _STUDY_SUFFIX = {
     (1, 0): "вправо", (-1, 0): "влево", (0, 1): "вниз", (0, -1): "вверх",
 }
@@ -105,13 +154,28 @@ _ADJECTIVES = (
     "Ледяной", "Звёздный", "Изломанный", "Скрытый",
 )
 _NOUNS = (
-    "лабиринт", "предел", "чертог", "механизм", "шёпот", "лаз", "каскад",
-    "узел", "контур", "порог", "зеркало", "разлом", "гребень", "коридор",
+    "механизм", "предел", "чертог", "узел", "каскад", "контур", "замок",
+    "ларец", "шкатулка", "рубеж", "порог", "разлом", "гребень", "лабиринт",
 )
+
+_DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
 class GenerationError(RuntimeError):
     """Raised when no verified map could be produced for the request."""
+
+
+@dataclass(frozen=True)
+class ActionAnalysis:
+    """Logical actions extracted from a solution (walking steps are ignored)."""
+
+    logical_actions: int
+    actions: tuple[str, ...]
+    moves: int
+
+    @property
+    def actions_text(self) -> str:
+        return ", ".join(_ACTION_TITLES.get(a, a) for a in self.actions)
 
 
 @dataclass(frozen=True)
@@ -128,6 +192,8 @@ class GeneratedLevel:
     seed: int
     attempts: int = 1
     solver_states: int = 0
+    logical_actions: int = 0
+    action_trace: tuple[str, ...] = ()
 
     @property
     def title(self) -> str:
@@ -139,17 +205,20 @@ class GeneratedLevel:
 
     @property
     def solution_text(self) -> str:
-        from .solver import ACTION_ARROWS
-
         return " ".join(ACTION_ARROWS[a] for a in self.solution)
 
+    @property
+    def actions_text(self) -> str:
+        return ", ".join(_ACTION_TITLES.get(a, a) for a in self.action_trace)
+
+    @property
+    def family_title(self) -> str:
+        return FAMILY_TITLES.get(self.family, self.family)
+
     def summary(self) -> str:
-        family = {"study": "этюд", "maze": "лабиринт", "duo": "дуэт щитов"}.get(
-            self.family, self.family
-        )
         return (
-            f"{self.title} · {family} · минимум {self.min_moves} ход(ов) · "
-            f"масок: {self.masks}"
+            f"{self.title} · {self.family_title.lower()} · минимум {self.min_moves} ход(ов) · "
+            f"логических действий: {self.logical_actions} · масок: {self.masks}"
         )
 
 
@@ -166,181 +235,190 @@ def normalize_difficulty(difficulty: str | int) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Grid helpers
+# Solution analysis: logical actions vs. shield steps
 # ---------------------------------------------------------------------------
-def _empty_grid() -> list[list[str]]:
-    return [["#"] * W for _ in range(H)]
+def analyze_solution(rows: Iterable[str], solution: Iterable[int]) -> ActionAnalysis:
+    """Replay ``solution`` and extract substantive actions.
 
-
-def _grid_to_rows(grid: list[list[str]]) -> tuple[str, ...]:
-    return tuple("".join(row) for row in grid)
-
-
-def _put_a_niche(grid: list[list[str]]) -> None:
-    """Place the reserve Magus shield in an enclosed 1-tile niche at (2, 2)."""
-    grid[2][2] = "A"
-
-
-def _title(rng: random.Random, prefix: str = "") -> str:
-    name = f"{rng.choice(_ADJECTIVES)} {rng.choice(_NOUNS)}"
-    return f"{prefix}{name}" if not prefix else f"{prefix}: {name}"
-
-
-# ---------------------------------------------------------------------------
-# Random perfect maze on a cell grid
-# ---------------------------------------------------------------------------
-def _random_maze(rng: random.Random, cw: int, ch: int) -> dict[tuple[int, int], list[tuple[int, int]]]:
-    adj: dict[tuple[int, int], list[tuple[int, int]]] = {
-        (x, y): [] for x in range(cw) for y in range(ch)
-    }
-    start = (rng.randrange(cw), rng.randrange(ch))
-    visited = {start}
-    stack = [start]
-    while stack:
-        x, y = stack[-1]
-        nbrs = [
-            (x + dx, y + dy) for dx, dy in _DIRS
-            if 0 <= x + dx < cw and 0 <= y + dy < ch and (x + dx, y + dy) not in visited
-        ]
-        if not nbrs:
-            stack.pop()
-            continue
-        nx, ny = rng.choice(nbrs)
-        adj[(x, y)].append((nx, ny))
-        adj[(nx, ny)].append((x, y))
-        visited.add((nx, ny))
-        stack.append((nx, ny))
-    return adj
-
-
-def _cell_distances(adj: dict, start: tuple[int, int]) -> dict[tuple[int, int], int]:
-    dist = {start: 0}
-    q = deque([start])
-    while q:
-        cur = q.popleft()
-        for nxt in adj[cur]:
-            if nxt not in dist:
-                dist[nxt] = dist[cur] + 1
-                q.append(nxt)
-    return dist
-
-
-def _cell_path(adj: dict, start: tuple[int, int], goal: tuple[int, int]) -> list[tuple[int, int]]:
-    parent: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
-    q = deque([start])
-    while q:
-        cur = q.popleft()
-        if cur == goal:
-            break
-        for nxt in adj[cur]:
-            if nxt not in parent:
-                parent[nxt] = cur
-                q.append(nxt)
-    path = [goal]
-    while parent[path[-1]] is not None:
-        path.append(parent[path[-1]])
-    path.reverse()
-    return path
-
-
-def _paint_maze(grid: list[list[str]], adj: dict, cw: int, ch: int,
-                ox: int, oy: int, rng: random.Random) -> None:
-    """Carve the maze into ``grid`` at tile offset ``(ox, oy)``."""
-    for cy in range(ch):
-        for cx in range(cw):
-            tx, ty = ox + 2 * cx + 1, oy + 2 * cy + 1
-            grid[ty][tx] = "."
-            for nx, ny in adj[(cx, cy)]:
-                if nx > cx:
-                    grid[ty][tx + 1] = "."
-                elif ny > cy:
-                    grid[ty + 1][tx] = "."
-    # A few cracked bricks inside the maze block make the walls less uniform.
-    tw, th = 2 * cw + 1, 2 * ch + 1
-    for ty in range(oy + 1, oy + th - 1):
-        for tx in range(ox + 1, ox + tw - 1):
-            if grid[ty][tx] == "#" and rng.random() < 0.055:
-                grid[ty][tx] = "!"
-
-
-def _cell_center(ox: int, oy: int, cell: tuple[int, int]) -> tuple[int, int]:
-    return ox + 2 * cell[0] + 1, oy + 2 * cell[1] + 1
-
-
-def _tile_path_from_cells(cells: list[tuple[int, int]], ox: int, oy: int) -> list[tuple[int, int]]:
-    """Convert a cell path into tile coordinates (cell centres + midpoints)."""
-    tiles: list[tuple[int, int]] = []
-    for i, cell in enumerate(cells):
-        cx, cy = _cell_center(ox, oy, cell)
-        if i == 0:
-            tiles.append((cx, cy))
+    Consecutive pushes of the same object count once; walking between two
+    interactions adds no action.  An object push followed by an explosion in
+    the same move yields two actions (push + blast), and a destroyed field is
+    recorded separately.  Repeated pushes of the same object split by an
+    incidental field destruction are merged back into one push action.
+    """
+    st = GameState(rows)
+    actions = tuple(int(a) for a in solution)
+    trace: list[str] = []
+    for action in actions:
+        if action == SWAP:
+            st.swap()
         else:
-            px, py = _cell_center(ox, oy, cells[i - 1])
-            tiles.append(((px + cx) // 2, (py + cy) // 2))
-            tiles.append((cx, cy))
-    return tiles
-
-
-def _tile_distances(floor: set[tuple[int, int]], sources: Iterable[tuple[int, int]]) -> tuple[
-        dict[tuple[int, int], int], dict[tuple[int, int], tuple[int, int] | None]]:
-    """BFS over corridor tiles; returns distances and parents (forest roots)."""
-    dist: dict[tuple[int, int], int] = {}
-    parent: dict[tuple[int, int], tuple[int, int] | None] = {}
-    q: deque[tuple[int, int]] = deque()
-    for s in sources:
-        if s in floor and s not in dist:
-            dist[s] = 0
-            parent[s] = None
-            q.append(s)
-    while q:
-        x, y = q.popleft()
-        for dx, dy in _DIRS:
-            nb = (x + dx, y + dy)
-            if nb in floor and nb not in dist:
-                dist[nb] = dist[(x, y)] + 1
-                parent[nb] = (x, y)
-                q.append(nb)
-    return dist, parent
-
-
-def _straight_dir(prev: tuple[int, int], cur: tuple[int, int],
-                  nxt: tuple[int, int]) -> str | None:
-    if prev[0] == nxt[0] and prev[0] == cur[0] and prev[1] != cur[1] != nxt[1]:
-        return "w"  # vertical travel -> V-field (cyan)
-    if prev[1] == nxt[1] and prev[1] == cur[1] and prev[0] != cur[0] != nxt[0]:
-        return "g"  # horizontal travel -> H-field (green)
-    return None
-
-
-def _decorate_fields(grid: list[list[str]], path: list[tuple[int, int]],
-                     rng: random.Random, probability: float,
-                     skip: set[tuple[int, int]]) -> None:
-    for i in range(1, len(path) - 1):
-        tx, ty = path[i]
-        if (tx, ty) in skip or grid[ty][tx] != ".":
-            continue
-        field = _straight_dir(path[i - 1], path[i], path[i + 1])
-        if field is not None and rng.random() < probability:
-            grid[ty][tx] = field
+            st.do_move(action)
+        tags: list[str] = []
+        for ev in st.events:
+            kind = ev[0] if ev else ""
+            tag = ""
+            if kind == "move":
+                icon = ev[1]
+                if icon in _OBJECT_ICONS:
+                    tag = f"push:{ICON_TO_CHAR[icon]}"
+            elif kind == "explode":
+                tag = "blast"
+            elif kind == "field_destroyed":
+                tag = "field"
+            elif kind == "collect" and len(ev) > 1 and ev[1] == "mask":
+                tag = "mask"
+            elif kind in ("swap", "teleport", "switch", "death", "won"):
+                tag = "exit" if kind == "won" else kind
+            if tag and tag not in tags:
+                tags.append(tag)
+        for tag in tags:
+            if trace and trace[-1] == tag:
+                continue
+            if tag.startswith("push:") and trace:
+                j = len(trace) - 1
+                while j >= 0 and trace[j] == "field":
+                    j -= 1
+                if j >= 0 and trace[j] == tag:
+                    continue
+            trace.append(tag)
+    return ActionAnalysis(logical_actions=len(trace), actions=tuple(trace), moves=len(actions))
 
 
 # ---------------------------------------------------------------------------
-# Construction family 1: one-move study
+# Layout helper
 # ---------------------------------------------------------------------------
-def _build_study(rng: random.Random, title: str, **_) -> GeneratedLevel:
-    grid = _empty_grid()
+class _Layout:
+    """Small local canvas with walls everywhere except explicitly carved cells."""
+
+    def __init__(self) -> None:
+        self.cells: dict[tuple[int, int], str] = {}
+
+    def floor_rect(self, x0: int, y0: int, x1: int, y1: int) -> None:
+        if x0 > x1:
+            x0, x1 = x1, x0
+        if y0 > y1:
+            y0, y1 = y1, y0
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                self.cells[(x, y)] = "."
+
+    def put(self, x: int, y: int, ch: str) -> None:
+        self.cells[(x, y)] = ch
+
+    def bbox(self) -> tuple[int, int, int, int]:
+        xs = [x for x, _ in self.cells]
+        ys = [y for _, y in self.cells]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    def render(self, rng: random.Random, *, flip_x: bool = False, flip_y: bool = False,
+               reserve_a: bool = True) -> tuple[str, ...]:
+        minx, miny, maxx, maxy = self.bbox()
+        w, h = maxx - minx + 1, maxy - miny + 1
+        if w > 27 or h > 27:
+            raise GenerationError("layout does not fit the 32x32 board")
+        ox = rng.randint(4, 31 - w)
+        oy = rng.randint(4, 31 - h)
+        grid = [["#"] * W for _ in range(H)]
+        for (x, y), ch in self.cells.items():
+            lx = (maxx - x) if flip_x else (x - minx)
+            ly = (maxy - y) if flip_y else (y - miny)
+            gx, gy = ox + lx, oy + ly
+            if not (1 <= gx <= W - 2 and 1 <= gy <= H - 2):
+                raise GenerationError("layout cell left the editable interior")
+            grid[gy][gx] = ch
+        if reserve_a:
+            # Magus waits in an isolated 1-cell niche at (2, 2).
+            for nx, ny in ((1, 2), (3, 2), (2, 1), (2, 3)):
+                if grid[ny][nx] != "#":
+                    raise GenerationError("reserved Magus niche was carved")
+            grid[2][2] = "A"
+        return tuple("".join(row) for row in grid)
+
+
+def _title(rng: random.Random, prefix: str) -> str:
+    name = f"{rng.choice(_ADJECTIVES)} {rng.choice(_NOUNS)}"
+    return f"{prefix}: {name}"
+
+
+def _count_masks(rows: Iterable[str]) -> int:
+    return sum(row.count("m") for row in rows)
+
+
+def _finish(rows: tuple[str, ...], *, family: str, difficulty: str, diff: Difficulty,
+            title: str | None, seed: int, attempts: int,
+            required_actions: Iterable[str] = (), require_swap: bool = False,
+            forbid_swap: bool = True) -> GeneratedLevel:
+    """Validate and BFS-verify a constructed map, then wrap it as GeneratedLevel."""
+    v = validate_rows(rows)
+    if not v.ok:
+        raise GenerationError(f"invalid map: {v.errors}")
+    res = solve(rows, max_states=60000, max_depth=90)
+    if not res.solved or res.min_moves is None:
+        raise GenerationError("solver did not find a winning solution")
+    if not (diff.lo <= res.min_moves <= diff.hi):
+        raise GenerationError(
+            f"{family}: {res.min_moves} moves outside {diff.lo}..{diff.hi}"
+        )
+    analysis = analyze_solution(rows, res.solution)
+    for token in required_actions:
+        if token not in analysis.actions:
+            raise GenerationError(f"{family}: solution lacks required action {token}")
+    if require_swap and SWAP not in res.solution:
+        raise GenerationError(f"{family}: optimal solution does not swap shields")
+    if forbid_swap and not require_swap and SWAP in res.solution:
+        raise GenerationError(f"{family}: unexpected shield swap in optimal solution")
+    if analysis.logical_actions < diff.min_actions:
+        raise GenerationError(
+            f"{family}: only {analysis.logical_actions} logical actions, "
+            f"need at least {diff.min_actions}"
+        )
+    if diff.max_actions is not None and analysis.logical_actions > diff.max_actions:
+        raise GenerationError(
+            f"{family}: {analysis.logical_actions} logical actions exceed "
+            f"{diff.max_actions}"
+        )
+    masks = _count_masks(rows)
+    if masks < 1:
+        raise GenerationError(f"{family}: generated map has no masks")
+    if family in ("fish", "chicken", "cascade", "duo") and "b" not in "".join(rows) \
+            and family != "chicken":
+        # fish/cascade/duo use an H-bomb; chicken uses a V-bomb checked below.
+        raise GenerationError(f"{family}: missing bomb")
+    if family == "chicken" and "p" not in "".join(rows):
+        raise GenerationError("chicken: missing V-bomb")
+    if title is None:
+        title = _title(random.Random(seed ^ 0x9E3779B9), FAMILY_TITLES[family])
+    return GeneratedLevel(
+        level=Level(number=1, title=title, rows=rows),
+        difficulty=difficulty,
+        family=family,
+        min_moves=res.min_moves,
+        solution=res.solution,
+        instant_wins=res.instant_wins,
+        masks=masks,
+        seed=seed,
+        attempts=attempts,
+        solver_states=res.states,
+        logical_actions=analysis.logical_actions,
+        action_trace=analysis.actions,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Study: unique one-move miniature
+# ---------------------------------------------------------------------------
+def _build_study(rng: random.Random, title: str | None, difficulty: str,
+                 diff: Difficulty, seed: int, attempts: int) -> GeneratedLevel:
+    grid = [["#"] * W for _ in range(H)]
     bx = rng.randint(8, 22)
     by = rng.randint(8, 22)
     dx, dy = rng.choice(_DIRS)
     gx, gy = bx + dx, by + dy
 
-    # Only the exit is reachable from the shield; the other three neighbours
-    # stay solid walls, so there is exactly one legal (and winning) move.
     grid[by][bx] = "B"
     grid[gy][gx] = "G"
-
-    # A tiny decorative chamber around the exit (perpendicular / beyond it).
-    px, py = -dy, dx  # perpendicular axis
+    px, py = -dy, dx
     for k in (1, 2):
         for side in (-1, 0, 1):
             cx = gx + dx * k + px * side
@@ -352,341 +430,274 @@ def _build_study(rng: random.Random, title: str, **_) -> GeneratedLevel:
         if 1 <= cx < W - 1 and 1 <= cy < H - 1 and (cx, cy) != (bx, by):
             grid[cy][cx] = "."
     grid[gy][gx] = "G"
-    # Crack the walls in the chamber corners for a hand-drawn look.
     for k in (1, 2):
         for side in (-1, 1):
             cx = gx + dx * k + px * side * 2
             cy = gy + dy * k + py * side * 2
             if 1 <= cx < W - 1 and 1 <= cy < H - 1 and grid[cy][cx] == "#" and rng.random() < 0.5:
                 grid[cy][cx] = "!"
-    _put_a_niche(grid)
+    grid[2][2] = "A"
 
-    rows = _grid_to_rows(grid)
+    rows = tuple("".join(r) for r in grid)
     res = solve(rows)
     ok = (
         res.solved and res.min_moves == 1 and len(res.instant_wins) == 1
         and res.solution == (res.instant_wins[0],)
-        and sum(row.count("m") for row in rows) == 0
+        and _count_masks(rows) == 0
     )
     if not ok:
         raise GenerationError("study did not verify as a unique one-move puzzle")
     if title is None:
         title = f"Этюд: один ход {_STUDY_SUFFIX[(dx, dy)]}"
+    analysis = analyze_solution(rows, res.solution)
     return GeneratedLevel(
         level=Level(number=1, title=title, rows=rows),
-        difficulty="study",
+        difficulty=difficulty,
         family="study",
         min_moves=1,
         solution=res.solution,
         instant_wins=res.instant_wins,
         masks=0,
-        seed=0,
+        seed=seed,
+        attempts=attempts,
         solver_states=res.states,
+        logical_actions=analysis.logical_actions,
+        action_trace=analysis.actions,
     )
 
 
 # ---------------------------------------------------------------------------
-# Construction family 2: single-shield maze
+# Family: doll stopper (push the doll sideways into a niche)
 # ---------------------------------------------------------------------------
-_MAZE_SIZES = {
-    # difficulty: (cell columns range, cell rows range)
-    "easy": ((3, 4), (3, 4)),
-    "medium": ((4, 5), (4, 5)),
-    "hard": ((5, 6), (5, 5)),
-    "expert": ((5, 7), (5, 6)),
-}
-_MASKS_DESIRED = {
-    "easy": (1, 2), "medium": (2, 4), "hard": (3, 6), "expert": (4, 8),
-}
-_FIELD_CHANCE = {"easy": 0.10, "medium": 0.18, "hard": 0.24, "expert": 0.28}
+def _make_doll_layout(rng: random.Random, with_field: bool) -> _Layout:
+    lay = _Layout()
+    niche_len = rng.randint(4, 5)
+    loop_d = rng.randint(2, 3)
+    x0 = 0
+    doll_x = rng.randint(3, 4)
+    corridor_w = rng.randint(11, 14)  # local x0 .. x1
+    x1 = x0 + corridor_w - 1
+    corr_y = niche_len  # niche occupies rows 0..corr_y-1, corridor at corr_y
+    start_x = x0 + 1
+
+    lay.floor_rect(x0, corr_y, x1, corr_y)             # main corridor
+    lay.floor_rect(doll_x, corr_y - niche_len, doll_x, corr_y - 1)  # upper niche
+    # Lower loop: down from the start column, across, then up below the doll.
+    lay.floor_rect(start_x, corr_y + 1, start_x, corr_y + loop_d)
+    lay.floor_rect(start_x, corr_y + loop_d, doll_x, corr_y + loop_d)
+    if loop_d >= 2:
+        lay.floor_rect(doll_x, corr_y + 1, doll_x, corr_y + loop_d - 1)
+
+    lay.put(start_x, corr_y, "B")
+    lay.put(doll_x, corr_y, "d")
+    lay.put(x1, corr_y, "G")
+
+    interior = list(range(doll_x + 2, x1))
+    rng.shuffle(interior)
+    mask_count = rng.randint(1, min(2, len(interior)))
+    mask_xs = sorted(interior[:mask_count])
+    for mx in mask_xs:
+        lay.put(mx, corr_y, "m")
+    if with_field:
+        free = [x for x in range(x0 + 2, x1) if x not in mask_xs and x != doll_x]
+        if free:
+            fld = rng.choice(free)
+            lay.put(fld, corr_y, "g")
+    return lay
 
 
-def _pick_cell_with_distance(adj: dict, want: int, rng: random.Random) -> tuple[
-        tuple[int, int], tuple[int, int]] | None:
-    cells = list(adj.keys())
-    rng.shuffle(cells)
-    best = None
-    for start in cells[:10]:
-        dist = _cell_distances(adj, start)
-        exact = [c for c, d in dist.items() if d == want]
-        if exact:
-            return start, rng.choice(exact)
-        for end, d in dist.items():
-            if best is None or abs(d - want) < abs(best[2] - want):
-                best = (start, end, d)
-    if best is not None and abs(best[2] - want) <= 1:
-        return best[0], best[1]
-    return None
+def _build_doll(rng: random.Random, difficulty: str, diff: Difficulty,
+                title: str | None, seed: int, attempts: int,
+                with_field: bool) -> GeneratedLevel:
+    lay = _make_doll_layout(rng, with_field)
+    rows = lay.render(rng, flip_x=rng.choice([False, True]),
+                      flip_y=rng.choice([False, True]), reserve_a=True)
+    required = ("push:d", "mask", "exit")
+    if with_field:
+        required += ("field",)
+    return _finish(
+        rows, family="doll", difficulty=difficulty, diff=diff, title=title,
+        seed=seed, attempts=attempts, required_actions=required,
+    )
 
 
-def _build_maze(rng: random.Random, difficulty: str, diff: Difficulty,
-                title: str | None) -> GeneratedLevel:
-    lo, hi = diff.lo, diff.hi
-    (cw_lo, cw_hi), (ch_lo, ch_hi) = _MAZE_SIZES[difficulty]
-
-    # Even path lengths only (a perfect maze path between cell centres has
-    # 2 * d tiles).  Pick an even target inside the band.
-    evens = [n for n in range(lo, hi + 1) if n % 2 == 0]
-    target = rng.choice(evens)
-    want_cells = target // 2
-    # Sometimes ask for a shorter main path and fill the rest with side
-    # branches: that is what turns the walk into a small route puzzle.
-    branch_room = rng.random() < 0.55 and want_cells > 2
-    if branch_room:
-        main_cells = rng.randint(max(1, want_cells - 3), want_cells)
-    else:
-        main_cells = want_cells
-
-    # Outer margins keep the (2,2) Magus niche isolated.
-    cw = rng.randint(cw_lo, cw_hi)
-    ch = rng.randint(ch_lo, ch_hi)
-    tw, th = 2 * cw + 1, 2 * ch + 1
-    ox = rng.randint(5, max(5, W - 1 - tw - 1))
-    oy = rng.randint(5, max(5, H - 1 - th - 1))
-    ox = min(ox, W - 1 - tw - 1)
-    oy = min(oy, H - 1 - th - 1)
-
-    for _ in range(12):
-        adj = _random_maze(rng, cw, ch)
-        picked = _pick_cell_with_distance(adj, main_cells, rng)
-        if picked is None:
-            continue
-        start, goal = picked
-        cells_path = _cell_path(adj, start, goal)
-        main_len = 2 * (len(cells_path) - 1)
-        if main_len > hi:
-            cw = max(3, cw - 1)
-            ch = max(3, ch - 1)
-            tw, th = 2 * cw + 1, 2 * ch + 1
-            ox = min(ox, W - 1 - tw - 1)
-            oy = min(oy, H - 1 - th - 1)
-            continue
-
-        grid = _empty_grid()
-        _paint_maze(grid, adj, cw, ch, ox, oy, rng)
-        path_tiles = _tile_path_from_cells(cells_path, ox, oy)
-        # The cracked-brick decoration never replaces floor cells, so all
-        # corridor tiles are exactly the cells that are not walls.
-        floor = {
-            (ox + x, oy + y)
-            for y in range(th) for x in range(tw)
-            if grid[oy + y][ox + x] not in ("#", "!")
-        }
-        path_set = set(path_tiles)
-
-        # Reserve start and exit; put B and G only after decorations.
-        start_t, goal_t = path_tiles[0], path_tiles[-1]
-        grid[start_t[1]][start_t[0]] = "B"
-        grid[goal_t[1]][goal_t[0]] = "G"
-
-        dist_from_path, parent = _tile_distances(floor, path_tiles)
-        k_desired = rng.randint(*_MASKS_DESIRED[difficulty])
-        budget_units = max(0, (hi - main_len) // 2)
-
-        branch_masks: list[tuple[int, int]] = []
-        union_extra: set[tuple[int, int]] = set()
+# ---------------------------------------------------------------------------
+# Family: fish + H-bomb vault
+# ---------------------------------------------------------------------------
+def _add_fish_vault(lay: _Layout, rng: random.Random, ledge_x: int, fish_x: int,
+                    platform_x0: int, platform_y: int, *, with_field: bool,
+                    with_exit: bool = True) -> None:
+    """Carve platform, shaft, bomb, vault and masks on an existing layout."""
+    bomb_y = platform_y + rng.randint(4, 5)
+    vault_w = rng.randint(3, 4)
+    lay.floor_rect(platform_x0, platform_y, ledge_x, platform_y)  # platform
+    lay.floor_rect(ledge_x, platform_y + 1, ledge_x, bomb_y - 1)  # empty shaft
+    vx0 = ledge_x + 2
+    vx1 = ledge_x + 1 + vault_w
+    lay.floor_rect(vx0, bomb_y - 2, vx1, bomb_y + 2)             # sealed vault
+    lay.put(ledge_x, bomb_y, "b")
+    if with_exit:
+        lay.put(vx1, bomb_y, "G")
+    mids = list(range(vx0 + 1, vx1))
+    rng.shuffle(mids)
+    mask_count = rng.randint(1, len(mids))
+    for mx in sorted(mids[:mask_count]):
+        lay.put(mx, bomb_y, "m")
+    if with_field:
         candidates = [
-            t for t in floor
-            if t not in path_set and t != start_t and t != goal_t
-            and 1 <= dist_from_path.get(t, 0) <= 4
+            x for x in range(platform_x0 + 2, ledge_x)
+            if x != fish_x and lay.cells.get((x, platform_y)) == "."
         ]
-        rng.shuffle(candidates)
-        max_branch = min(2, max(0, k_desired - 1))
-        for cand in candidates:
-            if len(branch_masks) >= max_branch or budget_units <= 0:
-                break
-            # Reconstruct the branch route from the main path to cand.
-            route: list[tuple[int, int]] = []
-            cur: tuple[int, int] | None = cand
-            while cur is not None and cur not in path_set:
-                route.append(cur)
-                cur = parent.get(cur)
-            new_tiles = [t for t in route if t not in union_extra]
-            if not new_tiles or len(new_tiles) > budget_units:
-                continue
-            # Avoid selecting a tile already behind another selected mask.
-            if any(t in union_extra for t in route):
-                continue
-            union_extra.update(new_tiles)
-            budget_units -= len(new_tiles)
-            branch_masks.append(cand)
-
-        for bx, by in branch_masks:
-            grid[by][bx] = "m"
-
-        k_along = max(1, k_desired - len(branch_masks))
-        interior = path_tiles[1:-1]
-        rng.shuffle(interior)
-        along_pick = interior[:k_along]
-        # Deterministic visual order is not needed; sort only for repeatable
-        # spacing in the exported map.
-        along_pick.sort(key=lambda t: path_tiles.index(t))
-
-        # Fields go on straight free tiles; masks go on their own tiles.
-        field_skip = set(along_pick) | path_set_endpoints(path_tiles) | set(branch_masks)
-        _decorate_fields(grid, path_tiles, rng, _FIELD_CHANCE[difficulty], field_skip)
-        for tx, ty in along_pick:
-            if grid[ty][tx] == ".":
-                grid[ty][tx] = "m"
-            elif grid[ty][tx] in ("g", "w"):
-                pass  # extremely unlikely: field_skip protects the tile
-        _put_a_niche(grid)
-
-        rows = _grid_to_rows(grid)
-        v = validate_rows(rows)
-        if not v.ok:
-            continue
-        res = solve(rows)
-        if not res.solved or res.min_moves is None:
-            continue
-        if not (lo <= res.min_moves <= hi):
-            continue
-        if any(a == 0 for a in res.solution):
-            continue  # a single-shield maze should not need a swap
-        masks = sum(r.count("m") for r in rows)
-        if masks < 1:
-            continue
-        if title is None:
-            title = _title(rng)
-        return GeneratedLevel(
-            level=Level(number=1, title=title, rows=rows),
-            difficulty=difficulty,
-            family="maze",
-            min_moves=res.min_moves,
-            solution=res.solution,
-            instant_wins=res.instant_wins,
-            masks=masks,
-            seed=0,
-            solver_states=res.states,
-        )
-    raise GenerationError("maze construction did not converge")
+        # Prefer a field on the fish's push path, otherwise before the fish.
+        after = [x for x in candidates if x > fish_x]
+        if after:
+            lay.put(rng.choice(after), platform_y, "g")
+        elif candidates:
+            lay.put(rng.choice(candidates), platform_y, "g")
 
 
-def path_set_endpoints(path: list[tuple[int, int]]) -> set[tuple[int, int]]:
-    return {path[0], path[-1]} if path else set()
+def _make_fish_layout(rng: random.Random, with_field: bool,
+                      with_exit: bool = True) -> _Layout:
+    lay = _Layout()
+    ledge_x = rng.randint(9, 11)
+    fish_x = ledge_x - rng.randint(4, 6)
+    if fish_x < 3:
+        fish_x = 3
+        ledge_x = max(ledge_x, fish_x + 4)
+    _add_fish_vault(lay, rng, ledge_x, fish_x, 0, 0,
+                    with_field=with_field, with_exit=with_exit)
+    lay.put(1, 0, "B")
+    lay.put(fish_x, 0, "s")
+    return lay
+
+
+def _build_fish(rng: random.Random, difficulty: str, diff: Difficulty,
+                title: str | None, seed: int, attempts: int,
+                with_field: bool) -> GeneratedLevel:
+    lay = _make_fish_layout(rng, with_field)
+    rows = lay.render(rng, flip_x=rng.choice([False, True]), flip_y=False, reserve_a=True)
+    required = ("push:s", "blast", "mask", "exit")
+    if with_field:
+        required += ("field",)
+    return _finish(
+        rows, family="fish", difficulty=difficulty, diff=diff, title=title,
+        seed=seed, attempts=attempts, required_actions=required,
+    )
 
 
 # ---------------------------------------------------------------------------
-# Construction family 3: two-shield duo
+# Family: chicken + V-bomb vault
 # ---------------------------------------------------------------------------
-def _maze_dims_for_distance(want_cells: int) -> list[tuple[int, int]]:
-    if want_cells <= 4:
-        return [(3, 3), (3, 4), (4, 3)]
-    if want_cells <= 8:
-        return [(4, 4), (4, 5), (5, 4)]
-    if want_cells <= 13:
-        return [(5, 5), (5, 6), (6, 5)]
-    return [(6, 6), (6, 7), (7, 6)]
+def _make_chicken_layout(rng: random.Random, with_field: bool) -> _Layout:
+    lay = _Layout()
+    bomb_x = 2
+    run_len = rng.randint(4, 6)
+    chicken_x = bomb_x + run_len
+    start_delta = rng.randint(1, 3)
+    start_x = chicken_x - start_delta
+
+    lay.floor_rect(start_x, 0, chicken_x, 0)             # player perch
+    lay.floor_rect(bomb_x + 1, 2, chicken_x, 2)          # run corridor
+    top = 4
+    side = rng.choice((1, -1))
+    lay.floor_rect(bomb_x - 2, top, bomb_x + 2, top + 2)  # sealed vault
+
+    lay.put(start_x, 0, "B")
+    lay.put(chicken_x, 1, "c")
+    lay.put(bomb_x, 2, "p")
+
+    # Masks lie strictly on the path from the entry column to the exit.
+    k_positions = [0, 1]
+    rng.shuffle(k_positions)
+    mask_count = rng.randint(1, 2)
+    for k in sorted(k_positions[:mask_count]):
+        lay.put(bomb_x + side * k, top + 1, "m")
+    lay.put(bomb_x + side * 2, top + 1, "G")
+
+    if with_field:
+        candidates = list(range(bomb_x + 1, chicken_x))
+        if candidates:
+            lay.put(rng.choice(candidates), 2, "g")
+    return lay
 
 
-def _make_maze_with_path(rng: random.Random, want_cells: int) -> tuple[
-        dict, int, int, list[tuple[int, int]]] | None:
-    """Random maze + start/end pair at exactly ``want_cells`` graph distance."""
-    dims = list(_maze_dims_for_distance(want_cells))
-    rng.shuffle(dims)
-    for cw, ch in dims:
-        for _ in range(10):
-            adj = _random_maze(rng, cw, ch)
-            picked = _pick_cell_with_distance(adj, want_cells, rng)
-            if picked is None:
-                continue
-            start, goal = picked
-            cells_path = _cell_path(adj, start, goal)
-            if len(cells_path) - 1 != want_cells:
-                continue
-            return adj, cw, ch, cells_path
-    return None
+def _build_chicken(rng: random.Random, difficulty: str, diff: Difficulty,
+                   title: str | None, seed: int, attempts: int,
+                   with_field: bool) -> GeneratedLevel:
+    lay = _make_chicken_layout(rng, with_field)
+    rows = lay.render(rng, flip_x=False, flip_y=False, reserve_a=True)
+    required = ("push:c", "blast", "mask", "exit")
+    if with_field:
+        required += ("field",)
+    return _finish(
+        rows, family="chicken", difficulty=difficulty, diff=diff, title=title,
+        seed=seed, attempts=attempts, required_actions=required,
+    )
 
 
+# ---------------------------------------------------------------------------
+# Family: duo of shields (B solves the vault, A reaches the exit after swap)
+# ---------------------------------------------------------------------------
 def _build_duo(rng: random.Random, difficulty: str, diff: Difficulty,
-               title: str | None) -> GeneratedLevel:
-    lo, hi = diff.lo, diff.hi
-    # Both shields need at least one corridor cell (2 moves each) plus the
-    # swap, so the smallest possible duo puzzle takes 5 moves.
-    odds = [n for n in range(max(lo, 5), hi + 1) if n % 2 == 1]
-    if not odds:
-        raise GenerationError("duo needs an odd total in the difficulty band")
-    target = rng.choice(odds)
-    half = (target - 1) // 2  # db_cells + da_cells, both >= 1
-    # Questor (B) gets the longer/equal route, Magus (A) the exit route.
-    db_cells = rng.randint(max(1, half // 2), half - 1)
-    da_cells = half - db_cells
+               title: str | None, seed: int, attempts: int,
+               with_field: bool) -> GeneratedLevel:
+    lay = _make_fish_layout(rng, with_field, with_exit=False)
+    minx, miny, _maxx, _maxy = lay.bbox()
+    a_row = miny - 3
+    a_dist = rng.randint(2, 4)
+    a_x0 = 0
+    lay.floor_rect(a_x0, a_row, a_x0 + a_dist, a_row)
+    lay.put(a_x0, a_row, "A")
+    lay.put(a_x0 + a_dist, a_row, "G")
+    rows = lay.render(rng, flip_x=rng.choice([False, True]), flip_y=False, reserve_a=False)
+    required = ("push:s", "blast", "mask", "swap", "exit")
+    if with_field:
+        required += ("field",)
+    return _finish(
+        rows, family="duo", difficulty=difficulty, diff=diff, title=title,
+        seed=seed, attempts=attempts, required_actions=required,
+        require_swap=True,
+    )
 
-    made_b = _make_maze_with_path(rng, db_cells)
-    made_a = _make_maze_with_path(rng, da_cells)
-    if made_b is None or made_a is None:
-        raise GenerationError("could not build mini-mazes for duo")
 
-    adj_b, bw, bh, path_b_cells = made_b
-    adj_a, aw, ah, path_a_cells = made_a
-    btw, bth = 2 * bw + 1, 2 * bh + 1
-    atw, ath = 2 * aw + 1, 2 * ah + 1
-    if btw + atw + 4 > W - 2:
-        raise GenerationError("duo mazes do not fit side by side")
+# ---------------------------------------------------------------------------
+# Family: cascade (doll gate + fish/bomb vault + optional field)
+# ---------------------------------------------------------------------------
+def _make_cascade_layout(rng: random.Random, with_field: bool) -> _Layout:
+    lay = _Layout()
+    doll_x = rng.randint(2, 4)
+    niche_len = rng.randint(3, 5)
+    loop_d = rng.randint(2, 4)
+    fish_x = doll_x + rng.randint(2, 4)
+    ledge_x = fish_x + rng.randint(4, 6)
+    corr_y = 0
 
-    grid = _empty_grid()
-    ox_b, oy_b = 3, 3
-    ox_a = ox_b + btw + 2
-    oy_a = min(H - 2 - ath, oy_b + rng.randint(0, 4))
-    if oy_a < 2:
-        oy_a = 2
-    _paint_maze(grid, adj_b, bw, bh, ox_b, oy_b, rng)
-    _paint_maze(grid, adj_a, aw, ah, ox_a, oy_a, rng)
+    lay.floor_rect(0, corr_y, ledge_x, corr_y)  # corridor + fish platform
+    # Niche above the doll, loop below around the doll.
+    lay.floor_rect(doll_x, corr_y - niche_len, doll_x, corr_y - 1)
+    lay.floor_rect(0, corr_y + 1, 0, corr_y + loop_d)
+    lay.floor_rect(0, corr_y + loop_d, doll_x, corr_y + loop_d)
+    if loop_d >= 2:
+        lay.floor_rect(doll_x, corr_y + 1, doll_x, corr_y + loop_d - 1)
 
-    path_b = _tile_path_from_cells(path_b_cells, ox_b, oy_b)
-    path_a = _tile_path_from_cells(path_a_cells, ox_a, oy_a)
+    _add_fish_vault(lay, rng, ledge_x, fish_x, 0, corr_y, with_field=with_field)
+    lay.put(0, corr_y, "B")
+    lay.put(doll_x, corr_y, "d")
+    lay.put(fish_x, corr_y, "s")
+    return lay
 
-    # Shield B at one end of its path.  The last tile of the path always holds
-    # a mask, so Questor has to walk the whole corridor (2 * db_cells moves)
-    # before swapping; the remaining masks are spread over the interior.
-    sx, sy = path_b[0]
-    grid[sy][sx] = "B"
-    k_desired = rng.randint(*_MASKS_DESIRED[difficulty])
-    far_end = path_b[-1]
-    interior_b = [t for t in path_b[1:-1] if t != far_end]
-    rng.shuffle(interior_b)
-    extra = max(0, min(k_desired - 1, len(interior_b)))
-    picked = [far_end] + interior_b[:extra]
-    # Fields on straight segments of both mazes.
-    _decorate_fields(grid, path_b, rng, _FIELD_CHANCE[difficulty],
-                     set(picked) | path_set_endpoints(path_b))
-    for tx, ty in picked:
-        grid[ty][tx] = "m"
 
-    # Shield A starts at one end of its own maze, the exit waits at the other.
-    ax, ay = path_a[0]
-    gx, gy = path_a[-1]
-    grid[ay][ax] = "A"
-    grid[gy][gx] = "G"
-    _decorate_fields(grid, path_a, rng, _FIELD_CHANCE[difficulty],
-                     path_set_endpoints(path_a))
-
-    rows = _grid_to_rows(grid)
-    v = validate_rows(rows)
-    if not v.ok:
-        raise GenerationError(f"duo map invalid: {v.errors}")
-    res = solve(rows)
-    if not res.solved or res.min_moves is None or res.min_moves != target:
-        raise GenerationError(
-            f"duo verification failed: target {target}, got {res.min_moves}"
-        )
-    if 0 not in res.solution:
-        raise GenerationError("duo solution does not use the shield swap")
-    masks = sum(r.count("m") for r in rows)
-    if masks < 1:
-        raise GenerationError("duo map has no masks")
-    if title is None:
-        title = _title(rng)
-    return GeneratedLevel(
-        level=Level(number=1, title=title, rows=rows),
-        difficulty=difficulty,
-        family="duo",
-        min_moves=res.min_moves,
-        solution=res.solution,
-        instant_wins=res.instant_wins,
-        masks=masks,
-        seed=0,
-        solver_states=res.states,
+def _build_cascade(rng: random.Random, difficulty: str, diff: Difficulty,
+                   title: str | None, seed: int, attempts: int,
+                   with_field: bool) -> GeneratedLevel:
+    lay = _make_cascade_layout(rng, with_field)
+    rows = lay.render(rng, flip_x=rng.choice([False, True]), flip_y=False, reserve_a=True)
+    required = ("push:d", "push:s", "blast", "mask", "exit")
+    if with_field:
+        required += ("field",)
+    return _finish(
+        rows, family="cascade", difficulty=difficulty, diff=diff, title=title,
+        seed=seed, attempts=attempts, required_actions=required,
     )
 
 
@@ -696,32 +707,35 @@ def _build_duo(rng: random.Random, difficulty: str, diff: Difficulty,
 def _generate_concrete(difficulty: str, seed: int, title: str | None) -> GeneratedLevel:
     rng = random.Random(seed)
     diff = DIFFICULTIES[difficulty]
-    if difficulty == "study":
-        gen = _build_study(rng, title)  # type: ignore[arg-type]
-        gen = GeneratedLevel(**{**gen.__dict__, "seed": seed})
-        return gen
-
-    if difficulty == "easy":
-        duo_prob = 0.25
-    elif difficulty == "medium":
-        duo_prob = 0.40
-    elif difficulty == "hard":
-        duo_prob = 0.45
-    else:
-        duo_prob = 0.45
-
     last_error: Exception | None = None
-    for attempt in range(1, 31):
+    for attempt in range(1, 41):
         try:
-            if rng.random() < duo_prob:
-                gen = _build_duo(rng, difficulty, diff, title)
-            else:
-                gen = _build_maze(rng, difficulty, diff, title)
+            if difficulty == "study":
+                return _build_study(rng, title, difficulty, diff, seed, attempt)
+            if difficulty == "easy":
+                return _build_doll(rng, difficulty, diff, title, seed, attempt,
+                                   with_field=rng.random() < 0.45)
+            if difficulty == "medium":
+                if rng.random() < 0.5:
+                    return _build_fish(rng, difficulty, diff, title, seed, attempt,
+                                       with_field=rng.random() < 0.5)
+                return _build_chicken(rng, difficulty, diff, title, seed, attempt,
+                                      with_field=rng.random() < 0.5)
+            if difficulty == "hard":
+                if rng.random() < 0.5:
+                    return _build_duo(rng, difficulty, diff, title, seed, attempt,
+                                      with_field=rng.random() < 0.45)
+                return _build_cascade(rng, difficulty, diff, title, seed, attempt,
+                                      with_field=rng.random() < 0.45)
+            # expert
+            if rng.random() < 0.5:
+                return _build_cascade(rng, difficulty, diff, title, seed, attempt,
+                                      with_field=True)
+            return _build_duo(rng, difficulty, diff, title, seed, attempt,
+                              with_field=True)
         except GenerationError as exc:
             last_error = exc
             continue
-        gen = GeneratedLevel(**{**gen.__dict__, "seed": seed, "attempts": attempt})
-        return gen
     raise GenerationError(f"не удалось сгенерировать карту ({difficulty}): {last_error}")
 
 
@@ -758,7 +772,6 @@ def generate_pack(count: int = 5, difficulty: str | int = "mixed",
             if index % 3 == 0:
                 sub = "study"
             else:
-                # Two maps of each multi-move band: easy, medium, hard, expert.
                 order = ("easy", "medium", "hard", "expert")
                 sub = order[(multi_index // 2) % len(order)]
                 multi_index += 1
@@ -779,3 +792,20 @@ def levels_of(generated: Iterable[GeneratedLevel]) -> list[Level]:
 def describe_difficulty(key: str | int) -> str:
     d = DIFFICULTIES[normalize_difficulty(key)]
     return f"{d.title}. {d.description}"
+
+
+__all__ = [
+    "ActionAnalysis",
+    "DIFFICULTIES",
+    "DIFFICULTY_ORDER",
+    "FAMILY_TITLES",
+    "GeneratedLevel",
+    "GenerationError",
+    "MULTI_KEYS",
+    "analyze_solution",
+    "describe_difficulty",
+    "generate_level",
+    "generate_pack",
+    "levels_of",
+    "normalize_difficulty",
+]
