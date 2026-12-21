@@ -78,10 +78,25 @@ def _cell_data(gx: int, gy: int):
 # ---------------------------------------------------------------------------
 # Cloud texture + shadows (cached by reveal only)
 # ---------------------------------------------------------------------------
+def _cloud_tint(gx: int, gy: int) -> float:
+    cloud = (
+        math.sin(gx * 0.42 + 0.7)
+        + math.sin(gy * 0.51 + 2.3)
+        + math.sin((gx + gy) * 0.31 + 1.1)
+        + math.sin((gx - gy) * 0.37 + 0.5)
+    ) / 4.0
+    return cloud * 0.5 + 0.5
+
 def render_fog_main(side: float, dpr: float, revealed: bytes,
-                    width: int = W, height: int = H) -> QPixmap:
+                    width: int = W, height: int = H,
+                    offset_x: int = 0, offset_y: int = 0) -> QPixmap:
     """Pixmap: облачная подложка в fog-клетках + drop shadow на разведанных
-    клетках у границы с туманом (8-направленно, многослойно)."""
+    клетках у границы с туманом (8-направленно, многослойно).
+
+    ``offset_x``/``offset_y`` — глобальные координаты левой верхней клетки
+    переданного фрагмента (для зум-режима), чтобы рисунок тумана не «прыгал»
+    при приближении.
+    """
     px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
     px.setDevicePixelRatio(dpr)
     px.fill(Qt.GlobalColor.transparent)
@@ -98,13 +113,7 @@ def render_fog_main(side: float, dpr: float, revealed: bytes,
                 continue
             x = gx * cs
             y = gy * cs
-            cloud = (
-                math.sin(gx * 0.42 + 0.7)
-                + math.sin(gy * 0.51 + 2.3)
-                + math.sin((gx + gy) * 0.31 + 1.1)
-                + math.sin((gx - gy) * 0.37 + 0.5)
-            ) / 4.0
-            tint = cloud * 0.5 + 0.5
+            tint = _cloud_tint(gx + offset_x, gy + offset_y)
             r = int(3 + tint * 10)
             g = int(6 + tint * 14)
             b = int(15 + tint * 25)
@@ -147,7 +156,8 @@ def render_fog_main(side: float, dpr: float, revealed: bytes,
 # Static stars (БЕЗ мерцания — рисуется один раз)
 # ---------------------------------------------------------------------------
 def render_fog_stars(side: float, dpr: float, revealed: bytes, t: float = 0.0,
-                     width: int = W, height: int = H) -> QPixmap:
+                     width: int = W, height: int = H,
+                     offset_x: int = 0, offset_y: int = 0) -> QPixmap:
     """Pixmap: статичные звёзды в fog-клетках. Без мерцания для производительности."""
     px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
     px.setDevicePixelRatio(dpr)
@@ -164,14 +174,9 @@ def render_fog_stars(side: float, dpr: float, revealed: bytes, t: float = 0.0,
                 continue
             x = gx * cs
             y = gy * cs
-            cloud = (
-                math.sin(gx * 0.42 + 0.7)
-                + math.sin(gy * 0.51 + 2.3)
-                + math.sin((gx + gy) * 0.31 + 1.1)
-                + math.sin((gx - gy) * 0.37 + 0.5)
-            ) / 4.0
-            tint = cloud * 0.5 + 0.5
-            _, stars = _cell_data(gx, gy)
+            global_x, global_y = gx + offset_x, gy + offset_y
+            tint = _cloud_tint(global_x, global_y)
+            _, stars = _cell_data(global_x, global_y)
             star_dim = 0.4 + 0.6 * tint
             for sx_rel, sy_rel, bright, sr, sg, sb, freq, phase, amp in stars:
                 # БЕЗ мерцания — используем постоянную яркость

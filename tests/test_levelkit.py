@@ -1,0 +1,246 @@
+"""Tests for map validation, templates and pack file formats."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from xorclone import levelkit
+from xorclone.engine import GameState
+from xorclone.levelkit import (
+    MAP_FORMAT,
+    MapFileError,
+    TILE_NAMES,
+    TILE_ORDER,
+    export_embedded_maps,
+    levels_from_data,
+    levels_from_json,
+    load_map_file,
+    load_map_text,
+    pack_to_json,
+    render_python_module,
+    renumber,
+    save_map_file,
+    template_level,
+    validate_rows,
+)
+from xorclone.maps import LEVEL_COUNT, Level, embedded_levels
+
+
+class TestValidate(unittest.TestCase):
+    def test_template_and_embedded_maps_are_valid(self):
+        self.assertTrue(validate_rows(template_level().rows).ok)
+        for lv in embedded_levels():
+            with self.subTest(level=lv.number):
+                v = validate_rows(lv.rows)
+                self.assertTrue(v.ok, v.errors)
+                self.assertTrue(v.warnings is not None)
+
+    def test_errors_for_rows_size_chars_and_objects(self):
+        rows = list(template_level().rows)
+        self.assertIn("32", " ".join(validate_rows(rows[:31]).errors))
+        bad = list(rows)
+        bad[5] = bad[5][:30] + "."
+        self.assertTrue(any("длиной" in e for e in validate_rows(bad).errors))
+        bad = list(rows)
+        bad[5] = bad[5][:5] + "Z" + bad[5][6:]
+        self.assertTrue(any("Неизвестный символ" in e for e in validate_rows(bad).errors))
+
+        no_b = [r.replace("B", ".") for r in rows]
+        self.assertTrue(any("Квестор" in e for e in validate_rows(no_b).errors))
+        no_a = [r.replace("A", ".") for r in rows]
+        self.assertTrue(any("Магус" in e for e in validate_rows(no_a).errors))
+        no_g = [r.replace("G", ".") for r in rows]
+        self.assertTrue(any("выход" in e for e in validate_rows(no_g).errors))
+
+    def test_border_must_be_closed(self):
+        rows = list(template_level().rows)
+        rows[0] = "." + rows[0][1:]
+        v = validate_rows(rows)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("рамка" in e for e in v.errors))
+
+    def test_warnings_for_teleports_and_map_pieces(self):
+        rows = [list(r) for r in template_level().rows]
+        rows[10][10] = "T"
+        v = validate_rows(["".join(r) for r in rows])
+        self.assertTrue(v.ok)
+        self.assertTrue(any("телепорт" in w.lower() for w in v.warnings))
+        # two teleports are fine and produce no teleport warning
+        rows[10][12] = "T"
+        v2 = validate_rows(["".join(r) for r in rows])
+        self.assertTrue(v2.ok)
+        self.assertFalse(any("телепорт" in w.lower() for w in v2.warnings))
+        # one map piece warns
+        rows[10][12] = "."
+        rows[12][12] = "t"
+        v3 = validate_rows(["".join(r) for r in rows])
+        self.assertTrue(any("Фрагмент" in w for w in v3.warnings))
+
+    def test_validation_helpers(self):
+        lv = template_level("X")
+        self.assertEqual(lv.number, 1)
+        self.assertTrue(levelkit.validate_level(lv).ok)
+        v = levelkit.validate_rows([])
+        self.assertFalse(v.ok)
+        self.assertIn("Ошибки", v.summary())
+        ok = levelkit.validate_level(lv)
+        self.assertEqual(ok.shields, (1, 1))
+        self.assertEqual(ok.summary(), "Карта корректна")
+        self.assertTrue(GameState(lv.rows) is not None)
+
+    def test_palette_covers_every_legend_character(self):
+        self.assertEqual(len(TILE_ORDER), 17)
+        self.assertEqual(set(TILE_ORDER), set(TILE_NAMES))
+        self.assertEqual(set(TILE_ORDER), set("#!.mscgwbpdxtGTAB"))
+
+
+class TestFormats(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def pack(self) -> list[Level]:
+        a = template_level("First")
+        b = template_level("Second")
+        return renumber([a, b])
+
+    def test_template_has_expected_objects(self):
+        lv = template_level()
+        c = lv.counts()
+        self.assertEqual((c["A"], c["B"]), (1, 1))
+        self.assertEqual(c["G"], 1)
+        self.assertGreaterEqual(c["m"], 1)
+
+    def test_json_pack_roundtrip(self):
+        pack = self.pack()
+        text = pack_to_json(pack, title="My pack")
+        payload = json.loads(text)
+        self.assertEqual(payload["format"], MAP_FORMAT)
+        self.assertEqual(payload["version"], 1)
+        self.assertEqual(payload["title"], "My pack")
+        self.assertEqual([m["title"] for m in payload["maps"]], ["First", "Second"])
+        again = levels_from_json(text)
+        self.assertEqual([lv.title for lv in again], ["First", "Second"])
+        self.assertEqual([lv.rows for lv in again], [lv.rows for lv in pack])
+        self.assertEqual([lv.number for lv in again], [1, 2])
+
+    def test_save_and_load_json_file(self):
+        path = self.dir / "nested" / "pack.json"
+        save_map_file(path, self.pack(), title="Pack")
+        self.assertTrue(path.is_file())
+        self.assertEqual([p.name for p in path.parent.iterdir()], ["pack.json"])
+        loaded = load_map_file(path)
+        self.assertEqual([lv.rows for lv in loaded], [lv.rows for lv in self.pack()])
+
+    def test_single_map_object_and_list_are_accepted(self):
+        lv = template_level("Solo")
+        for data in (
+            {"title": "Solo", "rows": list(lv.rows)},
+            [{"title": "Solo", "rows": "".join(lv.rows)}],
+            [{"title": "Solo", "map": list(lv.rows)}],
+        ):
+            levels = levels_from_data(data)
+            self.assertEqual(len(levels), 1)
+            self.assertEqual(levels[0].rows, lv.rows)
+
+    def test_plain_text_map(self):
+        lv = template_level("Plain")
+        text = "\n".join(lv.rows) + "\n"
+        loaded = load_map_text(text, ".txt", path=Path("my_level.txt"))
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0].title, "my_level")
+        self.assertEqual(loaded[0].rows, lv.rows)
+        # JSON parser falls back to 32-line text as well
+        loaded2 = load_map_text(text, ".json")
+        self.assertEqual(loaded2[0].rows, lv.rows)
+
+    def test_text_file_only_for_single_map(self):
+        lv = template_level("Solo")
+        path = self.dir / "solo.txt"
+        save_map_file(path, [lv])
+        self.assertEqual(load_map_file(path)[0].rows, lv.rows)
+        with self.assertRaises(MapFileError):
+            save_map_file(self.dir / "two.txt", self.pack())
+
+    def test_python_module_roundtrip(self):
+        pack = renumber([template_level("Alpha"), template_level("Beta")])
+        text = render_python_module(pack, "Mod")
+        self.assertIn("LEVEL_MAPS", text)
+        self.assertIn("LEVEL_TITLES", text)
+        again = load_map_text(text, ".py")
+        self.assertEqual([lv.title for lv in again], ["Alpha", "Beta"])
+        self.assertEqual([lv.rows for lv in again], [lv.rows for lv in pack])
+        path = self.dir / "pack.py"
+        save_map_file(path, pack, title="Mod")
+        loaded = load_map_file(path)
+        self.assertEqual([lv.rows for lv in loaded], [lv.rows for lv in pack])
+
+    def test_python_module_with_dirty_text_is_rejected(self):
+        bad = "LEVEL_MAPS = {1: ('###',)}\nraise RuntimeError('boom')\n"
+        with self.assertRaises(MapFileError):
+            load_map_text(bad, ".py")
+        with self.assertRaises(MapFileError):
+            load_map_text("x = 1\n", ".py")
+
+    def test_bad_json_and_bad_files_raise_mapfileerror(self):
+        with self.assertRaises(MapFileError):
+            load_map_text("{oops", ".json")
+        with self.assertRaises(MapFileError):
+            levels_from_data({"nothing": 1})
+        with self.assertRaises(MapFileError):
+            levels_from_data([])
+        with self.assertRaises(MapFileError):
+            levels_from_data([{"title": "no rows"}])
+        with self.assertRaises(MapFileError):
+            load_map_file(self.dir / "missing.json")
+        broken = self.dir / "broken.json"
+        broken.write_text("[1,2,3]", encoding="utf-8")
+        with self.assertRaises(MapFileError):
+            load_map_file(broken)
+        short = self.dir / "short.json"
+        short.write_text("###\n###\n", encoding="utf-8")
+        with self.assertRaises(MapFileError):
+            load_map_file(short)
+
+    def test_export_embedded_maps_json_and_python(self):
+        embedded = embedded_levels()
+        json_path = self.dir / "embedded.json"
+        export_embedded_maps(json_path)
+        loaded = load_map_file(json_path)
+        self.assertEqual(len(loaded), LEVEL_COUNT)
+        self.assertEqual([lv.rows for lv in loaded], [lv.rows for lv in embedded])
+        self.assertEqual([lv.title for lv in loaded], [lv.title for lv in embedded])
+        py_path = self.dir / "embedded.py"
+        export_embedded_maps(py_path)
+        loaded_py = load_map_file(py_path)
+        self.assertEqual([lv.rows for lv in loaded_py], [lv.rows for lv in embedded])
+        self.assertEqual([lv.title for lv in loaded_py], [lv.title for lv in embedded])
+        # exported embedded pack opens in the game engine
+        for lv in loaded:
+            self.assertTrue(validate_rows(lv.rows).ok)
+
+    def test_export_custom_subset(self):
+        subset = self.pack()
+        path = self.dir / "subset.json"
+        export_embedded_maps(path, levels=subset, title="Sub")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["title"], "Sub")
+        self.assertEqual(len(payload["maps"]), 2)
+
+    def test_custom_level_letter_and_helpers(self):
+        lv = Level(number=42, title="Custom", rows=template_level().rows)
+        self.assertEqual(lv.letter, "·")
+        self.assertEqual(levelkit.pack_title(self.pack(), custom=True),
+                         "Пользовательский набор · 2 карт")
+        self.assertEqual(renumber([lv])[0].number, 1)
+        self.assertEqual(levelkit.pack_title(self.pack()), "2 карт из встроенного набора")
+
+
+if __name__ == "__main__":
+    unittest.main()

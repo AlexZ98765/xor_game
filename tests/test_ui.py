@@ -268,9 +268,10 @@ class TestGameplayScreen(UITestCase):
         _key(g, Qt.Key.Key_Semicolon)  # unrelated key is ignored
         self.assertEqual(g.state.moves_used, 5)
 
-        # wall visibility toggle via V and the button
+        # wall visibility can still be toggled from code and the (hidden) button
         self.assertTrue(g.state.wall_vis)
-        _key(g, Qt.Key.Key_V)
+        g.toggle_walls()
+        _pump(30)
         self.assertFalse(g.state.wall_vis)
         self.assertEqual(g.btn_walls.text(), "Стены: призрак")
         g.btn_walls.click()

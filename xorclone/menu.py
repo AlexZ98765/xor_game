@@ -94,6 +94,8 @@ class MenuPage(QWidget):
     play_requested = Signal()
     levels_requested = Signal()
     help_requested = Signal()
+    editor_requested = Signal()
+    generator_requested = Signal()
     quit_requested = Signal()
 
     def __init__(self, save: SaveData, audio: SoundEngine, parent=None):
@@ -134,6 +136,24 @@ class MenuPage(QWidget):
         self.btn_help.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_help.clicked.connect(self._on_help)
         col.addWidget(self.btn_help)
+
+        tools = QHBoxLayout()
+        tools.setSpacing(10)
+        self.btn_editor = QPushButton("✎  Редактор карт")
+        self.btn_editor.setProperty("kind", "ghost")
+        self.btn_editor.setFixedHeight(42)
+        self.btn_editor.setToolTip("Создавать и редактировать карты 32×32, сохранять наборы и играть их")
+        self.btn_editor.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_editor.clicked.connect(self._on_editor)
+        tools.addWidget(self.btn_editor)
+        self.btn_generator = QPushButton("✦  Генератор карт")
+        self.btn_generator.setProperty("kind", "ghost")
+        self.btn_generator.setFixedHeight(42)
+        self.btn_generator.setToolTip("Генерировать проверенные головоломки: этюды в 1 ход и многоходовые лабиринты")
+        self.btn_generator.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_generator.clicked.connect(self._on_generator)
+        tools.addWidget(self.btn_generator)
+        col.addLayout(tools)
 
         self.btn_settings = QPushButton("⚙  Настройки")
         self.btn_settings.setProperty("kind", "ghost")
@@ -193,6 +213,12 @@ class MenuPage(QWidget):
 
     def _on_help(self) -> None:
         self._click(self.help_requested)
+
+    def _on_editor(self) -> None:
+        self._click(self.editor_requested)
+
+    def _on_generator(self) -> None:
+        self._click(self.generator_requested)
 
     def _on_settings(self) -> None:
         from .settings import SettingsDialog
@@ -315,6 +341,7 @@ class LevelCard(QWidget):
         self.best_moves: int | None = None
         self.locked = False
         self.required: int | None = None
+        self.custom = False
         self._hover = False
         self._pressed = False
         self._padlock = False
@@ -326,8 +353,20 @@ class LevelCard(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-    def refresh(self, save: SaveData) -> None:
+    def refresh(self, save: SaveData, custom: bool = False) -> None:
         n = self.level.number
+        self.custom = bool(custom)
+        if self.custom:
+            # Custom maps are never locked and never written into the built-in
+            # progress table (numbers would collide with the 15 original levels).
+            self.completed = False
+            self.best_moves = None
+            self.locked = False
+            self.required = None
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setToolTip(f"Пользовательская карта {n:02d} · {self.level.title}")
+            self.update()
+            return
         self.completed = save.is_completed(n)
         self.best_moves = save.best_moves(n)
         self.locked = not save.is_unlocked(n)
@@ -421,7 +460,8 @@ class LevelCard(QWidget):
 
         p.setFont(theme.ui_font(10, QFont.Weight.Bold, 1.8))
         p.setPen(QColor(theme.DIM))
-        p.drawText(QRectF(22.0, 16.0, 120.0, 16.0), AMP.AlignLeft | AMP.AlignVCenter, "LEVEL")
+        caption = "CUSTOM MAP" if self.custom else "LEVEL"
+        p.drawText(QRectF(22.0, 16.0, 120.0, 16.0), AMP.AlignLeft | AMP.AlignVCenter, caption)
         p.setFont(theme.mono_font(34, QFont.Weight.Bold))
         if self.locked:
             p.setPen(QColor(theme.DIM))
@@ -441,7 +481,14 @@ class LevelCard(QWidget):
             p.setPen(QPen(_c(theme.BORDER, 0.7), 1.0))
             p.drawPath(bp)
             self._draw_padlock(p, badge.center().x(), badge.center().y() + 1.0, QColor(theme.DIM))
-        elif self.completed and letter != "·":
+        elif self.custom and not self.completed:
+            p.setPen(QPen(_c(theme.CYAN, 0.7), 1.2))
+            p.setBrush(_c(theme.CYAN, 0.12))
+            p.drawPath(bp)
+            p.setFont(theme.ui_font(18, QFont.Weight.Bold))
+            p.setPen(QColor(theme.CYAN))
+            p.drawText(badge, AMP.AlignCenter, "✦")
+        elif self.completed and letter != "·" and not self.custom:
             p.setPen(QPen(_c(theme.AMBER, 0.7), 1.2))
             p.setBrush(_c(theme.AMBER, 0.14))
             p.drawPath(bp)
@@ -480,6 +527,8 @@ class LevelCard(QWidget):
         p.setFont(theme.ui_font(12, QFont.Weight.DemiBold))
         if self.locked:
             text, color = f"Откроется после уровня {self.required}", theme.DIM
+        elif self.custom:
+            text, color = "Пользовательская карта", theme.CYAN
         elif self.completed:
             text, color = f"✓ Пройден  ·  {self.best_moves} ходов", theme.GREEN
         else:
@@ -496,7 +545,8 @@ class LevelSelectPage(QWidget):
 
     def __init__(self, levels: list[Level], save: SaveData, audio: SoundEngine, parent=None):
         super().__init__(parent)
-        self.levels = levels
+        self.levels = list(levels)
+        self.custom = False
         self.save = save
         self.audio = audio
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
@@ -520,10 +570,10 @@ class LevelSelectPage(QWidget):
         title.setStyleSheet(
             f"color: {theme.TEXT}; font-size: 27px; font-weight: 800; letter-spacing: 0.2px;"
         )
-        sub = QLabel("15 карт из XOR.png  ·  прогресс и рекорды сохраняются автоматически")
-        sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 13px; font-weight: 500;")
+        self.lbl_sub = QLabel("15 карт из XOR.png  ·  прогресс и рекорды сохраняются автоматически")
+        self.lbl_sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 13px; font-weight: 500;")
         tcol.addWidget(title)
-        tcol.addWidget(sub)
+        tcol.addWidget(self.lbl_sub)
         header.addLayout(tcol)
         header.addStretch(1)
 
@@ -536,26 +586,54 @@ class LevelSelectPage(QWidget):
         header.addWidget(self.lbl_progress)
         root.addLayout(header)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(16)
+        self.grid = QGridLayout()
+        self.grid.setHorizontalSpacing(16)
+        self.grid.setVerticalSpacing(16)
         self.cards: list[LevelCard] = []
-        for idx, level in enumerate(levels):
+        self._fill_cards()
+        root.addLayout(self.grid, 1)
+
+    def _fill_cards(self) -> None:
+        for card in self.cards:
+            self.grid.removeWidget(card)
+            card.deleteLater()
+        self.cards = []
+        cols = min(5, max(1, len(self.levels)))
+        for idx, level in enumerate(self.levels):
             card = LevelCard(level)
             card.clicked.connect(self._on_card)
-            grid.addWidget(card, idx // 5, idx % 5)
+            self.grid.addWidget(card, idx // 5, idx % 5)
             self.cards.append(card)
         for col in range(5):
-            grid.setColumnStretch(col, 1)
+            self.grid.setColumnStretch(col, 1 if col < cols else 0)
+        rows = (len(self.levels) + 4) // 5
         for row in range(3):
-            grid.setRowStretch(row, 1)
-        root.addLayout(grid, 1)
+            self.grid.setRowStretch(row, 1 if row < rows else 0)
+
+    def set_levels(self, levels: list[Level], custom: bool = False) -> None:
+        """Rebuild the card grid for the built-in set or a custom pack."""
+        self.levels = list(levels)
+        self.custom = bool(custom)
+        self._fill_cards()
+        if self.custom:
+            self.lbl_sub.setText(
+                f"Пользовательский набор · {len(self.levels)} карт  ·  "
+                "все карты открыты, прогресс встроенных уровней не меняется"
+            )
+        else:
+            self.lbl_sub.setText(
+                "15 карт из XOR.png  ·  прогресс и рекорды сохраняются автоматически"
+            )
+        self.refresh()
 
     def refresh(self) -> None:
         for card in self.cards:
-            card.refresh(self.save)
-        done = self.save.completed_count
-        self.lbl_progress.setText(f"Пройдено {done} / {LEVEL_COUNT}")
+            card.refresh(self.save, custom=self.custom)
+        if self.custom:
+            self.lbl_progress.setText(f"Пользовательский набор · {len(self.levels)} карт")
+        else:
+            done = self.save.completed_count
+            self.lbl_progress.setText(f"Пройдено {done} / {LEVEL_COUNT}")
         self.update()
 
     def showEvent(self, event):
@@ -567,7 +645,7 @@ class LevelSelectPage(QWidget):
         self.back_requested.emit()
 
     def _on_card(self, number: int) -> None:
-        if self.save.is_unlocked(number):
+        if self.custom or self.save.is_unlocked(number):
             self.audio.play("click")
             self.level_chosen.emit(number)
 

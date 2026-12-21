@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
 
 from .audio import SoundEngine
+from .editor import EditorPage
 from .game import GamePage
+from .generator_ui import GeneratorPage
 from .help import HelpPage
 from .icon import make_app_icon
-from .maps import LEVEL_COUNT, MapImageError, load_levels
+from .levelkit import MapFileError, load_map_file, renumber, validate_rows
+from .maps import MapImageError, load_levels
 from .menu import LevelSelectPage, MenuPage
 from .storage import SaveData
 from .theme import apply_theme
@@ -18,14 +22,18 @@ from .theme import apply_theme
 
 class MainWindow(QMainWindow):
     def __init__(self, levels=None, save: SaveData | None = None,
-                 audio: SoundEngine | None = None):
+                 audio: SoundEngine | None = None,
+                 custom_levels=None, custom_index: int = 0):
         super().__init__()
         self.setWindowTitle("XOR — современный ремейк")
         self.setWindowIcon(make_app_icon())
         self.resize(1340, 900)
         self.setMinimumSize(1180, 840)
 
-        self.levels = levels if levels is not None else load_levels()
+        self.builtin_levels = list(levels if levels is not None else load_levels())
+        self.levels = self.builtin_levels
+        self.custom_mode = False
+        self._custom_set: list | None = None
         self.save = save if save is not None else SaveData()
         self.audio = audio if audio is not None else SoundEngine(
             enabled=bool(self.save.settings.get("sound", True))
@@ -36,27 +44,41 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.stack)
 
         self.menu = MenuPage(self.save, self.audio)
-        self.levels_page = LevelSelectPage(self.levels, self.save, self.audio)
-        self.game = GamePage(self.levels, self.save, self.audio)
+        self.levels_page = LevelSelectPage(self.builtin_levels, self.save, self.audio)
+        self.game = GamePage(self.builtin_levels, self.save, self.audio)
         self.help_page = HelpPage(self.audio)
-        for page in (self.menu, self.levels_page, self.game, self.help_page):
+        self.editor = EditorPage(self.audio)
+        self.generator = GeneratorPage(self.audio)
+        for page in (self.menu, self.levels_page, self.game, self.help_page,
+                     self.editor, self.generator):
             self.stack.addWidget(page)
 
         self.menu.play_requested.connect(self._continue_game)
-        self.menu.levels_requested.connect(self._show_levels)
+        self.menu.levels_requested.connect(lambda: self._show_levels(False))
         self.menu.help_requested.connect(lambda: self._show_help("menu"))
+        self.menu.editor_requested.connect(self._show_editor)
+        self.menu.generator_requested.connect(self._show_generator)
         self.menu.quit_requested.connect(self.close)
 
         self.levels_page.back_requested.connect(self._show_menu)
-        self.levels_page.level_chosen.connect(self._start_level)
+        self.levels_page.level_chosen.connect(self._on_level_chosen)
 
-        self.game.levels_requested.connect(self._show_levels)
+        self.game.levels_requested.connect(self._on_game_levels)
         self.game.menu_requested.connect(self._show_menu)
         self.game.help_requested.connect(lambda: self._show_help("game"))
 
         self.help_page.back_requested.connect(self._help_back_action)
 
-        self._show_menu()
+        self.editor.back_requested.connect(self._show_menu)
+        self.editor.play_requested.connect(self._play_custom_levels)
+        self.generator.back_requested.connect(self._show_menu)
+        self.generator.play_levels_requested.connect(self._play_custom_levels)
+        self.generator.edit_levels_requested.connect(self._open_in_editor)
+
+        if custom_levels:
+            self._play_custom_levels(custom_levels, custom_index)
+        else:
+            self._show_menu()
 
     # ------------------------------------------------------------------
     # Navigation
@@ -65,14 +87,39 @@ class MainWindow(QMainWindow):
         self.menu.refresh()
         self.stack.setCurrentWidget(self.menu)
 
-    def _show_levels(self) -> None:
+    def _show_levels(self, custom: bool | None = None) -> None:
+        """Show level select: the built-in 15 levels or the active custom pack."""
+        want_custom = bool(custom) and bool(self._custom_set)
+        if want_custom:
+            self.custom_mode = True
+            self.levels = self._custom_set
+            self.levels_page.set_levels(self._custom_set, custom=True)
+        else:
+            self.custom_mode = False
+            self.levels = self.builtin_levels
+            self.levels_page.set_levels(self.builtin_levels, custom=False)
         self.levels_page.refresh()
         self.stack.setCurrentWidget(self.levels_page)
+
+    def _on_game_levels(self) -> None:
+        self._show_levels(self.custom_mode)
 
     def _show_help(self, origin: str) -> None:
         self._help_back = origin
         self.help_page.set_back_text("‹  К игре" if origin == "game" else "‹  В меню")
         self.stack.setCurrentWidget(self.help_page)
+
+    def _show_editor(self) -> None:
+        self.editor.audio.play("click")
+        self.stack.setCurrentWidget(self.editor)
+
+    def _show_generator(self) -> None:
+        self.generator.audio.play("click")
+        self.stack.setCurrentWidget(self.generator)
+
+    def _open_in_editor(self, levels, index: int = 0) -> None:
+        self.editor.set_pack(levels, index, source="из генератора")
+        self.stack.setCurrentWidget(self.editor)
 
     def _help_back_action(self) -> None:
         if self._help_back == "game" and self.game.state is not None:
@@ -83,26 +130,81 @@ class MainWindow(QMainWindow):
         else:
             self._show_menu()
 
+    def _use_builtin_levels(self) -> None:
+        if self.custom_mode or self.game.custom or self.levels is not self.builtin_levels:
+            self.custom_mode = False
+            self.levels = self.builtin_levels
+            self.game.set_levels(self.builtin_levels, custom=False)
+            if self._custom_set is None:
+                self.levels_page.set_levels(self.builtin_levels, custom=False)
+
     def _continue_game(self) -> None:
         self._start_level(self.save.start_level())
 
+    def _on_level_chosen(self, number: int) -> None:
+        if self.custom_mode:
+            if not self.levels:
+                return
+            n = max(1, min(len(self.levels), int(number)))
+            self.game.start_level(n)
+            self.stack.setCurrentWidget(self.game)
+            self.game.setFocus()
+        else:
+            self._start_level(number)
+
     def _start_level(self, number: int) -> None:
-        number = max(1, min(LEVEL_COUNT, int(number)))
+        self._use_builtin_levels()
+        if not self.levels:
+            return
+        number = max(1, min(len(self.levels), int(number)))
         self.game.start_level(number)
         self.stack.setCurrentWidget(self.game)
         self.game.setFocus()
 
+    def _play_custom_levels(self, levels, index: int = 0) -> bool:
+        """Launch a custom/generated map pack (validated before start)."""
+        pack = renumber([lv for lv in levels])
+        if not pack:
+            return False
+        for i, lv in enumerate(pack):
+            v = validate_rows(lv.rows)
+            if not v.ok:
+                QMessageBox.warning(
+                    self, "Карта не готова",
+                    f"Карта {i + 1} «{lv.title}»:\n" + "\n".join(v.errors[:5]),
+                )
+                return False
+        try:
+            start = max(0, min(len(pack) - 1, int(index)))
+        except (TypeError, ValueError):
+            start = 0
+        self._custom_set = pack
+        self.levels = pack
+        self.custom_mode = True
+        self.game.set_levels(pack, custom=True)
+        self.levels_page.set_levels(pack, custom=True)
+        self.game.start_level(start + 1)
+        self.stack.setCurrentWidget(self.game)
+        self.game.setFocus()
+        return True
+
+
+def _extract_option(args: list[str], name: str) -> str | None:
+    """Remove ``name value`` (or a bare ``name``) from ``args``."""
+    if name in args:
+        idx = args.index(name)
+        if idx + 1 < len(args):
+            value = args[idx + 1]
+            del args[idx:idx + 2]
+            return value
+        args.pop(idx)
+    return None
+
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv if argv is None else argv)
-    map_path: str | None = None
-    if "--map" in args:
-        idx = args.index("--map")
-        if idx + 1 < len(args):
-            map_path = args[idx + 1]
-            del args[idx:idx + 2]
-        else:
-            args.pop(idx)
+    map_path = _extract_option(args, "--map")
+    custom_path = _extract_option(args, "--custom")
 
     app = QApplication(args)
     app.setApplicationName("XOR Clone")
@@ -127,6 +229,28 @@ def main(argv: list[str] | None = None) -> int:
         QMessageBox.critical(None, "XOR — ошибка запуска", str(exc))
         return 1
 
-    window = MainWindow(levels=levels)
+    custom_levels = None
+    if custom_path:
+        try:
+            custom_levels = load_map_file(custom_path)
+        except MapFileError as exc:
+            QMessageBox.critical(
+                None, "XOR — не удалось открыть набор карт",
+                f"{exc}\n\nПоддерживаются JSON-наборы, Python-модули с LEVEL_MAPS "
+                f"и текстовые карты 32×32.",
+            )
+            return 1
+        for i, lv in enumerate(custom_levels):
+            v = validate_rows(lv.rows)
+            if not v.ok:
+                QMessageBox.critical(
+                    None, "XOR — карта не готова",
+                    f"Карта {i + 1} «{lv.title}» ({Path(custom_path).name}):\n"
+                    + "\n".join(v.errors[:5]),
+                )
+                return 1
+        custom_levels = renumber(custom_levels)
+
+    window = MainWindow(levels=levels, custom_levels=custom_levels, custom_index=0)
     window.show()
     return app.exec()

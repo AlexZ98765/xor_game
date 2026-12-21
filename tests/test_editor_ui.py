@@ -1,0 +1,704 @@
+"""Headless UI tests for the map editor, generator and custom map launch."""
+
+from __future__ import annotations
+
+import atexit
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_TMP_ROOT = Path(tempfile.mkdtemp(prefix="xorclone-editor-"))
+atexit.register(shutil.rmtree, _TMP_ROOT, ignore_errors=True)
+os.environ.setdefault("XORCLONE_DATA_DIR", str(_TMP_ROOT))
+
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer  # noqa: E402
+from PySide6.QtTest import QSignalSpy, QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+
+from tests.helpers import room  # noqa: E402
+from xorclone.app import MainWindow, _extract_option  # noqa: E402
+from xorclone.audio import SoundEngine  # noqa: E402
+from xorclone.editor import EditorBoard, EditorPage  # noqa: E402
+from xorclone.generator_ui import GeneratorPage  # noqa: E402
+from xorclone.levelkit import MapFileError, load_map_file, template_level  # noqa: E402
+from xorclone.maps import LEVEL_COUNT, Level, embedded_levels  # noqa: E402
+from xorclone.solver import SWAP, parse_solution  # noqa: E402
+from xorclone.storage import SaveData  # noqa: E402
+from xorclone.theme import apply_theme  # noqa: E402
+
+MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 7): "A"})
+STUDY_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "G", (4, 7): "A"})
+
+
+def _pump(ms: int = 60) -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def _key(widget, key) -> None:
+    QTest.keyClick(widget, key)
+    _pump(30)
+
+
+def _buttons(overlay) -> dict[str, QPushButton]:
+    out: dict[str, QPushButton] = {}
+    for btn in overlay.card.findChildren(QPushButton):
+        if btn.isVisible():
+            out[btn.text()] = btn
+    return out
+
+
+def _custom_pack() -> list[Level]:
+    return [
+        Level(1, "Alpha", MICRO_ROWS),
+        Level(2, "Beta", MICRO_ROWS),
+    ]
+
+
+class QtCase(unittest.TestCase):
+    app: QApplication
+
+    @classmethod
+    def setUpClass(cls):
+        app = QApplication.instance()
+        if app is None:
+            app = QApplication(["xor-editor-tests"])
+            apply_theme(app)
+        cls.app = app
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.processEvents()
+
+    def setUp(self):
+        self._case_dir = Path(tempfile.mkdtemp(prefix="case-", dir=_TMP_ROOT))
+        self.save = SaveData(self._case_dir / "save.json")
+        self.audio = SoundEngine(enabled=False)
+        self.widgets = []
+
+    def tearDown(self):
+        for widget in self.widgets:
+            widget.close()
+            widget.deleteLater()
+        _pump(30)
+        shutil.rmtree(self._case_dir, ignore_errors=True)
+
+    def track(self, widget):
+        self.widgets.append(widget)
+        return widget
+
+    def make_editor(self) -> EditorPage:
+        page = EditorPage(self.audio)
+        page.resize(1280, 880)
+        page.show()
+        _pump(60)
+        self.track(page)
+        return page
+
+    def make_generator(self) -> GeneratorPage:
+        page = GeneratorPage(self.audio)
+        page.resize(1280, 880)
+        page.show()
+        _pump(60)
+        self.track(page)
+        return page
+
+    def make_window(self, levels=None, **kwargs) -> MainWindow:
+        win = MainWindow(levels=levels, save=self.save, audio=self.audio, **kwargs)
+        win.move(-4000, -4000)
+        win.show()
+        _pump(60)
+        self.track(win)
+        return win
+
+    def _micro_builtin(self) -> list[Level]:
+        return [Level(n, f"Micro {n}", MICRO_ROWS) for n in range(1, LEVEL_COUNT + 1)]
+
+
+class TestEditorBoard(QtCase):
+    def test_paint_erase_and_coordinates(self):
+        board = EditorBoard()
+        board.resize(560, 560)
+        board.set_rows(template_level().rows)
+        board.set_tile("m")
+        board.show()
+        _pump(40)
+        self.track(board)
+        rect = board.board_rect()
+        cs = rect.width() / 32.0
+
+        def point(gx, gy):
+            return QPoint(int(rect.x() + (gx + 0.5) * cs), int(rect.y() + (gy + 0.5) * cs))
+
+        self.assertEqual(board.cell_at(QPointF(point(10, 10))), (10, 10))
+        self.assertIsNone(board.cell_at(QPointF(1.0, 1.0)))
+        self.assertEqual(board.rows()[10][10], ".")
+
+        QTest.mouseClick(board, Qt.MouseButton.LeftButton, pos=point(10, 10))
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], "m")
+        # drag painting
+        QTest.mousePress(board, Qt.MouseButton.LeftButton, pos=point(10, 10))
+        QTest.mouseMove(board, point(11, 10))
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton, pos=point(11, 10))
+        _pump(20)
+        self.assertEqual(board.rows()[10][11], "m")
+        # right button erases to floor
+        QTest.mouseClick(board, Qt.MouseButton.RightButton, pos=point(10, 10))
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], ".")
+
+    def test_resize_rebuilds_cached_pixmap(self):
+        board = EditorBoard()
+        board.resize(480, 480)
+        board.set_rows(template_level().rows)
+        board.show()
+        _pump(40)
+        self.track(board)
+        board.grab()
+        self.assertEqual(board._pixmap.width(), int(round(board.board_rect().width())))
+        board.resize(640, 640)
+        _pump(40)
+        board.grab()
+        self.assertEqual(board._pixmap.width(), int(round(board.board_rect().width())))
+        self.assertEqual(board._pix_surface[0], round(board.board_rect().width(), 2))
+
+    def test_apply_cell_respects_read_only_and_bounds(self):
+        board = EditorBoard()
+        board.set_rows(template_level().rows)
+        self.track(board)
+        self.assertTrue(board.apply_cell(10, 10, "m"))
+        self.assertFalse(board.apply_cell(10, 10, "m"))
+        self.assertFalse(board.apply_cell(-1, 0, "m"))
+        self.assertFalse(board.apply_cell(40, 0, "m"))
+        self.assertFalse(board.apply_cell(10, 10, "Z"))
+        board.set_read_only(True)
+        self.assertFalse(board.apply_cell(11, 10, "m"))
+        self.assertEqual(board.rows()[10][10], "m")
+
+
+class TestEditorPage(QtCase):
+    def test_initial_state_and_validation_feedback(self):
+        editor = self.make_editor()
+        self.assertEqual(len(editor.levels), 1)
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertIn("корректна", editor.lbl_status.text())
+        self.assertTrue(editor.btn_play.isEnabled())
+        self.assertEqual(editor.list_maps.count(), 1)
+
+        bad = template_level("Bad")
+        rows = [r.replace("B", ".") for r in bad.rows]
+        editor.set_pack([Level(1, "Bad", tuple(rows))])
+        self.assertFalse(editor.btn_play.isEnabled())
+        self.assertIn("ошибка", editor.lbl_status.text())
+        self.assertIn("Квестор", editor.lbl_notes.text())
+
+        # painting a new shield B fixes the map and re-enables Play
+        editor.palette.set_tile("B")
+        editor._on_tile_changed("B")
+        editor.board.apply_cell(10, 10, "B")
+        _pump(20)
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertTrue(editor.btn_play.isEnabled())
+        self.assertIn("Кисть", editor.lbl_tile.text())
+
+    def test_painting_updates_model_title_and_list(self):
+        editor = self.make_editor()
+        editor.palette.set_tile("m")
+        editor._on_tile_changed("m")
+        self.assertTrue(editor.board.apply_cell(11, 11, "m"))
+        _pump(20)
+        self.assertEqual(editor.current_level().rows[11][11], "m")
+        self.assertTrue(editor.dirty)
+        self.assertEqual(editor.current_level().number, 1)
+
+        editor.edit_title.setText("Alpha")
+        editor._on_title_edited("Alpha")
+        self.assertEqual(editor.current_level().title, "Alpha")
+        self.assertIn("Alpha", editor.list_maps.item(0).text())
+        # clearing the title falls back to a generated name in the model
+        editor.edit_title.setText("")
+        editor._on_title_edited("")
+        self.assertEqual(editor.current_level().title, "Карта 1")
+
+    def test_new_duplicate_delete_and_builtin_copy(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 0)
+        self.assertEqual([lv.title for lv in editor.levels], ["Alpha", "Beta"])
+
+        editor._on_new()
+        self.assertEqual(len(editor.levels), 3)
+        self.assertEqual(editor.current, 2)
+        self.assertTrue(editor.validation_of(2).ok)
+
+        editor._on_duplicate()
+        self.assertEqual(len(editor.levels), 4)
+        self.assertEqual(editor.current, 3)
+        self.assertIn("копия", editor.levels[3].title)
+
+        editor._on_delete()
+        self.assertEqual(len(editor.levels), 3)
+        self.assertEqual(editor.current, 2)
+
+        before = len(editor.levels)
+        lv = editor.load_builtin(1)
+        self.assertEqual(len(editor.levels), before + 1)
+        self.assertEqual(editor.current_level().number, len(editor.levels))
+        self.assertEqual(lv.rows, embedded_levels()[0].rows)
+        self.assertIn("Dots and Waves", lv.title)
+        self.assertIn("копия", lv.title)
+        # out-of-range builtin number is clamped
+        lv2 = editor.load_builtin(999)
+        self.assertEqual(lv2.rows, embedded_levels()[-1].rows)
+
+        # deleting down to one and then deleting the last keeps a valid draft
+        while len(editor.levels) > 1:
+            editor._on_delete()
+        editor._on_delete()
+        self.assertEqual(len(editor.levels), 1)
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertTrue(editor.btn_play.isEnabled())
+
+    def test_list_selection_commits_current_edits(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 0)
+        self.assertEqual(editor.board.rows()[7][5], ".")
+        editor.board.apply_cell(5, 7, "m")
+        _pump(20)
+        editor.list_maps.setCurrentRow(1)  # emits currentRowChanged -> slot
+        _pump(20)
+        self.assertEqual(editor.current, 1)
+        self.assertEqual(editor.current_level().title, "Beta")
+        self.assertEqual(editor.levels[0].rows[7][5], "m")
+        self.assertEqual(editor.board.rows()[7][5], ".")
+        editor.list_maps.setCurrentRow(0)
+        _pump(20)
+        self.assertEqual(editor.board.rows()[7][5], "m")
+
+    def test_save_load_export_embeddable_formats(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 0)
+        editor.edit_title.setText("Alpha Edited")
+        editor._on_title_edited("Alpha Edited")
+        editor.board.apply_cell(11, 11, "m")
+
+        json_path = self._case_dir / "pack.json"
+        returned = editor.save_pack(json_path)
+        self.assertEqual(returned, json_path)
+        self.assertFalse(editor.dirty)
+        payload = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["format"], "xorclone-map-pack")
+        self.assertEqual([m["title"] for m in payload["maps"]], ["Alpha Edited", "Beta"])
+        loaded = load_map_file(json_path)
+        self.assertEqual(loaded[0].rows[11][11], "m")
+
+        py_path = self._case_dir / "pack.py"
+        editor.export_set(py_path)
+        self.assertIn("LEVEL_MAPS", py_path.read_text(encoding="utf-8"))
+        editor.set_pack([template_level("Other")], 0)
+        reopened = editor.load_pack(py_path)
+        self.assertEqual([lv.title for lv in reopened], ["Alpha Edited", "Beta"])
+        self.assertEqual(editor.current_level().rows[11][11], "m")
+        self.assertIn("pack.py", editor.lbl_sub.text())
+
+        txt_path = self._case_dir / "solo.txt"
+        editor.set_pack([template_level("Solo")], 0)
+        editor.save_pack(txt_path)
+        self.assertEqual(len(editor.load_pack(txt_path)), 1)
+
+    def test_load_pack_error_keeps_existing_set(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 0)
+        bad = self._case_dir / "broken.json"
+        bad.write_text("{broken", encoding="utf-8")
+        with self.assertRaises(MapFileError):
+            editor.load_pack(bad)
+        self.assertEqual([lv.title for lv in editor.levels], ["Alpha", "Beta"])
+
+    def test_export_embedded_json_and_python(self):
+        editor = self.make_editor()
+        embedded = embedded_levels()
+        json_path = self._case_dir / "embedded.json"
+        editor.export_embedded(json_path)
+        loaded = load_map_file(json_path)
+        self.assertEqual(len(loaded), LEVEL_COUNT)
+        self.assertEqual([lv.rows for lv in loaded], [lv.rows for lv in embedded])
+        py_path = self._case_dir / "embedded.py"
+        editor.export_embedded(py_path)
+        loaded_py = load_map_file(py_path)
+        self.assertEqual([lv.rows for lv in loaded_py], [lv.rows for lv in embedded])
+        self.assertIn("встроенн", editor.lbl_sub.text().lower())
+
+    def test_play_signal_carries_validated_pack(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 0)
+        editor.board.apply_cell(11, 11, "m")
+        spy = QSignalSpy(editor.play_requested)
+        editor._on_play()
+        _pump(30)
+        self.assertEqual(spy.count(), 1)
+        levels_arg, index_arg = spy.at(0)
+        self.assertEqual(int(index_arg), 0)
+        self.assertEqual([lv.title for lv in levels_arg], ["Alpha", "Beta"])
+        self.assertEqual(levels_arg[0].rows[11][11], "m")
+
+        editor.set_pack(_custom_pack(), 1)
+        editor._on_play()
+        _pump(30)
+        self.assertEqual(spy.count(), 2)
+        _levels, index_arg = spy.at(1)
+        self.assertEqual(int(index_arg), 1)
+
+    def test_play_set_emits_first_card(self):
+        editor = self.make_editor()
+        editor.set_pack(_custom_pack(), 1)
+        spy = QSignalSpy(editor.play_requested)
+        editor._on_play_set()
+        _pump(30)
+        self.assertEqual(spy.count(), 1)
+        _levels, index_arg = spy.at(0)
+        self.assertEqual(int(index_arg), 0)
+
+    def test_rendering_smoke_at_small_size(self):
+        editor = self.make_editor()
+        editor.resize(1180, 840)
+        _pump(60)
+        shot = editor.grab()
+        self.assertFalse(shot.isNull())
+        self.assertGreater(shot.width(), 1000)
+
+
+class TestGeneratorPage(QtCase):
+    def test_generate_study_pack_and_save(self):
+        gen = self.make_generator()
+        self.assertFalse(gen.btn_play.isEnabled())
+        self.assertEqual(gen.difficulty_key(), "mixed")
+
+        result = gen.generate(count=3, difficulty="study", seed_text="42")
+        self.assertEqual(len(result), 3)
+        self.assertTrue(all(g.min_moves == 1 for g in result))
+        self.assertEqual(gen.list_results.count(), 3)
+        self.assertTrue(gen.btn_play.isEnabled())
+        self.assertTrue(gen.btn_play_set.isEnabled())
+        self.assertTrue(gen.btn_edit.isEnabled())
+        self.assertTrue(gen.btn_save.isEnabled())
+        self.assertIn("Готово: 3", gen.lbl_gen_status.text())
+        self.assertIn("этюд", gen.lbl_gen_status.text().lower())
+        self.assertIn("Этюд", gen.lbl_preview.text())
+        self.assertEqual(gen.board.rows(), result[0].rows)
+        self.assertIn("Оптимальное решение", gen.lbl_solution.text())
+        self.assertIn("1", gen.lbl_solution.text())
+
+        path = self._case_dir / "generated.json"
+        gen.save_pack(path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(payload["maps"]), 3)
+        loaded = load_map_file(path)
+        self.assertEqual([lv.rows for lv in loaded], [g.rows for g in result])
+        self.assertEqual(gen.pack_levels()[0].number, 1)
+
+    def test_generate_mixed_pack_lists_all_variants(self):
+        gen = self.make_generator()
+        result = gen.generate(count=4, difficulty="mixed", seed_text="0x2A")
+        self.assertEqual(len(result), 4)
+        self.assertEqual(result[0].min_moves, 1)
+        self.assertTrue(any(g.min_moves > 1 for g in result))
+        self.assertEqual(gen.list_results.count(), 4)
+        gen.list_results.setCurrentRow(2)
+        _pump(20)
+        self.assertEqual(gen.current, 2)
+        self.assertIn("Карта 03", gen.lbl_preview.text())
+        self.assertIn("BFS", gen.lbl_solution.text())
+
+    def test_invalid_seed_is_reported(self):
+        gen = self.make_generator()
+        with self.assertRaises(ValueError):
+            gen.generate(count=1, difficulty="study", seed_text="not-a-number")
+        gen.edit_seed.setText("oops")
+        gen._on_generate_clicked()
+        _pump(30)
+        self.assertTrue(gen.lbl_gen_status.text().startswith("✕"))
+        self.assertFalse(gen.btn_play.isEnabled())
+
+    def test_generate_button_and_edit_play_signals(self):
+        gen = self.make_generator()
+        gen.spin_count.setValue(2)
+        idx = gen.combo_difficulty.findData("study")
+        gen.combo_difficulty.setCurrentIndex(idx)
+        gen.edit_seed.setText("7")
+        gen._on_generate_clicked()
+        _pump(30)
+        self.assertEqual(len(gen.generated), 2)
+        self.assertTrue(gen.btn_play.isEnabled())
+
+        play_spy = QSignalSpy(gen.play_levels_requested)
+        edit_spy = QSignalSpy(gen.edit_levels_requested)
+        gen.list_results.setCurrentRow(1)
+        _pump(20)
+        gen._on_play()
+        _pump(20)
+        self.assertEqual(play_spy.count(), 1)
+        levels_arg, index_arg = play_spy.at(0)
+        self.assertEqual(int(index_arg), 1)
+        self.assertEqual(len(levels_arg), 2)
+        gen._on_edit()
+        _pump(20)
+        self.assertEqual(edit_spy.count(), 1)
+        levels_arg, index_arg = edit_spy.at(0)
+        self.assertEqual(int(index_arg), 1)
+        # play whole set starts from the first card
+        gen._on_play_set()
+        _pump(20)
+        self.assertEqual(play_spy.count(), 2)
+        _levels, index_arg = play_spy.at(1)
+        self.assertEqual(int(index_arg), 0)
+
+    def test_empty_generator_save_raises(self):
+        from xorclone.generator import GenerationError
+
+        gen = self.make_generator()
+        with self.assertRaises(GenerationError):
+            gen.save_pack(self._case_dir / "none.json")
+
+    def test_rendering_smoke(self):
+        gen = self.make_generator()
+        gen.resize(1180, 840)
+        gen.generate(count=2, difficulty="easy", seed_text="11")
+        _pump(60)
+        shot = gen.grab()
+        self.assertFalse(shot.isNull())
+        self.assertGreater(shot.width(), 1000)
+
+
+class TestMainWindowCustomFlow(QtCase):
+    def test_menu_has_editor_and_generator_buttons(self):
+        win = self.make_window(self._micro_builtin())
+        self.assertEqual(win.menu.btn_editor.text().strip(), "✎  Редактор карт")
+        self.assertEqual(win.menu.btn_generator.text().strip(), "✦  Генератор карт")
+        win.resize(1180, 840)
+        _pump(60)
+        self.assertTrue(win.menu.btn_editor.isVisible())
+        self.assertTrue(win.menu.btn_generator.isVisible())
+        for btn in (win.menu.btn_editor, win.menu.btn_generator, win.menu.btn_quit):
+            tip = btn.mapTo(win.menu, QPoint(btn.width() // 2, btn.height() - 1))
+            self.assertLessEqual(tip.y(), win.menu.height())
+
+        win.menu.btn_editor.click()
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+        win.editor._on_back()
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.menu)
+
+        win.menu.btn_generator.click()
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.generator)
+        win.generator._on_back()
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.menu)
+
+    def test_play_from_editor_custom_win_flow_and_builtin_return(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        win.editor.set_pack(_custom_pack(), 0)
+        win.editor._on_play()
+        _pump(80)
+        g = win.game
+        self.assertIs(win.stack.currentWidget(), g)
+        self.assertTrue(win.custom_mode)
+        self.assertTrue(g.custom)
+        self.assertEqual(g.level.number, 1)
+        self.assertEqual(g.level.title, "Alpha")
+        self.assertIn("Карта 01", g.lbl_title.text())
+        self.assertIn("Пользовательская карта", g.lbl_sub.text())
+
+        # win the first custom map
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertEqual(self.save.completed, {})
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "win")
+        self.assertIn("Карта пройдена", g.overlay.title.text())
+        self.assertIn("Пользовательская карта", g.overlay.body.text())
+        self.assertNotIn("Получена буква", g.overlay.body.text())
+        btns = _buttons(g.overlay)
+        next_btn = next(b for text, b in btns.items() if text.startswith("Следующая карта"))
+        self.assertIn("02", next_btn.text())
+        next_btn.click()
+        _pump(80)
+        self.assertEqual(g.level.number, 2)
+        self.assertIn("Карта 02", g.lbl_title.text())
+        self.assertFalse(g.overlay.isVisible())
+
+        # win the last custom map: no next card, "К уровням" opens custom select
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertEqual(g.overlay.mode, "win")
+        btns = _buttons(g.overlay)
+        self.assertFalse(any(t.startswith("Следующая карта") for t in btns))
+        self.assertEqual(self.save.completed, {})
+        btns["К уровням"].click()
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.levels_page)
+        self.assertTrue(win.levels_page.custom)
+        self.assertEqual(len(win.levels_page.cards), 2)
+        self.assertTrue(all(not c.locked and not c.completed and c.custom
+                            for c in win.levels_page.cards))
+        self.assertEqual(win.levels_page.lbl_progress.text(),
+                         "Пользовательский набор · 2 карт")
+        self.assertIn("Пользовательский набор", win.levels_page.lbl_sub.text())
+
+        # pick a custom card and restart it through the card signal
+        win.levels_page._on_card(1)
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), g)
+        self.assertEqual(g.level.number, 1)
+
+        # menu "Выбор уровня" always returns to the built-in 15-card grid
+        win.game._go_menu()
+        _pump(40)
+        win.menu.btn_levels.click()
+        _pump(60)
+        self.assertFalse(win.levels_page.custom)
+        self.assertEqual(len(win.levels_page.cards), 15)
+        self.assertIn("15 карт", win.levels_page.lbl_sub.text())
+        win.levels_page._on_card(4)
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), g)
+        self.assertFalse(win.custom_mode)
+        self.assertFalse(g.custom)
+        self.assertEqual(g.level.number, 4)
+        self.assertIn("Уровень 04", g.lbl_title.text())
+        self.assertIn("Буква уровня", g.lbl_sub.text())
+
+        # menu Play also switches back to built-in mode
+        win.game._go_menu()
+        _pump(40)
+        win.menu.btn_play.click()
+        _pump(80)
+        self.assertFalse(win.custom_mode)
+        self.assertFalse(g.custom)
+        self.assertEqual(g.level.number, 1)
+
+    def test_startup_with_custom_pack_skips_menu(self):
+        win = self.make_window(self._micro_builtin(), custom_levels=_custom_pack(), custom_index=1)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertTrue(win.custom_mode)
+        self.assertTrue(win.game.custom)
+        self.assertEqual(win.game.level.number, 2)
+        self.assertEqual(win.game.level.title, "Beta")
+        self.assertIn("Карта 02", win.game.lbl_title.text())
+
+    def test_custom_level_select_card_click_launches_card(self):
+        win = self.make_window(self._micro_builtin(), custom_levels=_custom_pack(), custom_index=0)
+        win._show_levels(True)
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.levels_page)
+        self.assertTrue(win.levels_page.custom)
+        win.levels_page._on_card(2)
+        _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertEqual(win.game.level.number, 2)
+        self.assertIn("Карта 02", win.game.lbl_title.text())
+
+    def test_generated_pack_flows_to_editor_and_game(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_generator.click()
+        _pump(40)
+        gen = win.generator
+        gen.edit_seed.setText("42")
+        idx = gen.combo_difficulty.findData("mixed")
+        gen.combo_difficulty.setCurrentIndex(idx)
+        gen.spin_count.setValue(3)
+        gen._on_generate_clicked()
+        _pump(40)
+        self.assertEqual(len(gen.generated), 3)
+        expected = [g.rows for g in gen.generated]
+
+        gen.list_results.setCurrentRow(1)
+        _pump(20)
+        gen._on_edit()
+        _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+        self.assertEqual([lv.rows for lv in win.editor.levels], expected)
+        self.assertEqual(win.editor.current, 1)
+        self.assertEqual(win.editor.board.rows(), expected[1])
+        self.assertTrue(win.editor.btn_play.isEnabled())
+
+        # play the second map straight from the editor
+        win.editor._on_play()
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertTrue(win.custom_mode)
+        self.assertEqual(win.game.level.number, 2)
+        self.assertEqual(win.game.level.rows, expected[1])
+        self.assertEqual(win.game.state.status, "playing")
+
+        # generator can also launch its pack directly, from a chosen card
+        win._show_generator()
+        _pump(40)
+        gen._on_play()
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertEqual(win.game.level.number, 2)
+        # and the next-card button from a generated map works
+        _key(win.game, Qt.Key.Key_Escape)
+        self.assertEqual(win.game.overlay.mode, "pause")
+        _key(win.game, Qt.Key.Key_Escape)
+
+    def test_custom_quicksave_restores_level_and_state(self):
+        win = self.make_window(self._micro_builtin(), custom_levels=_custom_pack(), custom_index=0)
+        g = win.game
+        g.focusWidget()
+        g.setFocus()
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.masks_collected, 1)
+        g.quick_save()
+        _pump(20)
+        self.assertIn("КАРТА 01", g.lbl_save.text())
+        self.assertTrue(g.lbl_save.isVisible())
+
+        g.start_level(2)
+        _pump(30)
+        self.assertEqual(g.level.number, 2)
+        self.assertEqual(g.state.moves_used, 0)
+        g.quick_load()
+        _pump(30)
+        self.assertEqual(g.level.number, 1)
+        self.assertEqual(g.level.title, "Alpha")
+        self.assertIn("Карта 01", g.lbl_title.text())
+        self.assertEqual(g.state.masks_collected, 1)
+        self.assertEqual(g.state.moves_used, 1)
+        self.assertTrue(g.custom)
+
+    def test_custom_map_validation_blocks_invalid_pack_in_editor(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        bad = Level(1, "Broken", tuple(r.replace("G", ".") for r in MICRO_ROWS))
+        win.editor.set_pack([bad], 0)
+        self.assertFalse(win.editor.btn_play.isEnabled())
+        self.assertIn("ошибка", win.editor.lbl_status.text())
+        self.assertIn("выход", win.editor.lbl_notes.text().lower())
+
+    def test_extract_option_helper(self):
+        args = ["prog", "--custom", "pack.json", "--map", "sheet.png", "rest"]
+        self.assertEqual(_extract_option(args, "--custom"), "pack.json")
+        self.assertEqual(_extract_option(args, "--map"), "sheet.png")
+        self.assertEqual(args, ["prog", "rest"])
+        self.assertIsNone(_extract_option(args, "--custom"))
+        only = ["prog", "--custom"]
+        self.assertIsNone(_extract_option(only, "--custom"))
+        self.assertEqual(only, ["prog"])
+
+
+if __name__ == "__main__":
+    unittest.main()

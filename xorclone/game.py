@@ -466,7 +466,8 @@ class GamePage(QWidget):
 
     def __init__(self, levels: list[Level], save: SaveData, audio: SoundEngine, parent=None):
         super().__init__(parent)
-        self.levels = levels
+        self.levels = list(levels)
+        self.custom = False
         self.save = save
         self.audio = audio
         self.state: GameState | None = None
@@ -630,8 +631,20 @@ class GamePage(QWidget):
         self._repeat_timer = QTimer(self)
         self._repeat_timer.timeout.connect(self._autorepeat_step)
 
-        self._quicksave: tuple[int, GameState] | None = None
+        self._quicksave: tuple[Level, bool, GameState] | None = None
         self._long_slides_pending = 0
+
+    def set_levels(self, levels: list[Level], custom: bool = False) -> None:
+        """Switch the playable set (built-in 15 levels or a custom map pack)."""
+        self.levels = list(levels)
+        self.custom = bool(custom)
+        self._quicksave = None
+        self.state = None
+        self.level = None
+        self._overlay_token += 1
+        self.overlay.hide()
+        self.lbl_save.setVisible(False)
+        self.board.set_state(None, reset=True)
 
     def _make_button(self, text: str, kind: str, tooltip: str, w: int | None,
                      h: int, handler) -> QPushButton:
@@ -652,7 +665,9 @@ class GamePage(QWidget):
         self._stop_autorepeat()
         self._held_keys.clear()
         self._long_slides_pending = 0
-        level_number = max(1, min(LEVEL_COUNT, int(level_number)))
+        if not self.levels:
+            return
+        level_number = max(1, min(len(self.levels), int(level_number)))
         self.level = self.levels[level_number - 1]
         self.state = GameState(self.level.rows)
         self._overlay_token += 1
@@ -660,7 +675,10 @@ class GamePage(QWidget):
         self.board.reset_fog()
         self.board.set_zoomed(False)
         self.board.set_state(self.state, reset=True)
-        self.lbl_title.setText(f"Уровень {level_number:02d}  ·  {self.level.title}")
+        if self.custom:
+            self.lbl_title.setText(f"Карта {level_number:02d}  ·  {self.level.title}")
+        else:
+            self.lbl_title.setText(f"Уровень {level_number:02d}  ·  {self.level.title}")
         self._sync_header()
         self._sync_sound_button()
         self._sync_wall_button()
@@ -671,6 +689,12 @@ class GamePage(QWidget):
     def _sync_header(self) -> None:
         lvl = self.level
         if lvl is None:
+            return
+        if self.custom:
+            self.lbl_sub.setText(
+                f"Пользовательская карта  ·  карт в наборе: {len(self.levels)}"
+                f"     ·     Лимит: {GameState.MAX_MOVES} ходов"
+            )
             return
         if lvl.letter != "·" and self.save.is_completed(lvl.number):
             text = f"Буква уровня: {lvl.letter}"
@@ -719,8 +743,9 @@ class GamePage(QWidget):
         if qs is None:
             self.lbl_save.setVisible(False)
             return
-        lvl_num = qs[0]
-        self.lbl_save.setText(f"● СОХРАНЕНО · УР. {lvl_num:02d} · F9")
+        lvl_num = qs[0].number
+        prefix = "КАРТА" if qs[1] else "УР."
+        self.lbl_save.setText(f"● СОХРАНЕНО · {prefix} {lvl_num:02d} · F9")
         self.lbl_save.setVisible(True)
 
     def _try_move(self, direction: int) -> bool:
@@ -875,7 +900,7 @@ class GamePage(QWidget):
         if st is None or lvl is None or st.status != STATUS_PLAYING:
             self.audio.play("blocked")
             return
-        self._quicksave = (lvl.number, st.clone())
+        self._quicksave = (lvl, self.custom, st.clone())
         self.audio.play("click")
         self._sync_save_badge()
 
@@ -886,12 +911,17 @@ class GamePage(QWidget):
         if self._quicksave is None:
             self.audio.play("blocked")
             return
-        saved_level, saved_state = self._quicksave
-        if self.level is None or self.level.number != saved_level:
-            self.level = self.levels[saved_level - 1]
-            self.lbl_title.setText(
-                f"Уровень {saved_level:02d}  ·  {self.level.title}"
-            )
+        saved_level, saved_custom, saved_state = self._quicksave
+        if self.level is not saved_level or self.custom != saved_custom:
+            if saved_level not in self.levels:
+                self.levels = list(self.levels)
+            self.level = saved_level
+            self.custom = saved_custom
+            idx = self.levels.index(saved_level) + 1 if saved_level in self.levels else saved_level.number
+            if self.custom:
+                self.lbl_title.setText(f"Карта {idx:02d}  ·  {saved_level.title}")
+            else:
+                self.lbl_title.setText(f"Уровень {idx:02d}  ·  {saved_level.title}")
             self._sync_header()
         self._overlay_token += 1
         self.overlay.hide()
@@ -908,12 +938,24 @@ class GamePage(QWidget):
         if st is None or lvl is None:
             return
         moves_used = st.moves_used
-        self.save.record_completion(lvl.number, moves_used)
+        if not self.custom:
+            self.save.record_completion(lvl.number, moves_used)
         self._sync_header()
         self._overlay_token += 1
         token = self._overlay_token
         state_ref = st
         QTimer.singleShot(700, lambda: self._show_win_overlay(token, state_ref))
+
+    def _next_custom_level(self, number: int) -> int | None:
+        nxt = number + 1
+        return nxt if nxt <= len(self.levels) else None
+
+    def _next_level_number(self) -> int | None:
+        if self.level is None:
+            return None
+        if self.custom:
+            return self._next_custom_level(self.level.number)
+        return self.save.next_level(self.level.number)
 
     def _show_win_overlay(self, token: int, state_ref: GameState) -> None:
         if token != self._overlay_token or self.state is not state_ref or self.level is None:
@@ -923,37 +965,49 @@ class GamePage(QWidget):
         st = self.state
         lvl = self.level
         moves_used = st.moves_used
-        next_level = self.save.next_level(lvl.number)
-        best = self.save.best_moves(lvl.number)
-        all_done = self.save.completed_count >= LEVEL_COUNT
+        next_level = self._next_level_number()
+        all_done = (not self.custom) and self.save.completed_count >= LEVEL_COUNT
 
-        title = "Победа!" if (all_done and lvl.number == LEVEL_COUNT) else "Уровень пройден!"
-        subtitle = f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}"
-        lines = [
-            f"<div style='color:{theme.TEXT}; font-size:16px; font-weight:700'>"
-            f"Ходов сделано: {moves_used} &nbsp;·&nbsp; Счёт: {moves_used}</div>",
-        ]
-        if lvl.letter != "·":
-            lines.append(
-                f"<div style='margin-top:8px'>Получена буква "
-                f"<span style='color:{theme.AMBER}; font-size:26px; font-weight:800'>{lvl.letter}</span></div>"
-            )
+        if self.custom:
+            title = "Карта пройдена!"
+            subtitle = f"КАРТА {lvl.number:02d}  ·  {lvl.title.upper()}"
+            lines = [
+                f"<div style='color:{theme.TEXT}; font-size:16px; font-weight:700'>"
+                f"Ходов сделано: {moves_used}</div>",
+                f"<div style='margin-top:8px; color:{theme.MUTED}; font-size:13px'>"
+                f"Пользовательская карта · прогресс встроенных уровней не меняется.</div>",
+            ]
+            next_label = "Следующая карта"
         else:
-            lines.append(
-                f"<div style='margin-top:8px; color:{theme.DIM}'>На этом уровне буква скрыта.</div>"
-            )
-        if all_done:
-            lines.append(
-                f"<div style='margin-top:14px; color:{theme.MUTED}; font-size:13px'>"
-                f"Все 15 уровней пройдены. Собранные буквы складываются в слово:</div>"
-                f"<div style='margin-top:4px; color:{theme.AMBER}; font-size:30px; "
-                f"font-weight:800; letter-spacing:9px'>{FINAL_WORD}</div>"
-            )
+            best = self.save.best_moves(lvl.number)
+            title = "Победа!" if (all_done and lvl.number == LEVEL_COUNT) else "Уровень пройден!"
+            subtitle = f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}"
+            lines = [
+                f"<div style='color:{theme.TEXT}; font-size:16px; font-weight:700'>"
+                f"Ходов сделано: {moves_used} &nbsp;·&nbsp; Счёт: {moves_used}</div>",
+            ]
+            if lvl.letter != "·":
+                lines.append(
+                    f"<div style='margin-top:8px'>Получена буква "
+                    f"<span style='color:{theme.AMBER}; font-size:26px; font-weight:800'>{lvl.letter}</span></div>"
+                )
+            else:
+                lines.append(
+                    f"<div style='margin-top:8px; color:{theme.DIM}'>На этом уровне буква скрыта.</div>"
+                )
+            if all_done:
+                lines.append(
+                    f"<div style='margin-top:14px; color:{theme.MUTED}; font-size:13px'>"
+                    f"Все 15 уровней пройдены. Собранные буквы складываются в слово:</div>"
+                    f"<div style='margin-top:4px; color:{theme.AMBER}; font-size:30px; "
+                    f"font-weight:800; letter-spacing:9px'>{FINAL_WORD}</div>"
+                )
+            next_label = "Следующий уровень"
         body = "".join(lines)
 
         buttons: list[tuple] = []
         if next_level is not None:
-            buttons.append((f"Следующий уровень  ·  {next_level:02d}  →", "primary",
+            buttons.append((f"{next_label}  ·  {next_level:02d}  →", "primary",
                             lambda n=next_level: self.start_level(n)))
         else:
             buttons.append(("К уровням", "primary", self._go_levels))
@@ -966,7 +1020,7 @@ class GamePage(QWidget):
                              on_escape=self._escape_from_win)
 
     def _escape_from_win(self) -> None:
-        if self.save.next_level(self.level.number) is None:
+        if self._next_level_number() is None:
             self._go_levels()
         else:
             self._dismiss_overlay()

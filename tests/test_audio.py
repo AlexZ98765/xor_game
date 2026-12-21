@@ -66,7 +66,8 @@ class TestSoundGeneration(unittest.TestCase):
             with wave.open(str(path), "rb") as wf:
                 seconds = wf.getnframes() / wf.getframerate()
             with self.subTest(effect=name):
-                self.assertGreater(seconds, 0.05)
+                # "move" is intentionally a very short tick (~45 ms).
+                self.assertGreater(seconds, 0.04)
                 self.assertLess(seconds, 1.6)
 
 

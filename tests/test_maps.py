@@ -31,6 +31,7 @@ EXPECTED_MASKS = [47, 91, 99, 58, 52, 45, 45, 50, 56, 51, 73, 78, 43, 54, 2]
 EXPECTED_TELEPORT_LEVELS = {10, 11, 12, 14, 15}
 
 
+@unittest.skipUnless(DEFAULT_IMAGE.is_file(), "XOR.png map sheet is not present")
 class TestExtractLevels(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -104,24 +105,32 @@ class TestEmbeddedLevels(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.embedded = embedded_levels()
-        cls.parsed = extract_levels(DEFAULT_IMAGE)
+        cls.parsed = extract_levels(DEFAULT_IMAGE) if DEFAULT_IMAGE.is_file() else None
 
-    def test_embedded_dictionary_matches_parsed_sheet(self):
+    def test_embedded_dictionary_shape(self):
         self.assertEqual(len(self.embedded), LEVEL_COUNT)
         self.assertEqual([lv.number for lv in self.embedded], list(range(1, 16)))
         self.assertEqual([lv.title for lv in self.embedded], LEVEL_TITLES)
-        self.assertEqual([lv.rows for lv in self.embedded], [lv.rows for lv in self.parsed])
         for lv in self.embedded:
             self.assertIsInstance(lv, Level)
             self.assertIsInstance(lv.rows, tuple)
             self.assertEqual(len(lv.rows), 32)
             self.assertTrue(all(len(row) == 32 for row in lv.rows))
 
-    def test_dictionary_is_in_sync_with_source_image(self):
+    def test_embedded_dictionary_matches_parsed_sheet(self):
+        if self.parsed is None:
+            self.skipTest("XOR.png map sheet is not present")
+        self.assertEqual([lv.rows for lv in self.embedded], [lv.rows for lv in self.parsed])
+
+    def test_dictionary_layout(self):
         self.assertEqual(set(level_data.LEVEL_MAPS), set(range(1, LEVEL_COUNT + 1)))
         for number, rows in level_data.LEVEL_MAPS.items():
             self.assertEqual(len(rows), 32, f"level {number}")
             self.assertTrue(all(len(r) == 32 for r in rows), f"level {number}")
+
+    def test_dictionary_is_in_sync_with_source_image(self):
+        if not DEFAULT_IMAGE.is_file():
+            self.skipTest("XOR.png map sheet is not present")
         digest = hashlib.sha256(DEFAULT_IMAGE.read_bytes()).hexdigest()
         self.assertEqual(level_data.SOURCE_SHA256, digest,
                          "XOR.png changed: run tools/export_levels.py")
@@ -130,8 +139,9 @@ class TestEmbeddedLevels(unittest.TestCase):
         missing = Path("definitely-no-such-dir") / "XOR.png"
         with mock.patch.object(maps, "DEFAULT_IMAGE", missing):
             levels = load_levels()
-        self.assertEqual([lv.rows for lv in levels], [lv.rows for lv in self.parsed])
+        self.assertEqual([lv.rows for lv in levels], [lv.rows for lv in self.embedded])
 
+    @unittest.skipUnless(DEFAULT_IMAGE.is_file(), "XOR.png map sheet is not present")
     def test_load_levels_with_path_parses_sheet(self):
         levels = load_levels(DEFAULT_IMAGE)
         self.assertEqual([lv.rows for lv in levels], [lv.rows for lv in self.parsed])

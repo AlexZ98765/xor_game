@@ -69,6 +69,10 @@ class BoardView(QWidget):
 
         self._base: QPixmap | None = None
         self._base_key = None
+        # (side, dpr, zoomed) поверхности, для которой нарисован _base.
+        # Dirty Rect допустим только на той же поверхности: после resize или
+        # переключения зума старый pixmap нельзя патчить и выдавать за новый.
+        self._base_surface: tuple[float, float, bool] | None = None
 
         # Для Dirty Rect
         self._prev_grid_bytes: bytes | None = None
@@ -164,7 +168,7 @@ class BoardView(QWidget):
     def zoomed(self) -> bool: return self._zoomed
 
     def clear_tile_cache(self) -> None:
-        self._base = self._base_key = None
+        self._base = self._base_key = self._base_surface = None
         self._anim_cache = self._anim_cache_key = None
         self._prev_grid_bytes = None
         self._prev_wall_vis = True
@@ -472,9 +476,13 @@ class BoardView(QWidget):
         wall_vis = st.wall_vis if st is not None else True
         exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
         cam = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
+        surface = (round(side, 2), round(dpr, 3), self._zoomed)
+        expected_px = max(1, int(round(side * dpr)))
 
-        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, cam)
-        if self._base is not None and self._base_key == key:
+        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, cam, self._zoomed)
+        if (self._base is not None and self._base_key == key
+                and self._base.width() == expected_px
+                and self._base.height() == expected_px):
             if self.ENABLE_PERFORMANCE_LOGGING:
                 self._base_hits += 1
             return self._base
@@ -482,8 +490,12 @@ class BoardView(QWidget):
         if self.ENABLE_PERFORMANCE_LOGGING:
             self._base_misses += 1
 
-        # Dirty Rect: если база существует и изменились только тайлы — перерисовываем только изменённые клетки
+        # Dirty Rect: только если размер, DPR и режим зума не менялись и
+        # изменились лишь клетки карты. При resize/зуме — полная перерисовка.
         if (self._base is not None and
+            self._base_surface == surface and
+            self._base.width() == expected_px and
+            self._base.height() == expected_px and
             self._prev_grid_bytes is not None and
             self._prev_wall_vis == wall_vis and
             self._prev_exit_open == exit_open and
@@ -499,7 +511,7 @@ class BoardView(QWidget):
             return self._base
 
         # Полная перерисовка
-        px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
+        px = QPixmap(expected_px, expected_px)
         px.setDevicePixelRatio(dpr)
         px.fill(Qt.GlobalColor.transparent)
         p = QPainter(px)
@@ -538,6 +550,7 @@ class BoardView(QWidget):
         p.end()
         self._base = px
         self._base_key = key
+        self._base_surface = surface
         self._prev_grid_bytes = grid_bytes
         self._prev_wall_vis = wall_vis
         self._prev_exit_open = exit_open
@@ -628,13 +641,19 @@ class BoardView(QWidget):
             for gy in range(cam_y, cam_y + h):
                 slice_bytes.extend(revealed[gy * W + cam_x : gy * W + cam_x + w])
             slice_revealed = bytes(slice_bytes)
-            main_key = (round(side, 2), round(dpr, 3), slice_revealed, "zoom")
+            main_key = (round(side, 2), round(dpr, 3), slice_revealed, "zoom", cam_x, cam_y)
             if self._fog_main_pixmap is None or self._fog_main_key != main_key:
-                self._fog_main_pixmap = render_fog_main(side, dpr, slice_revealed, width=w, height=h)
+                self._fog_main_pixmap = render_fog_main(
+                    side, dpr, slice_revealed, width=w, height=h,
+                    offset_x=cam_x, offset_y=cam_y,
+                )
                 self._fog_main_key = main_key
-            stars_key = (round(side, 2), round(dpr, 3), slice_revealed, 0, "zoom")
+            stars_key = (round(side, 2), round(dpr, 3), slice_revealed, 0, "zoom", cam_x, cam_y)
             if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
-                self._fog_stars_pixmap = render_fog_stars(side, dpr, slice_revealed, t=self._time, width=w, height=h)
+                self._fog_stars_pixmap = render_fog_stars(
+                    side, dpr, slice_revealed, t=self._time, width=w, height=h,
+                    offset_x=cam_x, offset_y=cam_y,
+                )
                 self._fog_stars_key = stars_key
         else:
             main_key = (round(side, 2), round(dpr, 3), revealed)

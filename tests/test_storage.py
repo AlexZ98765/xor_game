@@ -29,7 +29,7 @@ class TestDefaults(SaveDataTestCase):
     def test_fresh_save(self):
         s = self.make()
         self.assertEqual(s.completed, {})
-        self.assertEqual(s.settings, {"sound": True})
+        self.assertEqual(s.settings, {"sound": True, "volumes": {}})
         self.assertFalse(s.load_error)
         self.assertEqual(s.completed_count, 0)
         self.assertFalse(self.path.exists())
@@ -156,7 +156,7 @@ class TestCorruptSaves(SaveDataTestCase):
         s = self.make()
         self.assertTrue(s.load_error)
         self.assertEqual(s.completed, {})
-        self.assertEqual(s.settings, {"sound": True})
+        self.assertEqual(s.settings, {"sound": True, "volumes": {}})
         self.assertEqual(s.start_level(), 1)
         # the next real write repairs the file
         s.record_completion(1, 400)
@@ -203,7 +203,7 @@ class TestCorruptSaves(SaveDataTestCase):
         self.assertEqual(payload["version"], 1)
         self.assertEqual(payload["completed"]["1"], {"moves": 123, "score": 123})
         self.assertEqual(payload["completed"]["2"], {"moves": 456, "score": 456})
-        self.assertEqual(payload["settings"], {"sound": True})
+        self.assertEqual(payload["settings"], {"sound": True, "volumes": {}})
 
     def test_unwritable_location_reports_failure(self):
         # A regular file where a parent directory is needed makes saving fail.

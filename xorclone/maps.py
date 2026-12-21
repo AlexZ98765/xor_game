@@ -100,7 +100,10 @@ class Level:
 
     @property
     def letter(self) -> str:
-        return LEVEL_LETTERS[self.number - 1]
+        # Custom/generated maps use numbers beyond 15 and have no secret letter.
+        if 1 <= self.number <= len(LEVEL_LETTERS):
+            return LEVEL_LETTERS[self.number - 1]
+        return "·"
 
     @property
     def text(self) -> str:

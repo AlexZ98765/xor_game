@@ -336,9 +336,14 @@ class TestRealLevelReplays(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from xorclone.maps import extract_levels
+        from xorclone.maps import embedded_levels, extract_levels
 
-        cls.levels = extract_levels()
+        try:
+            cls.levels = extract_levels()
+        except Exception:
+            # The embedded dictionary is generated from XOR.png, so the replay
+            # can run even when the sheet is not next to the project.
+            cls.levels = embedded_levels()
         cls.solutions = json.loads(SOLUTIONS_PATH.read_text(encoding="utf-8"))
 
     def _replay(self, number: int) -> GameState:
