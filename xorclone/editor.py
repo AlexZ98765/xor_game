@@ -101,7 +101,7 @@ def _caps(text: str, color: str = theme.MUTED) -> QLabel:
 # Palette
 # ---------------------------------------------------------------------------
 class TilePalette(QWidget):
-    """Clickable grid of all 17 map symbols rendered with the real tile art."""
+    """Clickable grid of the editor's map symbols rendered with the real tile art."""
 
     tile_changed = Signal(str)
 

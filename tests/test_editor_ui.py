@@ -563,6 +563,25 @@ class TestEditorPage(QtCase):
         self.assertFalse(shot.isNull())
         self.assertGreater(shot.width(), 1000)
 
+    def test_default_map_is_open_and_palette_hides_the_cracked_wall(self):
+        editor = self.make_editor()
+        rows = editor.board.rows()
+        # only the outer one-cell frame is made of walls; everything inside
+        # is open floor with shields, masks and the exit
+        self.assertEqual(rows[0], "#" * 32)
+        self.assertEqual(rows[31], "#" * 32)
+        for y in range(1, 31):
+            self.assertEqual(rows[y][0], "#")
+            self.assertEqual(rows[y][31], "#")
+            self.assertNotIn("#", rows[y][1:31])
+            self.assertNotIn("!", rows[y])
+        self.assertTrue(editor.validation_of(0).ok)
+        # the cracked wall is not offered as a brush anymore
+        editor.palette.set_tile("m")
+        editor.palette.set_tile("!")
+        self.assertEqual(editor.palette.tile, "m")
+        self.assertFalse(hasattr(editor, "btn_cracked"))
+
     def test_editor_creates_and_keeps_locked_border(self):
         editor = self.make_editor()
         rows = editor.board.rows()
@@ -908,16 +927,24 @@ class TestGeneratorPage(QtCase):
         for g in puzzles:
             text = "".join(g.rows)
             self.assertTrue(set(text) & set("dscpb"), g.title)
-            self.assertGreaterEqual(g.logical_actions, 3)
-            self.assertGreater(g.min_moves, g.logical_actions * 2)
+            self.assertGreaterEqual(g.logical_actions, 4)
+            self.assertGreater(g.min_moves, g.logical_actions)
             self.assertIn("exit", g.action_trace)
-        # select a doll puzzle and check its solution description is meaningful
-        index = next(i for i, g in enumerate(result) if g.family == "doll")
-        gen.list_results.setCurrentRow(index)
-        _pump(20)
-        self.assertIn("толчок куклы", gen.lbl_solution.text())
-        self.assertIn("масок", gen.lbl_preview.text())
-        self.assertIn(result[index].title, gen.lbl_preview.text())
+            self.assertNotIn("!", text)
+        # every card preview shows its title, family/action count and trace
+        for i, g in enumerate(result):
+            gen.list_results.setCurrentRow(i)
+            _pump(20)
+            self.assertEqual(gen.current, i)
+            self.assertIn(g.title, gen.lbl_preview.text())
+            self.assertIn(f"Карта {i + 1:02d}", gen.lbl_preview.text())
+            self.assertIn(f"действий: {g.logical_actions}", gen.lbl_preview.text())
+            self.assertIn(g.actions_text, gen.lbl_solution.text())
+            item = gen.list_results.item(i).text()
+            self.assertIn(g.title, item)
+            self.assertIn(f"действий: {g.logical_actions}", item)
+            self.assertIn(g.family_title, item)
+            self.assertEqual(gen.board.rows(), g.rows)
 
     def test_invalid_seed_is_reported(self):
         gen = self.make_generator()

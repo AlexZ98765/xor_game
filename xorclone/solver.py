@@ -16,12 +16,21 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from .engine import (
+    ACTIONS,
+    DOLL,
     DOWN,
+    EXIT,
+    H_FIELD,
+    HORIZ,
     LEFT,
     RIGHT,
+    SPACE,
     STATUS_PLAYING,
     STATUS_WON,
     UP,
+    VERT,
+    V_FIELD,
+    WALL,
     GameState,
 )
 
@@ -76,9 +85,59 @@ def _state_key(st: GameState) -> bytes:
 
 def _clone_light(st: GameState) -> GameState:
     """Clone without carrying the undo history (much lighter for BFS)."""
-    other = st.clone()
-    other._undo_stack.clear()
-    return other
+    return st.clone(light=True)
+
+
+def _move_possible(st: GameState, p: int, action: int) -> bool:
+    """Cheap legality pre-check for one shield's step (skips clone on walls)."""
+    pos = st.player_pos(p)
+    if pos is None:
+        return False
+    dx, dy = _DELTA[action]
+    tx, ty = pos[0] + dx, pos[1] + dy
+    if not (0 <= tx < 32 and 0 <= ty < 32):
+        return False
+    target = st.grid[ty * 32 + tx]
+    if target == WALL:
+        return False
+    if target == EXIT and st.masks_collected < st.mask_total:
+        return False
+    if target in (H_FIELD, V_FIELD):
+        allowed = HORIZ if target == H_FIELD else VERT
+        return bool(allowed & action)
+    if target == SPACE:
+        return True
+    if ACTIONS[target][0] == 0 and target != DOLL:  # pickup / exit / teleport
+        return True
+    # Pushable object: only along its push axis and with a receiver cell behind.
+    cont_dir = ACTIONS[target][3]
+    if not (cont_dir & action):
+        return False
+    bx, by = tx + dx, ty + dy
+    if not (0 <= bx < 32 and 0 <= by < 32):
+        return False
+    beyond = st.grid[by * 32 + bx]
+    if target == DOLL:
+        return beyond == SPACE
+    if beyond == SPACE:
+        return True
+    if beyond in (H_FIELD, V_FIELD):
+        return bool((HORIZ if beyond == H_FIELD else VERT) & action)
+    return False
+
+
+def _action_possible(st: GameState, action: int) -> bool:
+    if action == SWAP:
+        other = 1 - st.cur
+        if not st.alive[other]:
+            return False
+        # Swapping to a shield that cannot make a single step can never help
+        # a shortest solution: the only way out would be swapping straight back.
+        return any(_move_possible(st, other, d) for d in DIRECTION_ACTIONS)
+    return _move_possible(st, st.cur, action)
+
+
+_DELTA = {LEFT: (-1, 0), RIGHT: (1, 0), UP: (0, -1), DOWN: (0, 1)}
 
 
 def visit_action(state: GameState, action: int) -> GameState | None:
@@ -86,6 +145,8 @@ def visit_action(state: GameState, action: int) -> GameState | None:
 
     The returned state is a clone and never shares mutable data with ``state``.
     """
+    if not _action_possible(state, action):
+        return None
     nxt = _clone_light(state)
     if action == SWAP:
         if not nxt.swap():

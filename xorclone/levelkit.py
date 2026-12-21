@@ -30,15 +30,17 @@ MAP_FORMAT = "xorclone-map-pack"
 MAP_VERSION = 1
 
 # Characters in the order they are shown in the editor palette.
+# The cracked wall ("!") is intentionally hidden from the editor for now: it
+# is still accepted by validation/engine for existing maps, but cannot be
+# painted or chosen as a brush.
 TILE_ORDER: tuple[str, ...] = (
-    ".", "#", "!", "m", "x", "t", "G", "g", "w",
+    ".", "#", "m", "x", "t", "G", "g", "w",
     "s", "c", "b", "p", "d", "T", "A", "B",
 )
 
 TILE_NAMES: dict[str, str] = {
     ".": "Пол (пусто)",
     "#": "Кирпичная стена",
-    "!": "Треснувшая стена",
     "m": "Счастливая маска",
     "x": "Маска-переключатель",
     "t": "Фрагмент карты",
@@ -55,7 +57,7 @@ TILE_NAMES: dict[str, str] = {
     "B": "Квестор (B)",
 }
 
-VALID_CHARS = frozenset(TILE_NAMES)
+VALID_CHARS = frozenset(TILE_NAMES) | {"!"}
 WALL_CHARS = frozenset("#!")
 
 
@@ -187,10 +189,14 @@ def enforce_border_walls(rows: Iterable[str]) -> tuple[str, ...]:
 
 
 def template_level(title: str = "Новая карта") -> Level:
-    """A small valid room with two shields, three masks and an exit."""
+    """A clean open arena: only the one-cell wall frame, no inner walls.
+
+    The whole 30x30 interior is open floor with the two shields, three masks
+    and the exit placed on it; the player is free to sculpt any layout.
+    """
     rows = [["#"] * W for _ in range(H)]
-    for y in range(8, 24):
-        for x in range(6, 26):
+    for y in range(1, H - 1):
+        for x in range(1, W - 1):
             rows[y][x] = "."
     placements = {
         (9, 15): "B",
@@ -199,8 +205,6 @@ def template_level(title: str = "Новая карта") -> Level:
         (16, 15): "m",
         (19, 15): "m",
         (23, 15): "G",
-        (6, 8): "!",
-        (25, 23): "!",
     }
     for (x, y), ch in placements.items():
         rows[y][x] = ch

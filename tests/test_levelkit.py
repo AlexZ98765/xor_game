@@ -121,10 +121,32 @@ class TestValidate(unittest.TestCase):
         self.assertEqual(ok.summary(), "Карта корректна")
         self.assertTrue(GameState(lv.rows) is not None)
 
-    def test_palette_covers_every_legend_character(self):
-        self.assertEqual(len(TILE_ORDER), 17)
+    def test_palette_covers_every_editor_character(self):
+        # The cracked wall is hidden from the editor palette for now, but is
+        # still a valid map character for existing / embedded maps.
+        self.assertEqual(len(TILE_ORDER), 16)
         self.assertEqual(set(TILE_ORDER), set(TILE_NAMES))
-        self.assertEqual(set(TILE_ORDER), set("#!.mscgwbpdxtGTAB"))
+        self.assertEqual(set(TILE_ORDER), set(".mscgwbpdxtGTAB") | {"#"})
+        self.assertNotIn("!", TILE_ORDER)
+        self.assertNotIn("!", TILE_NAMES)
+        self.assertIn("!", levelkit.VALID_CHARS)
+        rows = [list(r) for r in template_level().rows]
+        rows[15][12] = "!"
+        self.assertTrue(validate_rows(["".join(r) for r in rows]).ok)
+
+    def test_template_has_only_the_outer_frame_as_walls(self):
+        rows = template_level().rows
+        self.assertEqual(len(rows), 32)
+        self.assertEqual(rows[0], "#" * 32)
+        self.assertEqual(rows[31], "#" * 32)
+        for y, row in enumerate(rows[1:31], start=1):
+            self.assertEqual(row[0], "#")
+            self.assertEqual(row[31], "#")
+            self.assertNotIn("#", row[1:31], f"extra wall in interior row {y}")
+            self.assertNotIn("!", row)
+        text = "".join(rows[1:31])
+        floor = sum(ch == "." for ch in text)
+        self.assertEqual(floor, 30 * 30 - 6)  # 2 shields, 3 masks and the exit
 
 
 class TestFormats(unittest.TestCase):

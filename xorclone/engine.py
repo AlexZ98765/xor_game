@@ -315,6 +315,7 @@ class GameState:
 
         self.events: list[tuple] = []
         self._undo_stack: list[tuple] = []
+        self.record_history = True
         self._mvlist: Optional[_MoveList] = None
         self._pmv = [
             Move(self.players[0][0], self.players[0][1], PLAYER0, 0),
@@ -322,7 +323,13 @@ class GameState:
         ]
 
     # ------------------------------------------------------------------
-    def clone(self) -> "GameState":
+    def clone(self, *, light: bool = False) -> "GameState":
+        """Copy the state.
+
+        ``light=True`` is used by the BFS solver: undo history and event
+        snapshots are skipped and read-only object lists are shared, which
+        makes search clones considerably cheaper.
+        """
         other = GameState.__new__(GameState)
         other.initial_rows = self.initial_rows
         other.grid = bytearray(self.grid)
@@ -330,8 +337,6 @@ class GameState:
         other.mask_total = self.mask_total
         other.mask_count = self.mask_count
         other.players = list(self.players)
-        other.teleports = list(self.teleports)
-        other.map_pieces = list(self.map_pieces)
         other.masks_collected = self.masks_collected
         other.moves_remaining = self.moves_remaining
         other.cur = self.cur
@@ -340,7 +345,16 @@ class GameState:
         other.have_map = self.have_map
         other.status = self.status
         other.events = []
-        other._undo_stack = list(self._undo_stack)
+        if light:
+            other.record_history = False
+            other._undo_stack = []
+            other.teleports = self.teleports
+            other.map_pieces = self.map_pieces
+        else:
+            other.record_history = self.record_history
+            other._undo_stack = list(self._undo_stack)
+            other.teleports = list(self.teleports)
+            other.map_pieces = list(self.map_pieces)
         other._mvlist = None
         other._pmv = [
             Move(self._pmv[0].from_x, self._pmv[0].from_y, PLAYER0, 0),
@@ -389,7 +403,9 @@ class GameState:
         return grid_to_rows(self.grid)
 
     # ------------------------------------------------------------------
-    def _snapshot(self) -> tuple:
+    def _snapshot(self) -> Optional[tuple]:
+        if not self.record_history:
+            return None
         return (
             bytes(self.grid),
             self.cur,
@@ -878,8 +894,9 @@ class GameState:
         self._finish_action()
         return True
 
-    def undo_stack_push(self, snap: tuple) -> None:
-        self._undo_stack.append(snap)
+    def undo_stack_push(self, snap: Optional[tuple]) -> None:
+        if snap is not None:
+            self._undo_stack.append(snap)
 
     def _finish_action(self) -> None:
         if not self.alive[0] and not self.alive[1]:
