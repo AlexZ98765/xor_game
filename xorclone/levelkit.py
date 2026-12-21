@@ -60,6 +60,17 @@ TILE_NAMES: dict[str, str] = {
 VALID_CHARS = frozenset(TILE_NAMES) | {"!"}
 WALL_CHARS = frozenset("#!")
 
+# World rule for resting gravity objects (editor/generator authoring rule;
+# embedded maps from the original game are validated without it by default):
+#   * fish (s) and H-bombs (b) fall down  -> need firm support below,
+#     i.e. the cell below must exist and must not be floor or a V-field;
+#   * chickens (c) and V-bombs (p) slide left -> need firm support on their
+#     left, i.e. the cell to the left must not be floor or an H-field.
+DOWN_GRAVITY_CHARS = frozenset({"s", "b"})
+LEFT_GRAVITY_CHARS = frozenset({"c", "p"})
+DOWN_UNSUPPORTED = frozenset({".", "w"})
+LEFT_UNSUPPORTED = frozenset({".", "g"})
+
 
 class MapFileError(ValueError):
     """Raised when a map pack file cannot be parsed."""
@@ -91,8 +102,62 @@ def _as_rows(rows: Iterable[str] | Level) -> list[str]:
     return [str(r) for r in rows]
 
 
-def validate_rows(rows: Iterable[str] | Level) -> Validation:
-    """Check geometry, legend characters, borders and mandatory objects."""
+def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int, str]]:
+    """Check the resting-support world rule.
+
+    Returns ``(x, y, message)`` tuples in 0-based board coordinates for every
+    fish / H-bomb that is not standing on a firm surface, and every chicken /
+    V-bomb that is not resting against a firm surface on its left.
+    """
+    row_list = _as_rows(rows)
+    if len(row_list) != H or any(len(r) != W for r in row_list):
+        return []
+    out: list[tuple[int, int, str]] = []
+    for y in range(1, H - 1):
+        for x in range(1, W - 1):
+            ch = row_list[y][x]
+            if ch in DOWN_GRAVITY_CHARS:
+                below = row_list[y + 1][x]
+                if below in DOWN_UNSUPPORTED:
+                    name = "Рыба" if ch == "s" else "H-бомба"
+                    if below == ".":
+                        what = "висит в воздухе"
+                    else:
+                        what = "висит над V-полем (оно пропускает вниз)"
+                    out.append((
+                        x, y,
+                        f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора снизу "
+                        "(стена, H-поле, кукла, маска, щит…)",
+                    ))
+            elif ch in LEFT_GRAVITY_CHARS:
+                left = row_list[y][x - 1]
+                if left in LEFT_UNSUPPORTED:
+                    name = "Курица" if ch == "c" else "V-бомба"
+                    if left == ".":
+                        what = "не упирается слева"
+                    else:
+                        what = "упирается в H-поле (оно пропускает влево)"
+                    out.append((
+                        x, y,
+                        f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора слева "
+                        "(стена, V-поле, кукла, маска, щит…)",
+                    ))
+    return out
+
+
+def gravity_support_errors(rows: Iterable[str] | Level) -> list[str]:
+    """Human-readable gravity-support errors (see :func:`gravity_support_problems`)."""
+    return [msg for _x, _y, msg in gravity_support_problems(rows)]
+
+
+def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -> Validation:
+    """Check geometry, legend characters, borders and mandatory objects.
+
+    With ``check_gravity=True`` the editor's world rule is enforced as well:
+    fish / H-bombs must rest on a firm surface below, chickens / V-bombs must
+    rest against a firm surface on their left.  The rule is optional because
+    some maps embedded from the original game predate it.
+    """
     row_list = _as_rows(rows)
     v = Validation()
 
@@ -130,6 +195,8 @@ def validate_rows(rows: Iterable[str] | Level) -> Validation:
             leak = True
         if leak:
             v.errors.append("Внешняя рамка карты должна целиком состоять из стен (# или !)")
+        if check_gravity:
+            v.errors.extend(gravity_support_errors(row_list))
 
     teleports = counts.get("T", 0)
     if teleports == 1:

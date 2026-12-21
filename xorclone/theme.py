@@ -92,7 +92,7 @@ QPushButton[kind="primary"] {{
     color: #04121c;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CYAN}, stop:1 {SKY});
     border-radius: 14px;
-    padding: 15px 26px;
+    padding: 5px 24px;
     font-size: 16px;
     font-weight: 700;
     letter-spacing: 0.6px;
@@ -108,7 +108,7 @@ QPushButton[kind="secondary"] {{
     background: rgba(30, 44, 82, 0.72);
     border: 1px solid {BORDER};
     border-radius: 14px;
-    padding: 14px 22px;
+    padding: 5px 22px;
     font-size: 15px;
     font-weight: 600;
     letter-spacing: 0.4px;
@@ -125,7 +125,7 @@ QPushButton[kind="ghost"] {{
     background: rgba(24, 36, 68, 0.45);
     border: 1px solid rgba(120, 150, 220, 0.22);
     border-radius: 12px;
-    padding: 11px 16px;
+    padding: 5px 16px;
     font-size: 14px;
     font-weight: 600;
 }}
@@ -146,7 +146,7 @@ QPushButton[kind="danger"] {{
     background: rgba(120, 32, 56, 0.55);
     border: 1px solid rgba(255, 100, 130, 0.45);
     border-radius: 12px;
-    padding: 11px 16px;
+    padding: 5px 16px;
     font-size: 14px;
     font-weight: 600;
 }}
@@ -159,7 +159,7 @@ QPushButton[kind="back"] {{
     background: rgba(24, 36, 68, 0.55);
     border: 1px solid rgba(120, 150, 220, 0.25);
     border-radius: 12px;
-    padding: 9px 14px;
+    padding: 5px 14px;
     font-size: 14px;
     font-weight: 600;
 }}
@@ -206,6 +206,17 @@ QPushButton[kind="link"] {{
 }}
 QPushButton[kind="link"]:hover {{
     color: #9bf3ff;
+}}
+QDialogButtonBox {{
+    qproperty-centerButtons: true;
+}}
+QMessageBox {{
+    background-color: {PANEL_2};
+}}
+QMessageBox QLabel {{
+    color: {TEXT};
+    font-size: 13px;
+    font-weight: 600;
 }}
 QScrollArea {{
     border: none;

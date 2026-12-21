@@ -862,6 +862,284 @@ class TestEditorPage(QtCase):
         _pump(20)
         self.assertEqual(board.selection(), (1, 1, 30, 30))
 
+    def test_undo_redo_edits_and_whole_mouse_stroke(self):
+        editor = self.make_editor()
+        editor.set_pack([template_level("Alpha"), template_level("Beta")], 0)
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        self.assertFalse(editor.btn_undo.isEnabled())
+        self.assertFalse(editor.btn_redo.isEnabled())
+        board = editor.board
+        # single programmatic edit
+        self.assertTrue(board.apply_cell(10, 10, "m"))
+        _pump(20)
+        self.assertTrue(editor.btn_undo.isEnabled())
+        self.assertEqual(board.rows()[10][10], "m")
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], ".")
+        self.assertFalse(editor.btn_undo.isEnabled())
+        self.assertTrue(editor.btn_redo.isEnabled())
+        self.assertTrue(editor.redo())
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], "m")
+        self.assertTrue(editor.btn_undo.isEnabled())
+        self.assertFalse(editor.btn_redo.isEnabled())
+        # a new edit clears the redo stack
+        self.assertTrue(editor.undo())
+        self.assertTrue(editor.btn_redo.isEnabled())
+        self.assertTrue(board.apply_cell(11, 11, "m"))
+        _pump(20)
+        self.assertFalse(editor.btn_redo.isEnabled())
+        self.assertFalse(editor.redo())
+
+        # a drag stroke over several cells is a single undo step
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        editor._on_tile_changed("x")
+        rect = board.board_rect()
+        cs = rect.width() / 32.0
+
+        def point(gx, gy):
+            return QPoint(int(rect.x() + (gx + 0.5) * cs), int(rect.y() + (gy + 0.5) * cs))
+
+        QTest.mousePress(board, Qt.MouseButton.LeftButton, pos=point(5, 5))
+        QTest.mouseMove(board, point(6, 5))
+        QTest.mouseMove(board, point(7, 5))
+        _pump(10)
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton, pos=point(7, 5))
+        _pump(20)
+        self.assertEqual(board.rows()[5][5:8], "xxx")
+        self.assertEqual(len(editor._undo_stack), 1)
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(board.rows()[5][5:8], "...")
+        self.assertTrue(editor.redo())
+        _pump(20)
+        self.assertEqual(board.rows()[5][5:8], "xxx")
+        # right-button erase drag is also a single step
+        QTest.mousePress(board, Qt.MouseButton.RightButton, pos=point(5, 5))
+        QTest.mouseMove(board, point(6, 5))
+        _pump(10)
+        QTest.mouseRelease(board, Qt.MouseButton.RightButton, pos=point(6, 5))
+        _pump(20)
+        self.assertEqual(board.rows()[5][5:8], "..x")
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(board.rows()[5][5:8], "xxx")
+
+    def test_undo_covers_paste_cut_delete_maps_and_title(self):
+        editor = self.make_editor()
+        editor.set_pack([template_level("Alpha"), template_level("Beta")], 0)
+        board = editor.board
+        board.apply_cell(6, 6, "x")
+        board.apply_cell(7, 6, "w")
+        board.apply_cell(6, 7, "m")
+        board.apply_cell(7, 7, "g")
+        _pump(20)
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        base_rows = board.rows()
+        board.set_selection((6, 6, 7, 7))
+        _pump(10)
+        self.assertTrue(editor.copy_selection())
+        board.set_selection((10, 10, 10, 10))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        _pump(20)
+        pasted_rows = board.rows()
+        self.assertNotEqual(pasted_rows, base_rows)
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(board.rows(), base_rows)
+        self.assertTrue(editor.redo())
+        _pump(20)
+        self.assertEqual(board.rows(), pasted_rows)
+        # erase selection / cut can be undone too
+        board.set_selection((10, 10, 11, 11))
+        _pump(10)
+        self.assertTrue(editor.cut_selection())
+        _pump(20)
+        self.assertNotEqual(board.rows(), pasted_rows)
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(board.rows(), pasted_rows)
+
+        # new / duplicate / delete / builtin copy
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        count = len(editor.levels)
+        titles = [lv.title for lv in editor.levels]
+        editor._on_new()
+        self.assertEqual(len(editor.levels), count + 1)
+        self.assertTrue(editor.undo())
+        self.assertEqual(len(editor.levels), count)
+        self.assertEqual([lv.title for lv in editor.levels], titles)
+        self.assertTrue(editor.redo())
+        self.assertEqual(len(editor.levels), count + 1)
+        self.assertTrue(editor.undo())
+        editor._on_duplicate()
+        self.assertEqual(len(editor.levels), count + 1)
+        self.assertTrue(editor.undo())
+        self.assertEqual(len(editor.levels), count)
+        editor._on_delete()
+        self.assertEqual(len(editor.levels), count - 1)
+        self.assertTrue(editor.undo())
+        self.assertEqual(len(editor.levels), count)
+        editor.load_builtin(1)
+        self.assertEqual(len(editor.levels), count + 1)
+        self.assertTrue(editor.undo())
+        self.assertEqual(len(editor.levels), count)
+
+        # title typing burst is one undo step and restores the field text
+        old_title = editor.current_level().title
+        editor.edit_title.setText("Renamed")
+        editor._on_title_edited("Renamed")
+        editor.edit_title.setText("Renamed 2")
+        editor._on_title_edited("Renamed 2")
+        self.assertEqual(editor.current_level().title, "Renamed 2")
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().title, old_title)
+        self.assertEqual(editor.edit_title.text(), old_title)
+        self.assertTrue(editor.redo())
+        _pump(20)
+        self.assertEqual(editor.current_level().title, "Renamed 2")
+
+        # loading another pack can be undone back to the previous working set
+        titles_before = [lv.title for lv in editor.levels]
+        editor.set_pack([template_level("Other pack")], 0)
+        self.assertEqual([lv.title for lv in editor.levels], ["Other pack"])
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual([lv.title for lv in editor.levels], titles_before)
+        self.assertTrue(editor.btn_redo.isEnabled())
+
+    def test_undo_redo_keyboard_shortcuts_and_title_focus(self):
+        editor = self.make_editor()
+        editor.set_pack([template_level("Alpha"), template_level("Beta")], 0)
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        board = editor.board
+        editor.setFocus()
+        _pump(20)
+        self.assertTrue(board.apply_cell(10, 10, "m"))
+        _pump(20)
+        QTest.keyClick(editor, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], ".")
+        QTest.keyClick(editor, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], "m")
+        QTest.keyClick(editor, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], ".")
+        QTest.keyClick(editor, Qt.Key.Key_Z,
+                       Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], "m")
+        # toolbar buttons work as well
+        editor.btn_undo.click()
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], ".")
+        editor.btn_redo.click()
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], "m")
+        # while the title field has focus, Ctrl+Z belongs to the text field
+        undo_depth = len(editor._undo_stack)
+        editor.edit_title.setFocus()
+        _pump(20)
+        editor.edit_title.setText("abc")
+        QTest.keyClick(editor.edit_title, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        _pump(20)
+        self.assertEqual(len(editor._undo_stack), undo_depth)
+        self.assertEqual(board.rows()[10][10], "m")
+
+    def test_dirty_back_asks_for_confirmation_before_leaving(self):
+        from unittest import mock
+
+        editor = self.make_editor()
+        spy = QSignalSpy(editor.back_requested)
+        # clean editor leaves without any dialog
+        editor._on_back()
+        self.assertEqual(spy.count(), 1)
+        # dirty editor asks a styled confirmation with Russian captions
+        self.assertTrue(editor.board.apply_cell(10, 10, "m"))
+        _pump(20)
+        self.assertTrue(editor.dirty)
+        with mock.patch("xorclone.editor.dialogs.ask_confirm", return_value=False) as ask:
+            editor._on_back()
+            _pump(20)
+            self.assertEqual(spy.count(), 1)
+            ask.assert_called_once()
+            args, kwargs = ask.call_args
+            self.assertEqual(args[1], "Выйти из редактора?")
+            self.assertEqual(kwargs.get("accept_text"), "Выйти без сохранения")
+            self.assertEqual(kwargs.get("reject_text"), "Остаться")
+        with mock.patch("xorclone.editor.dialogs.ask_confirm", return_value=True) as ask:
+            editor._on_back()
+            _pump(20)
+            self.assertEqual(spy.count(), 2)
+            ask.assert_called_once()
+
+    def test_world_rule_in_editor_validation_and_highlights(self):
+        editor = self.make_editor()
+        board = editor.board
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertEqual(board._issue_cells, set())
+
+        # floating fish: error, red highlight, play disabled
+        self.assertTrue(board.apply_cell(10, 10, "s"))
+        _pump(20)
+        v = editor.validation_of(0)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Рыба" in e and "опора" in e for e in v.errors), v.errors)
+        self.assertIn((10, 10), board._issue_cells)
+        self.assertIn("ошибка", editor.lbl_status.text())
+        self.assertIn("Рыба", editor.lbl_notes.text())
+        self.assertFalse(editor.btn_play.isEnabled())
+
+        # adding a wall below the fish fixes the map
+        self.assertTrue(board.apply_cell(10, 11, "#"))
+        _pump(20)
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertEqual(board._issue_cells, set())
+        self.assertTrue(editor.btn_play.isEnabled())
+
+        # a V-field under a fish is not firm support
+        self.assertTrue(board.apply_cell(10, 11, "w"))
+        _pump(20)
+        self.assertFalse(editor.validation_of(0).ok)
+        self.assertIn("V-поле", editor.lbl_notes.text())
+        self.assertTrue(board.apply_cell(10, 11, "#"))
+
+        # chicken must lean on firm support on the left; an H-field is not firm
+        self.assertTrue(board.apply_cell(12, 10, "c"))
+        _pump(20)
+        self.assertFalse(editor.validation_of(0).ok)
+        self.assertIn("Курица", editor.lbl_notes.text())
+        self.assertIn((12, 10), board._issue_cells)
+        self.assertTrue(board.apply_cell(11, 10, "g"))
+        _pump(20)
+        self.assertFalse(editor.validation_of(0).ok)
+        self.assertTrue(board.apply_cell(11, 10, "w"))
+        _pump(20)
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertEqual(board._issue_cells, set())
+        # erasing the support breaks validation again; undo repairs it
+        self.assertTrue(board.apply_cell(11, 10, "."))
+        _pump(20)
+        self.assertFalse(editor.validation_of(0).ok)
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertEqual(board.rows()[10][11], "w")
+
 
 class TestGeneratorPage(QtCase):
     def test_generate_study_pack_and_save(self):

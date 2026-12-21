@@ -5,8 +5,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
 
+from . import dialogs
 from .audio import SoundEngine
 from .editor import EditorPage
 from .game import GamePage
@@ -167,9 +168,9 @@ class MainWindow(QMainWindow):
         if not pack:
             return False
         for i, lv in enumerate(pack):
-            v = validate_rows(lv.rows)
+            v = validate_rows(lv.rows, check_gravity=True)
             if not v.ok:
-                QMessageBox.warning(
+                dialogs.show_warning(
                     self, "Карта не готова",
                     f"Карта {i + 1} «{lv.title}»:\n" + "\n".join(v.errors[:5]),
                 )
@@ -219,14 +220,14 @@ def main(argv: list[str] | None = None) -> int:
         # "--map path" parses a map sheet directly instead.
         levels = load_levels(map_path)
     except MapImageError as exc:
-        QMessageBox.critical(
+        dialogs.show_error(
             None, "XOR — не удалось загрузить карты",
             f"{exc}\n\nБез параметра --map уровни берутся из встроенного словаря. "
             f"Чтобы разобрать другой лист карт: python main.py --map путь\\к\\XOR.png",
         )
         return 1
     except Exception as exc:  # pragma: no cover - defensive
-        QMessageBox.critical(None, "XOR — ошибка запуска", str(exc))
+        dialogs.show_error(None, "XOR — ошибка запуска", str(exc))
         return 1
 
     custom_levels = None
@@ -234,16 +235,16 @@ def main(argv: list[str] | None = None) -> int:
         try:
             custom_levels = load_map_file(custom_path)
         except MapFileError as exc:
-            QMessageBox.critical(
+            dialogs.show_error(
                 None, "XOR — не удалось открыть набор карт",
                 f"{exc}\n\nПоддерживаются JSON-наборы, Python-модули с LEVEL_MAPS "
                 f"и текстовые карты 32×32.",
             )
             return 1
         for i, lv in enumerate(custom_levels):
-            v = validate_rows(lv.rows)
+            v = validate_rows(lv.rows, check_gravity=True)
             if not v.ok:
-                QMessageBox.critical(
+                dialogs.show_error(
                     None, "XOR — карта не готова",
                     f"Карта {i + 1} «{lv.title}» ({Path(custom_path).name}):\n"
                     + "\n".join(v.errors[:5]),

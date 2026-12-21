@@ -15,6 +15,8 @@ from xorclone.levelkit import (
     TILE_NAMES,
     TILE_ORDER,
     export_embedded_maps,
+    gravity_support_errors,
+    gravity_support_problems,
     levels_from_data,
     levels_from_json,
     load_map_file,
@@ -120,6 +122,61 @@ class TestValidate(unittest.TestCase):
         self.assertEqual(ok.shields, (1, 1))
         self.assertEqual(ok.summary(), "Карта корректна")
         self.assertTrue(GameState(lv.rows) is not None)
+
+    def test_gravity_world_rules_are_enforced_on_request(self):
+        from tests.helpers import make_rows
+
+        def rows_with(**placements):
+            base = {(4, 4): "B", (5, 4): "A", (8, 4): "G", (9, 4): "m"}
+            base.update({tuple(map(int, k.split(","))): v for k, v in placements.items()})
+            return make_rows(((4, 4, 20, 18),), base)
+
+        # fish on floor: invalid only when the gravity rule is requested
+        floating = rows_with(**{"6,8": "s"})
+        self.assertTrue(validate_rows(floating).ok)
+        v = validate_rows(floating, check_gravity=True)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Рыба" in e and "опора" in e for e in v.errors), v.errors)
+        problems = gravity_support_problems(floating)
+        self.assertEqual([(x, y) for x, y, _ in problems], [(6, 8)])
+        # a wall, a mask or an H-field below makes it valid
+        for support in ("#", "m", "g", "d"):
+            with self.subTest(support=support):
+                rows = rows_with(**{"6,8": "s", f"6,9": support})
+                self.assertTrue(validate_rows(rows, check_gravity=True).ok,
+                                validate_rows(rows, check_gravity=True).errors)
+        # a V-field passes things downward, so it is not a support for s/b
+        for obj in ("s", "b"):
+            with self.subTest(obj=obj):
+                rows = rows_with(**{"6,8": obj, "6,9": "w"})
+                self.assertFalse(validate_rows(rows, check_gravity=True).ok)
+        # H-bombs need support below as well; an H-field is firm
+        self.assertFalse(validate_rows(rows_with(**{"10,8": "b"}),
+                                       check_gravity=True).ok)
+        self.assertTrue(validate_rows(rows_with(**{"10,8": "b", "10,9": "g"}),
+                                      check_gravity=True).ok)
+
+        # chicken / V-bomb must lean against firm support on their LEFT
+        for obj in ("c", "p"):
+            with self.subTest(obj=obj):
+                bad = rows_with(**{"12,10": obj})
+                self.assertFalse(validate_rows(bad, check_gravity=True).ok)
+                self.assertTrue(any("опора слева" in e
+                                    for e in gravity_support_errors(bad)))
+                # H-field passes leftward runners: not a support
+                self.assertFalse(validate_rows(rows_with(**{"12,10": obj, "11,10": "g"}),
+                                               check_gravity=True).ok)
+                for support in ("#", "w", "d", "m"):
+                    rows = rows_with(**{"12,10": obj, f"11,10": support})
+                    self.assertTrue(validate_rows(rows, check_gravity=True).ok,
+                                    validate_rows(rows, check_gravity=True).errors)
+                # the cell on the right is irrelevant for a left-sliding object
+                rows = rows_with(**{"12,10": obj, "11,10": "#"})
+                self.assertTrue(validate_rows(rows, check_gravity=True).ok)
+                self.assertEqual(rows[10][13], ".")
+        # embedded original maps remain valid without the strict flag
+        for lv in embedded_levels():
+            self.assertTrue(validate_rows(lv.rows).ok)
 
     def test_palette_covers_every_editor_character(self):
         # The cracked wall is hidden from the editor palette for now, but is

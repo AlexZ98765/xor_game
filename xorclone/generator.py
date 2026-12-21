@@ -1,54 +1,47 @@
-"""Constructive generator of XOR object puzzles (pure Python).
+"""Reverse-constructed generator of XOR object puzzles (pure Python).
 
-The generator builds *rooms with a mechanism*, not corridors.  Every family
-starts from an open chamber (a large hall or a compact locked room) with a
-handful of interacting objects, and the final board is verified by the exact
-breadth-first solver :func:`xorclone.solver.solve`.
+Design
+------
+1. **World rules respected by construction.**  Gravity objects rest on a firm
+   support: fish and H-bombs stand on something solid below (never on floor or
+   a V-field), chickens and V-bombs lean against something solid on their left
+   (never floor or an H-field).  Every generated map is validated with
+   ``validate_rows(..., check_gravity=True)``.
+
+2. **Reverse dependency planning.**  A puzzle is assembled backwards from the
+   goal: the exit is placed in the last vault, then each preceding chamber is
+   prepended together with the *lock* that opens the next one and the *key
+   mechanism* that opens that lock.  The solver then verifies the whole board
+   and reports the true minimal solution.  Multi-chamber "chain" puzzles are
+   built exactly this way: stage 3 vault <- chicken blast <- stage 1 ordered
+   bomb/fish drop <- start.
+
+3. **Non-obvious mechanics.**  Gravity objects only move when triggered (the
+   shield leaves a cell, a support disappears, an object is pushed off its
+   support).  Supports are real objects: masks, H/V-fields, dolls, ledges.
+   Ordered setups punish the tempting wrong order: dropping the fish first
+   detonates the charge at the wrong height, destroying the only bomb and fish
+   and sealing the passage forever.  The solver frequently discovers surprising
+   legitimate routes (e.g. parking a fish on the vault roof and later pushing
+   it down onto the bomb).
 
 Families
 --------
-``study``
-    One-move miniature: the only legal move steps straight into the exit.
+``study``    one-move miniature.
+``vault``    open hall with a sealed vault; fish on a support above a bomb
+             next to the vault wall (simple or ordered bomb+fish drop).
+``chicken``  H-bomb next to a sealed vault; a supported chicken is launched
+             vertically into the bomb's row and runs left through H-fields.
+``chain``    two or three chambers in a snake layout, each opened by a
+             different mechanism; the three-chamber version has two ordered
+             drop traps and a chicken launcher between them.
+``duo``      vault mechanism for Questor (B) plus a sealed chamber with Magus
+             (A) and the exit: after the masks are collected a shield swap is
+             mandatory.
 
-``trap``  (Колодец)
-    You are locked in a small room.  The exit lies above the ceiling in a
-    chimney sealed by a force field, next to a fish resting in a hole in the
-    ceiling.  Walk horizontally through the field under the fish, step aside
-    so the fish drops into the room, climb into the now empty hole, break the
-    field from the side and escape.  Variants add masks in doll-guarded
-    alcoves, interior force fields and wall bars.
-
-``escape``  (Побег)
-    You are sealed inside a room whose only way out is a corridor behind a
-    brick wall.  A bomb hangs above a pedestal next to that wall, a fish hangs
-    above the bomb, and a mask is hidden in a tiny cavity behind the wall the
-    blast will open.  Triggering gravity (walking under an object and stepping
-    away) drops the bomb onto the pedestal, then the fish onto the bomb;
-    the blast opens both the hidden cavity and the exit.
-
-``chicken``  (Куриный залп)
-    A sealed vault in an open hall; its wall can only be breached from the
-    right side by an H-bomb sitting next to it.  The bomb cannot be pushed,
-    but a chicken placed nearby can: push the chicken vertically so it runs
-    left along the bomb's row, smashing through H-fields into the bomb.  The
-    blast opens the vault with masks and the exit.
-
-``vault``  (Хранилище)
-    An open hall with a sealed vault at one end.  A bomb and a fish hang high
-    above a pedestal next to the vault; the player has to work out how to
-    bring the bomb down to the right cell and drop the fish onto it.  The
-    shortest solution is often surprisingly indirect (pushing the bomb and
-    fish sideways, parking one on the vault roof, circling around).
-
-``duo``  (Дуэт щитов)
-    The vault mechanism is solved by Questor (B) to collect the masks, while
-    Magus (A) waits in a separate sealed chamber holding the exit.  After the
-    blast the player must spend a move on swapping shields and walk A to the
-    exit.
-
-Difficulty is measured by the number of *logical actions* extracted from
-the solver's optimal solution (direct pushes, drops/runs, blasts, destroyed
-fields, masks, swaps, exit), not by the number of shield steps.
+Difficulty is measured by logical actions in the BFS-optimal solution (direct
+pushes, gravity falls/runs, blasts, destroyed fields, masks, swaps, exit), not
+by walking steps.
 """
 
 from __future__ import annotations
@@ -92,32 +85,34 @@ DIFFICULTIES: dict[str, Difficulty] = {
         "Миниатюра для разминки: единственный верный ход сразу ведёт к открытому выходу.",
     ),
     "easy": Difficulty(
-        "easy", "Лёгкая · колодец", "4–6", 10, 40, 4, 7,
-        "«Колодец»: вы заперты в комнате, а выход — наверху в узкой шахте за H-полем. "
-        "Разберитесь с полем под рыбой, уроните рыбу и выберитесь через её лунку.",
+        "easy", "Лёгкая · хранилище и куриный залп", "4–7", 10, 60, 4, 7,
+        "«Хранилище»: зал с запечатанным сейфом; рыба лежит на опоре (маске, H-поле или кукле) "
+        "над бомбой у стены сейфа. Уберите опору и отойдите в сторону — рыба упадёт на бомбу. "
+        "«Куриный залп»: курица упирается слева в опору; толкните её в ряд с бомбой, и она "
+        "пробежит влево сквозь H-поля прямо в бомбу.",
     ),
     "medium": Difficulty(
-        "medium", "Средняя · побег и куриный залп", "5–8", 18, 55, 5, 8,
-        "«Побег»: замурованная комната, из которой можно выйти только через стену, "
-        "взорванную бомбой с рыбой. «Куриный залп»: курицу толкают в нужный ряд, "
-        "и она бежит в бомбу сквозь H-поля.",
+        "medium", "Средняя · порядок и опоры", "6–11", 20, 90, 6, 11,
+        "Ловушка порядка в «Хранилище»: бомба и рыба висят на опорах над целью. Сначала "
+        "уроните бомбу на пьедестал, потом рыбу — иначе взрыв прогремит не там. Или «Куриный "
+        "залп» с маской на пути курицы и куклой-стражем у ниши.",
     ),
     "hard": Difficulty(
-        "hard", "Сложная · хранилище и ловушки", "6–9", 20, 70, 6, 10,
-        "«Хранилище» в открытом зале: бомба и рыба висят над пьедесталом у стены сейфа, "
-        "и к нужной клетке их ещё надо подвести. «Побег» с куклой-стражем у ниши, "
-        "«Колодец» с куклой и дополнительными полями.",
+        "hard", "Сложная · цепь из двух залов", "8–15", 18, 130, 8, 15,
+        "«Цепь»: из стартовой комнаты в правый зал ведёт взрыв бомбы, а из зала — ещё один "
+        "взрыв (куриный залп) в верхнюю комнату с выходом. Или «Хранилище» с ловушкой порядка "
+        "и дополнительными объектами, или простой «Дуэт щитов».",
     ),
     "expert": Difficulty(
-        "expert", "Эксперт · дуэт щитов", "6+", 18, 90, 6, None,
-        "«Дуэт щитов»: Квестор (B) добывает маски взрывом в хранилище, затем обязательная "
-        "смена щита, и Магус (A) идёт к выходу из своей камеры. Или хранилище / куриный "
-        "залп с дополнительными объектами и полями.",
+        "expert", "Эксперт · цепь из трёх залов", "12+", 55, 150, 12, None,
+        "«Цепь» из трёх залов: в стартовой комнате ловушка порядка (бомба и рыба на опорах), "
+        "в правом зале куриный залп, а за ним — ещё одна ловушка порядка и внутренний сейф с "
+        "выходом. Или усиленный «Дуэт щитов».",
     ),
     "mixed": Difficulty(
-        "mixed", "Смешанный набор · этюды и головоломки", "микс", 1, 80, 1, None,
-        "В наборе чередуются этюды в один ход и все семьи головоломок: колодцы, побеги, "
-        "куриный залп, хранилища и дуэты щитов.",
+        "mixed", "Смешанный набор · этюды и головоломки", "микс", 1, 150, 1, None,
+        "В наборе чередуются этюды в один ход и все семьи головоломок: хранилища, куриный "
+        "залп, цепи и дуэты щитов.",
     ),
 }
 
@@ -149,10 +144,9 @@ _ACTION_TITLES: dict[str, str] = {
 
 FAMILY_TITLES: dict[str, str] = {
     "study": "Этюд",
-    "trap": "Колодец",
-    "escape": "Побег",
-    "chicken": "Куриный залп",
     "vault": "Хранилище",
+    "chicken": "Куриный залп",
+    "chain": "Цепь",
     "duo": "Дуэт щитов",
 }
 
@@ -163,14 +157,16 @@ _ADJECTIVES = (
     "Тихий", "Тёмный", "Забытый", "Сияющий", "Коварный", "Древний",
     "Хрустальный", "Полуночный", "Последний", "Тайный", "Гулкий", "Медный",
     "Ледяной", "Звёздный", "Изломанный", "Скрытый", "Отражённый", "Печальный",
+    "Обратный", "Упрямый",
 )
 _NOUNS = (
     "механизм", "предел", "чертог", "узел", "каскад", "контур", "замок",
     "ларец", "шкатулка", "рубеж", "порог", "разлом", "гребень", "лабиринт",
-    "приют", "обман", "отклик", "свод",
+    "приют", "обман", "отклик", "свод", "капкан", "довод",
 )
 
 _MAX_ATTEMPTS = 16
+_SUPPORTS = ("mask", "g", "doll")
 
 
 class GenerationError(RuntimeError):
@@ -256,12 +252,11 @@ def normalize_difficulty(difficulty: str | int) -> str:
 def analyze_solution(rows: Iterable[str], solution: Iterable[int]) -> ActionAnalysis:
     """Replay ``solution`` and extract substantive actions.
 
-    A direct push is an object movement that starts on the shield's new cell
-    (the shield steps into the object's old cell).  Objects moved only by
-    gravity (a fall, a chicken run, a blast chain) produce ``fall:*`` or
-    ``run:*`` tags instead.  Consecutive identical tags collapse into one
-    logical action; an object push split by an incidental field destruction
-    is merged back.  Plain walking adds no actions.
+    A direct push is an object movement starting on the shield's new cell (the
+    shield steps into the object's old cell).  Objects moved only by gravity
+    produce ``fall:*`` (fish, H-bomb) or ``run:*`` (chicken, V-bomb) tags.
+    Consecutive identical tags collapse into one action; a push split by an
+    incidental field destruction merges back.  Walking adds no actions.
     """
     st = GameState(rows)
     actions = tuple(int(a) for a in solution)
@@ -290,8 +285,6 @@ def analyze_solution(rows: Iterable[str], solution: Iterable[int]) -> ActionAnal
                         verb = "run" if icon in _LEFT_GRAVITY else "fall"
                         tag = f"{verb}:{ICON_TO_CHAR[icon]}"
                         moved[icon] = tag
-                    # Further motion of an already tagged object in the same
-                    # move is part of that push / fall / run.
             elif kind == "explode":
                 tag = "blast"
             elif kind == "field_destroyed":
@@ -351,8 +344,8 @@ def _place_a_niche(g: list[list[str]]) -> bool:
 
 def _put_a_pillar(g: list[list[str]], rng: random.Random, x0: int, y0: int, x1: int, y1: int,
                   avoid: set[tuple[int, int]]) -> bool:
-    """3x3 brick pillar with Magus inside, somewhere on free hall floor."""
-    for _ in range(160):
+    """3x3 brick pillar with Magus inside, somewhere on free floor."""
+    for _ in range(200):
         px = rng.randint(x0, x1 - 2)
         py = rng.randint(y0, y1 - 2)
         cells = [(px + dx, py + dy) for dx in range(3) for dy in range(3)]
@@ -371,9 +364,9 @@ def _place_mask_niche(g: list[list[str]], rng: random.Random, x0: int, y0: int,
     """Mask in a walled alcove with a doll sitting directly below it.
 
     The doll must be pushed sideways from an open neighbour; it slides away
-    and opens the alcove.  Returns the cells the gadget occupies, or None.
+    and opens the alcove.  Returns the occupied cells, or None.
     """
-    for _ in range(100):
+    for _ in range(120):
         mx = rng.randint(x0 + 2, x1 - 2)
         my = rng.randint(y0 + 2, y1 - 2)
         walls = [(mx - 1, my), (mx + 1, my), (mx, my - 1)]
@@ -395,7 +388,7 @@ def _add_bar_walls(g: list[list[str]], rng: random.Random, x0: int, y0: int, x1:
                    protected: set[tuple[int, int]], count: int) -> int:
     placed = 0
     for _ in range(count):
-        for _try in range(60):
+        for _try in range(80):
             horizontal = rng.random() < 0.5
             length = rng.randint(2, 3)
             x = rng.randint(x0 + 1, x1 - 1)
@@ -413,23 +406,65 @@ def _add_bar_walls(g: list[list[str]], rng: random.Random, x0: int, y0: int, x1:
     return placed
 
 
-def _scatter_objects(g: list[list[str]], rng: random.Random, x0: int, y0: int, x1: int, y1: int,
+def _add_doll_shrine(g: list[list[str]], rng: random.Random, x0: int, y0: int, x1: int, y1: int,
                      protected: set[tuple[int, int]], count: int,
                      avoid_x: int | None = None) -> int:
-    """Put decoy movable objects on free floor away from the critical column."""
+    """Decorative 3x3 brick shrine with an immovable doll inside.
+
+    The doll is walled in on all four sides, so it looks like a statue and
+    never multiplies the solver's state space (unlike a free-roaming doll).
+    """
+    placed = 0
+    for _ in range(count * 5):
+        if placed >= count:
+            break
+        for _try in range(120):
+            px = rng.randint(x0, x1 - 2)
+            py = rng.randint(y0, y1 - 2)
+            cells = [(px + dx, py + dy) for dx in range(3) for dy in range(3)]
+            if any(g[y][x] != "." or (x, y) in protected for x, y in cells):
+                continue
+            if avoid_x is not None and px <= avoid_x <= px + 2:
+                continue
+            for x, y in cells:
+                g[y][x] = "#"
+            g[py + 1][px + 1] = "d"
+            protected.update(cells)
+            placed += 1
+            break
+    return placed
+
+
+def _place_extra_fields(g: list[list[str]], rng: random.Random, x0: int, y0: int,
+                        x1: int, y1: int, protected: set[tuple[int, int]], count: int,
+                        avoid: Iterable[tuple[int, int]] = ()) -> int:
+    bad = set(avoid)
     placed = 0
     for _ in range(count):
-        for _try in range(100):
-            x = rng.randint(x0, x1)
-            y = rng.randint(y0, y1)
-            if g[y][x] != "." or (x, y) in protected:
+        for _try in range(80):
+            x = rng.randint(x0 + 1, x1 - 1)
+            y = rng.randint(y0 + 1, y1 - 1)
+            if g[y][x] != "." or (x, y) in protected or (x, y) in bad:
                 continue
-            if avoid_x is not None and abs(x - avoid_x) <= 3:
-                continue
-            g[y][x] = rng.choice(["d", "c"])
+            g[y][x] = rng.choice(["g", "w"])
             protected.add((x, y))
             placed += 1
             break
+    return placed
+
+
+def _place_open_masks(g: list[list[str]], rng: random.Random, cells: Iterable[tuple[int, int]],
+                      protected: set[tuple[int, int]], count: int) -> int:
+    cands = [(x, y) for x, y in cells
+             if 0 <= x < W and 0 <= y < H and g[y][x] == "." and (x, y) not in protected]
+    rng.shuffle(cands)
+    placed = 0
+    for x, y in cands:
+        if placed >= count:
+            break
+        g[y][x] = "m"
+        protected.add((x, y))
+        placed += 1
     return placed
 
 
@@ -446,12 +481,13 @@ def _finish(rows: tuple[str, ...], *, family: str, difficulty: str, diff: Diffic
             title: str | None, seed: int, attempts: int,
             required: Iterable[str] = (),
             required_any: Iterable[Iterable[str]] = (),
+            min_tokens: dict[str, int] | None = None,
             require_swap: bool = False, forbid_swap: bool = False,
-            max_states: int = 60000, max_depth: int = 120) -> GeneratedLevel:
-    """Validate, BFS-verify and package a constructed map."""
-    v = validate_rows(rows)
+            max_states: int = 120000, max_depth: int = 220) -> GeneratedLevel:
+    """Validate (including world support rules), BFS-verify and package a map."""
+    v = validate_rows(rows, check_gravity=True)
     if not v.ok:
-        raise GenerationError(f"{family}: invalid map: {v.errors}")
+        raise GenerationError(f"{family}: invalid map: {v.errors[:3]}")
     if require_swap and forbid_swap:
         raise GenerationError("internal: swap requirements conflict")
     res = solve(rows, max_states=max_states, max_depth=max_depth)
@@ -464,14 +500,20 @@ def _finish(rows: tuple[str, ...], *, family: str, difficulty: str, diff: Diffic
     if not (diff.lo <= res.min_moves <= diff.hi):
         raise GenerationError(f"{family}: {res.min_moves} moves outside {diff.lo}..{diff.hi}")
     analysis = analyze_solution(rows, res.solution)
-    tokens = set(analysis.actions)
+    tokens = list(analysis.actions)
+    token_set = set(tokens)
     for token in required:
-        if token not in tokens:
+        if token not in token_set:
             raise GenerationError(f"{family}: optimal solution lacks required action {token}")
     for alternatives in required_any:
         opts = tuple(alternatives)
-        if not any(t in tokens for t in opts):
+        if not any(t in token_set for t in opts):
             raise GenerationError(f"{family}: optimal solution lacks any of {opts}")
+    for token, minimum in (min_tokens or {}).items():
+        if tokens.count(token) < minimum:
+            raise GenerationError(
+                f"{family}: optimal solution has {tokens.count(token)} {token!r}, need {minimum}"
+            )
     if require_swap and SWAP not in res.solution:
         raise GenerationError(f"{family}: optimal solution does not swap shields")
     if forbid_swap and SWAP in res.solution:
@@ -543,391 +585,536 @@ def _build_study(rng: random.Random, difficulty: str, diff: Difficulty,
 
 
 # ---------------------------------------------------------------------------
-# Family "trap": sealed room + ceiling field/fish chimney (lvl-9 style)
+# Family "vault" (also builds "duo"): open hall + sealed vault block
 # ---------------------------------------------------------------------------
-def _build_trap(rng: random.Random, difficulty: str, diff: Difficulty,
-                title: str | None, seed: int, attempts: int, *, rich: bool) -> GeneratedLevel:
+def _build_vault(rng: random.Random, difficulty: str, diff: Difficulty,
+                 title: str | None, seed: int, attempts: int, *,
+                 ordered: bool, rich: bool, duo: bool = False) -> GeneratedLevel:
     g = _blank()
-    rw = rng.randint(12, 17) if rich else rng.randint(11, 16)
-    rh = rng.randint(8, 11)
-    rx0 = rng.randint(4, 29 - rw)
-    ry0 = rng.randint(10, 29 - rh)
-    rx1, ry1 = rx0 + rw - 1, ry0 + rh - 1
-    _fill(g, rx0, ry0, rx1, ry1)
-    mx = rx0 + rng.randint(2, rw - 3)
-    field_left = rng.random() < 0.5
-    fx, ox = (mx, mx + 1) if field_left else (mx + 1, mx)
-    cy = ry0 - 1
-    g[cy][fx] = "g"
-    g[cy][ox] = "s"
-    limit = (fx - 2) if field_left else (29 - fx)
-    clen = rng.randint(3, max(3, min(6, limit)))
-    xa, xb = (fx - clen, fx) if field_left else (fx, fx + clen)
-    _fill(g, xa, cy - 2, xb, cy - 1)
-    g[cy - 1][ox] = "#"
-    g[cy - 2][xb if field_left else xa] = "G"
-    g[ry0][ox] = "g"                       # field directly under the fish
-    protected: set[tuple[int, int]] = {(fx, cy), (ox, cy), (fx, cy - 1), (fx, cy - 2), (ox, ry0)}
-    for x in range(rx0, rx1 + 1):
-        protected.add((x, ry0))            # keep the top row clear for the side pass
-    for x in range(xa, xb + 1):
-        protected.add((x, cy - 2))
-        protected.add((x, cy - 1))
-
-    want_niches = 1 if rich else 0
-    masks = rng.randint(2, 3) if rich else rng.randint(1, 2)
-    extra_fields = rng.randint(0, 1)
-    wall_bars = rng.randint(1, 2) if rich else rng.randint(0, 1)
-
-    niches = 0
-    for _ in range(want_niches):
-        res_cells = _place_mask_niche(g, rng, rx0, ry0, rx1, ry1, protected)
-        if res_cells is None:
-            raise _AttemptFailed
-        protected |= res_cells
-        niches += 1
-
-    bx, by = rx0 + rng.randint(0, rw - 1), ry1 - rng.randint(0, min(1, rh - 1))
-    if g[by][bx] != ".":
-        raise _AttemptFailed
-    g[by][bx] = "B"
-    protected.add((bx, by))
-    _add_bar_walls(g, rng, rx0, ry0, rx1, ry1, protected, wall_bars)
-
-    free = [(x, y) for y in range(ry0 + 1, ry1 + 1) for x in range(rx0, rx1 + 1)
-            if g[y][x] == "." and (x, y) not in protected]
-    rng.shuffle(free)
-    if len(free) < masks + extra_fields:
-        raise _AttemptFailed
-    for x, y in free[:masks]:
-        g[y][x] = "m"
-        protected.add((x, y))
-    for x, y in free[masks:masks + extra_fields]:
-        g[y][x] = rng.choice(["g", "w"])
-        protected.add((x, y))
-    if not _place_a_niche(g):
-        raise _AttemptFailed
-    rows = _rows(g)
-    required = ["fall:s", "field", "mask", "exit"]
-    if niches:
-        required.append("push:d")
-    return _finish(rows, family="trap", difficulty=difficulty, diff=diff, title=title,
-                   seed=seed, attempts=attempts, required=required,
-                   forbid_swap=True, max_states=60000, max_depth=110)
-
-
-# ---------------------------------------------------------------------------
-# Family "escape": locked room, blast a wall to get out and expose a mask
-# ---------------------------------------------------------------------------
-def _build_escape(rng: random.Random, difficulty: str, diff: Difficulty,
-                  title: str | None, seed: int, attempts: int, *, rich: bool) -> GeneratedLevel:
-    g = _blank()
-    rw = rng.randint(13, 18)
-    rh = rng.randint(11, 14)
-    corridor_len = rng.randint(3, 6)
-    right = rng.random() < 0.5
-    if right:
-        rx0 = rng.randint(3, 30 - rw - corridor_len)
+    if duo:
+        hw = rng.randint(15, 18)
+        hh = rng.randint(11, 14)
+        k = 2
+        want_niche = False
+        bars = 0
+        decoys = 0
+        fields = 0
+        support_options = ("g",) if ordered else ("mask", "g", "doll")
+        mask_limit = 3
     else:
-        rx0 = rng.randint(2 + corridor_len, 30 - rw)
-    ry0 = rng.randint(7, 28 - rh)
-    rx1, ry1 = rx0 + rw - 1, ry0 + rh - 1
-    _fill(g, rx0, ry0, rx1, ry1)
-    y = ry1 - rng.randint(2, 3)
-    max_gap = y - ry0 - 1
-    if max_gap < 5:
-        raise _AttemptFailed
-    bomb_gap = rng.randint(3, min(4, max_gap - 2))
-    fish_gap = bomb_gap + rng.randint(2, min(3, max_gap - bomb_gap))
-
-    sign = 1 if right else -1
-    if right:
-        bx = rx1
-        cx0, cx1 = rx1 + 2, rx1 + 1 + corridor_len
-    else:
-        bx = rx0
-        cx0, cx1 = rx0 - 1 - corridor_len, rx0 - 2
-    mx = bx - 2 * sign                 # hidden cavity with a mask
-    wallx = bx - sign                  # wall cell between cavity and bomb
-    b0 = y - bomb_gap
-    f0 = y - fish_gap
-    inward = -sign                       # offsets move the object one cell into the room
-    offs = [0, 0, 0, inward, inward]
-    if not (rx0 + 1 <= bx + 2 * inward <= rx1 - 1):
-        offs = [0]
-    b_off = rng.choice(offs)
-    f_off = rng.choice(offs)
-    g[y + 1][bx] = "#"                 # pedestal
-    g[y][mx] = "m"
-    for wx, wy in ((mx - sign, y), (mx, y - 1), (mx, y + 1), (wallx, y)):
-        g[wy][wx] = "#"
-    g[b0][bx + b_off] = "b"
-    g[f0][bx + f_off] = "s"
-    _fill(g, cx0, y, cx1, y)
-    g[y][cx1 if right else cx0] = "G"
-
-    protected: set[tuple[int, int]] = {(bx, yy) for yy in range(f0, ry1 + 1)}
-    protected |= {(bx + b_off, b0), (bx + 2 * b_off, b0),
-                  (bx + f_off, f0), (bx + 2 * f_off, f0)}
-    protected |= {(mx, y), (wallx, y), (bx, y + 1), (bx, y - 1),
-                  (mx - sign, y), (mx, y - 1), (mx, y + 1)}
-    for x in range(min(cx0, cx1), max(cx0, cx1) + 1):
-        protected.add((x, y))
-
-    cands = [(x, yy) for yy in range(ry0, ry1 + 1) for x in range(rx0, rx1 + 1)
-             if g[yy][x] == "." and (x, yy) not in protected and abs(x - bx) >= 2]
-    if not cands:
-        raise _AttemptFailed
-    px, py = rng.choice(cands)
-    g[py][px] = "B"
-    protected.add((px, py))
-
-    want_niches = 1 if rich else 0
-    masks = rng.randint(1, 2) if rich else 1
-    extra_fields = rng.randint(0, 1)
-    wall_bars = rng.randint(1, 2) if rich else rng.randint(0, 1)
-    niches = 0
-    for _ in range(want_niches):
-        res_cells = _place_mask_niche(g, rng, rx0, ry0, rx1, ry1, protected)
-        if res_cells is None:
-            raise _AttemptFailed
-        protected |= res_cells
-        niches += 1
-    _add_bar_walls(g, rng, rx0, ry0, rx1, ry1, protected, wall_bars)
-
-    free = [(x, yy) for yy in range(ry0, ry1 + 1) for x in range(rx0, rx1 + 1)
-            if g[yy][x] == "." and (x, yy) not in protected]
-    rng.shuffle(free)
-    if len(free) < masks + extra_fields:
-        raise _AttemptFailed
-    for x, yy in free[:masks]:
-        g[yy][x] = "m"
-        protected.add((x, yy))
-    for x, yy in free[masks:masks + extra_fields]:
-        g[yy][x] = rng.choice(["g", "w"])
-        protected.add((x, yy))
-    if not _place_a_niche(g):
-        raise _AttemptFailed
-    rows = _rows(g)
-    required = ["blast", "mask", "exit"]
-    if niches:
-        required.append("push:d")
-    return _finish(rows, family="escape", difficulty=difficulty, diff=diff, title=title,
-                   seed=seed, attempts=attempts, required=required,
-                   required_any=(("fall:b", "push:b"), ("fall:s", "push:s")),
-                   forbid_swap=True, max_states=60000, max_depth=120)
-
-
-# ---------------------------------------------------------------------------
-# Family "chicken": a chicken runs left into the bomb next to a sealed vault
-# ---------------------------------------------------------------------------
-def _build_chicken(rng: random.Random, difficulty: str, diff: Difficulty,
-                   title: str | None, seed: int, attempts: int, *, decorated: bool) -> GeneratedLevel:
-    g = _blank()
-    hw = rng.randint(20, 25)
-    hh = rng.randint(15, 19)
+        hw = rng.randint(16, 22) if (rich or ordered) else rng.randint(14, 19)
+        hh = rng.randint(12, 17) if (rich or ordered) else rng.randint(11, 15)
+        k = rng.randint(2, 3)
+        want_niche = rich and rng.random() < 0.65
+        bars = rng.randint(1, 2) if rich else rng.randint(0, 1)
+        decoys = 1 if rich else rng.randint(0, 1)
+        fields = rng.randint(0, 2) if rich else rng.randint(0, 1)
+        if ordered:
+            support_options = ("mask", "g")
+        else:
+            support_options = ("mask", "mask", "g", "doll")
+        # Keep the number of masks moderate: each extra mask multiplies BFS states.
+        mask_limit = 4 if (rich and not ordered) else 3
     hx0 = 1 + rng.randint(0, 30 - hw)
     hy0 = 1 + rng.randint(0, 30 - hh)
     hx1, hy1 = hx0 + hw - 1, hy0 + hh - 1
     _fill(g, hx0, hy0, hx1, hy1)
-    k = rng.randint(2, 3)
-    vx = hx1 - 6
+
+    vault_left = rng.random() < 0.5
+    sign = 1 if vault_left else -1
+    vx = hx0 + 3 if vault_left else hx1 - 3
     vy = hy1 - k - 1
-    if vx - 1 < hx0 + 3:
+    if not (hx0 + 1 <= vx - 1 and vx + 1 <= hx1 - 1 and hy0 + 1 <= vy - 1 and vy + k <= hy1 - 1):
+        raise _AttemptFailed
+    for yy in range(vy - 1, vy + k + 1):
+        for xx in range(vx - 1, vx + 2):
+            g[yy][xx] = "#"
+    for j in range(k):
+        g[vy + j][vx] = "m" if (duo or j < k - 1) else "G"
+    tx = vx + 2 * sign
+    if not (hx0 + 1 <= tx <= hx1 - 1):
+        raise _AttemptFailed
+    g[vy + 1][tx] = "#"                  # pedestal beside the vault wall
+
+    protected: set[tuple[int, int]] = set()
+    for yy in range(vy - 2, vy + k + 2):
+        for xx in range(vx - 2, vx + 3):
+            protected.add((xx, yy))
+    protected.add((tx, vy + 1))
+    protected.add((tx, vy))
+
+    def place(kind: str, x: int, y: int) -> None:
+        g[y][x] = {"mask": "m", "g": "g", "doll": "d"}[kind]
+
+    required_any: list[tuple[str, ...]] = []
+    if ordered:
+        b0 = vy - 3
+        b_sup = b0 + 1
+        f0 = b0 - 4
+        f_sup = f0 + 1
+        if f0 < hy0 + 1 or b_sup > vy - 2:
+            raise _AttemptFailed
+        sb = rng.choice(support_options)
+        sf = rng.choice(support_options)
+        base_masks = k if duo else k - 1
+        while base_masks + (sb == "mask") + (sf == "mask") > mask_limit:
+            if sf == "mask":
+                sf = "g"
+            elif sb == "mask":
+                sb = "g"
+            else:
+                raise _AttemptFailed
+        place(sb, tx, b_sup)
+        g[b0][tx] = "b"
+        place(sf, tx, f_sup)
+        g[f0][tx] = "s"
+        protected.update((tx, yy) for yy in range(f0 - 1, vy + 1))
+        for yy in range(f_sup + 2, b0):
+            g[yy][tx] = "."
+        for yy in range(b_sup + 2, vy):
+            g[yy][tx] = "."
+        for srow in (f_sup, b_sup):
+            protected.add((tx - 1, srow))
+            protected.add((tx + 1, srow))
+        required_any = [("fall:b", "push:b"), ("fall:s", "push:s")]
+    else:
+        f0 = vy - rng.randint(4, 5)
+        f_sup = f0 + 1
+        if f0 < hy0 + 1 or f_sup > vy - 2:
+            raise _AttemptFailed
+        sf = rng.choice(support_options)
+        if duo and (k + (sf == "mask")) > mask_limit:
+            sf = "g"
+        g[vy][tx] = "b"
+        place(sf, tx, f_sup)
+        g[f0][tx] = "s"
+        protected.update((tx, yy) for yy in range(f0 - 1, vy + 1))
+        for yy in range(f_sup + 2, vy):
+            g[yy][tx] = "."
+        protected.add((tx - 1, f_sup))
+        protected.add((tx + 1, f_sup))
+        required_any = [("fall:s", "push:s")]
+    # keep floor corridor next to the supports open (walking beside them)
+    for yy in range(hy0, vy + 1):
+        protected.add((tx - 1, yy))
+
+    if duo:
+        # Sealed 3x2 chamber in the top corner opposite the vault.
+        cx0 = hx0 if vault_left else hx1 - 2
+        cy0 = hy0
+        cx1, cy1 = cx0 + 2, cy0 + 1
+        ring_cells = {(xx, yy) for yy in range(cy0 - 1, cy1 + 2)
+                      for xx in range(cx0 - 1, cx1 + 2)}
+        if ring_cells & protected:
+            raise _AttemptFailed
+        if any(g[yy][xx] != "." for yy in range(cy0, cy1 + 1) for xx in range(cx0, cx1 + 1)):
+            raise _AttemptFailed
+        _fill(g, cx0, cy0, cx1, cy1)
+        for xx in range(cx0 - 1, cx1 + 1):
+            g[cy1 + 1][xx] = "#"
+        side = cx1 + 1 if vault_left else cx0 - 1
+        for yy in range(cy0 - 1, cy1 + 2):
+            g[yy][side] = "#"
+        g[cy0][cx1 if vault_left else cx0] = "A"
+        g[cy1][cx0 if vault_left else cx1] = "G"
+        protected |= ring_cells
+    else:
+        if not _put_a_pillar(g, rng, hx0, hy0, hx1, hy1, protected):
+            raise _AttemptFailed
+
+    niches = 0
+    masks_now = sum(row.count("m") for row in g)
+    if want_niche and masks_now < mask_limit:
+        placed_cells = _place_mask_niche(g, rng, hx0, hy0, hx1, hy1, protected)
+        if placed_cells is None:
+            raise _AttemptFailed
+        protected |= placed_cells
+        niches = 1
+        masks_now += 1
+    _add_bar_walls(g, rng, hx0, hy0, hx1, hy1, protected, bars)
+
+    mech_cells = {(x, y) for y in range(max(hy0, vy - 10), min(hy1, vy + 2) + 1)
+                  for x in range(max(hx0, tx - 9), min(hx1, tx + 9) + 1)}
+    room = max(0, mask_limit - masks_now)
+    extra_masks = rng.randint(0, min(2, room)) if rich else 0
+    placed = _place_open_masks(g, rng, mech_cells, protected, extra_masks)
+    if placed != extra_masks:
+        raise _AttemptFailed
+    if fields:
+        _place_extra_fields(g, rng, hx0, hy0, hx1, hy1, protected, fields)
+    if decoys:
+        _add_doll_shrine(g, rng, hx0, hy0, hx1, hy1, protected, decoys, avoid_x=tx)
+
+    cands = [(x, yy) for yy in range(hy0, hy1 + 1) for x in range(hx0, hx1 + 1)
+             if g[yy][x] == "." and (x, yy) not in protected and abs(x - tx) >= 3]
+    if not cands:
+        raise _AttemptFailed
+    far = sorted(cands, key=lambda p: abs(p[0] - tx) + abs(p[1] - vy), reverse=True)
+    px, py = rng.choice(far[:max(1, len(far) // 3)])
+    g[py][px] = "B"
+
+    rows = _rows(g)
+    required = ["blast", "mask", "exit"]
+    if niches:
+        required.append("push:d")
+    if duo:
+        required.append("swap")
+    family = "duo" if duo else "vault"
+    return _finish(rows, family=family, difficulty=difficulty, diff=diff, title=title,
+                   seed=seed, attempts=attempts, required=required,
+                   required_any=required_any, require_swap=duo, forbid_swap=not duo,
+                   max_states=150000 if duo else 90000,
+                   max_depth=220 if duo else 170)
+
+
+# ---------------------------------------------------------------------------
+# Family "chicken": launched chicken runs left through H-fields into a bomb
+# ---------------------------------------------------------------------------
+def _build_chicken(rng: random.Random, difficulty: str, diff: Difficulty,
+                   title: str | None, seed: int, attempts: int, *, rich: bool) -> GeneratedLevel:
+    g = _blank()
+    hw = rng.randint(19, 24) if rich else rng.randint(17, 22)
+    hh = rng.randint(14, 18) if rich else rng.randint(12, 16)
+    hx0 = 1 + rng.randint(0, 30 - hw)
+    hy0 = 1 + rng.randint(0, 30 - hh)
+    hx1, hy1 = hx0 + hw - 1, hy0 + hh - 1
+    _fill(g, hx0, hy0, hx1, hy1)
+
+    k = rng.randint(2, 3)
+    vx = hx0 + rng.randint(4, hw - 9)
+    vy = hy1 - k - 1
+    if not (hx0 + 2 <= vx - 1 and vx + 1 <= hx1 - 3 and hy0 + 1 <= vy - 1 and vy + k <= hy1 - 1):
         raise _AttemptFailed
     for yy in range(vy - 1, vy + k + 1):
         for xx in range(vx - 1, vx + 2):
             g[yy][xx] = "#"
     for j in range(k):
         g[vy + j][vx] = "m" if j < k - 1 else "G"
-    bx = vx + 2
-    cx = bx + rng.randint(2, 3)
-    if cx > hx1 - 1:
+    bx = vx + 2                           # H-bomb next to the right vault wall
+    if bx + 4 > hx1 - 1:
+        raise _AttemptFailed
+    g[vy][bx] = "b"
+    g[vy + 1][bx] = "#"                   # firm support for the H-bomb
+    cx = bx + rng.randint(2, 4)
+    cs = cx - 1                           # firm support on the chicken's left
+    if cs < hx0 or cx > hx1 - 1:
         raise _AttemptFailed
     above = rng.random() < 0.5
+    if above and vy - 2 < hy0 + 1:
+        above = False
     cy = vy - 1 if above else vy + 1
     sy = cy - 1 if above else cy + 1
     if not (hy0 <= sy <= hy1 and hy0 <= cy <= hy1):
         raise _AttemptFailed
-    path = [(x, vy) for x in range(bx + 1, cx + 1)]
-    for x, yy in path:
-        g[yy][x] = "."
-    g[cy][cx] = "c"
-    protected: set[tuple[int, int]] = {*path, (bx, vy), (cx, cy), (cx, sy),
-                                       (bx - 1, vy), (bx, vy - 1), (bx, vy + 1),
-                                       (bx + 1, vy - 1), (bx + 1, vy + 1)}
-    g[vy][vx + 1] = "#"                # opening wall stays solid until the blast
-    g[vy][bx] = "b"
-    path_fields = rng.randint(1, 2) if decorated else 1
-    field_positions = list(path[1:-1])
-    rng.shuffle(field_positions)
-    if len(field_positions) < path_fields:
-        raise _AttemptFailed
-    for x, yy in field_positions[:path_fields]:
-        g[yy][x] = "g"
-    for x, yy in field_positions[path_fields:]:
-        g[yy][x] = "."
 
-    cands = [(x, yy) for yy in range(hy0, hy1 + 1) for x in range(hx0, hx1 + 1)
-             if g[yy][x] == "." and (x, yy) not in protected]
-    if not cands:
-        raise _AttemptFailed
-    px, py = rng.choice(cands)
-    g[py][px] = "B"
-    protected.add((px, py))
+    protected: set[tuple[int, int]] = set()
+    for yy in range(vy - 2, vy + k + 2):
+        for xx in range(vx - 2, vx + 3):
+            protected.add((xx, yy))
+    protected |= {(bx, vy), (bx, vy + 1), (bx + 1, vy)}
+    lane = [(x, vy) for x in range(bx + 1, cx)]
+    protected |= set(lane)
+    protected |= {(cx, cy), (cx, sy), (cx, vy), (cs, cy)}
+    g[cy][cx] = "c"                      # the chicken leaning on its support
+
+    # Chicken rests against a firm support on its left.
+    mask_count = k - 1
+    support_choices = ["wall", "wall", "w"]
+    if mask_count < 4:
+        support_choices.append("mask")
+    support_kind = rng.choice(support_choices)
+    if support_kind == "wall":
+        g[cy][cs] = "#"
+        extra_y = cy - 1 if above else cy + 1
+        if hy0 <= extra_y <= hy1 and g[extra_y][cs] == "." and (cs, extra_y) not in protected:
+            g[extra_y][cs] = "#"
+            protected.add((cs, extra_y))
+    elif support_kind == "mask":
+        g[cy][cs] = "m"
+        mask_count += 1
+    elif support_kind == "doll":
+        g[cy][cs] = "d"
+    else:
+        g[cy][cs] = "w"
+
+    # H-fields on the lane are smashed by the running chicken; optionally a
+    # mask lies on the lane and must be collected before launching.
+    path_fields = rng.randint(1, min(3, len(lane))) if rich else 1
+    lane_cells = list(lane)
+    rng.shuffle(lane_cells)
+    lane_mask = (len(lane_cells) > path_fields and mask_count < 4
+                 and rng.random() < (0.75 if rich else 0.35))
+    for x, yy in lane_cells[:path_fields]:
+        g[yy][x] = "g"
+    if lane_mask:
+        mx, my = lane_cells[path_fields]
+        g[my][mx] = "m"
+        mask_count += 1
+
     if not _put_a_pillar(g, rng, hx0, hy0, hx1, hy1, protected):
         raise _AttemptFailed
-    wall_bars = rng.randint(1, 2) if decorated else rng.randint(0, 1)
-    _add_bar_walls(g, rng, hx0, hy0, hx1, hy1, protected, wall_bars)
-    if decorated:
-        _scatter_objects(g, rng, hx0, hy0, hx1, hy1, protected, 1, avoid_x=bx)
-    cands = [(x, yy) for yy in range(max(hy0, vy - 8), min(hy1, vy + 4) + 1)
-             for x in range(hx0, hx1 + 1)
-             if g[yy][x] == "." and (x, yy) not in protected]
-    rng.shuffle(cands)
-    if not cands:
-        raise _AttemptFailed
-    mx, my = cands[0]
-    g[my][mx] = "m"
-    rows = _rows(g)
-    required = ["push:c", "blast", "mask", "exit"]
-    if path_fields:
-        required.append("field")
-    return _finish(rows, family="chicken", difficulty=difficulty, diff=diff, title=title,
-                   seed=seed, attempts=attempts, required=required,
-                   forbid_swap=True, max_states=40000, max_depth=120)
-
-
-# ---------------------------------------------------------------------------
-# Families "vault" and "duo": open hall with a sealed vault, bomb and fish
-# ---------------------------------------------------------------------------
-def _build_vault(rng: random.Random, difficulty: str, diff: Difficulty,
-                 title: str | None, seed: int, attempts: int, *,
-                 duo: bool, decorated: bool) -> GeneratedLevel:
-    g = _blank()
-    if duo:
-        hw = rng.randint(15, 18)
-        hh = rng.randint(11, 14)
-        k = 2
-        open_masks = 0
-        extra_fields = 0
-        wall_bars = 0
-        decoys = 0
-    else:
-        hw = rng.randint(17, 23)
-        hh = rng.randint(13, 18)
-        k = rng.randint(2, 3)
-        open_masks = 1
-        extra_fields = rng.randint(0, 1) if decorated else 0
-        wall_bars = rng.randint(1, 2) if decorated else rng.randint(0, 1)
-        decoys = 1 if decorated else rng.randint(0, 1)
-    hx0 = 1 + rng.randint(0, 30 - hw)
-    hy0 = 1 + rng.randint(0, 30 - hh)
-    hx1, hy1 = hx0 + hw - 1, hy0 + hh - 1
-    _fill(g, hx0, hy0, hx1, hy1)
-    right_vault = rng.random() < 0.5
-    vx = hx0 + 3 if right_vault else hx1 - 3
-    vy = hy1 - k - 1
-    for yy in range(vy - 1, vy + k + 1):
-        for xx in range(vx - 1, vx + 2):
-            g[yy][xx] = "#"
-    for j in range(k):
-        g[vy + j][vx] = "m" if (duo or j < k - 1) else "G"
-    sign = 1 if right_vault else -1
-    tx = vx + 2 * sign
-    if not (hx0 <= tx <= hx1):
-        raise _AttemptFailed
-    g[vy + 1][tx] = "#"                # pedestal
-    b0 = vy - rng.randint(3, 4)
-    f0 = b0 - rng.randint(2, 3)
-    if f0 <= hy0 + 1:
-        raise _AttemptFailed
-    # Bomb and fish hang either straight above the target column or one
-    # column aside, where they must first be pushed sideways into the column.
-    def pick_offset() -> int:
-        for _ in range(20):
-            off = rng.choice([0, 0, 0, 1, -1, 1, -1])
-            if off == 0:
-                return 0
-            if hx0 + 1 <= tx + 2 * off <= hx1 - 1:
-                return off
-        return 0
-
-    b_off = pick_offset()
-    f_off = pick_offset()
-    g[b0][tx + b_off] = "b"
-    g[f0][tx + f_off] = "s"
-    protected: set[tuple[int, int]] = {(tx, yy) for yy in range(f0, vy + 2)}
-    protected |= {(tx + b_off, b0), (tx + 2 * b_off, b0),
-                  (tx + f_off, f0), (tx + 2 * f_off, f0)}
-    protected |= {(xx, yy) for yy in range(vy - 2, vy + k + 1)
-                  for xx in range(vx - 2, vx + 3)}
-
-    if duo:
-        # Sealed 3x2 chamber in the top corner diagonally opposite the vault.
-        cw, ch = 3, 2
-        cx0 = hx0 if not right_vault else hx1 - cw + 1
-        cy0 = hy0
-        cx1, cy1 = cx0 + cw - 1, cy0 + ch - 1
-        if {(cx0, cy0), (cx1, cy1)} & protected:
+    want_niche = rich and rng.random() < 0.6 and mask_count < 4
+    niches = 0
+    if want_niche:
+        placed_cells = _place_mask_niche(g, rng, hx0, hy0, hx1, hy1, protected)
+        if placed_cells is None:
             raise _AttemptFailed
-        _fill(g, cx0, cy0, cx1, cy1)
-        for xx in range(cx0 - 1, cx1 + 1):
-            g[cy1 + 1][xx] = "#"
-        side = cx1 + 1 if not right_vault else cx0 - 1
-        for yy in range(cy0 - 1, cy1 + 2):
-            g[yy][side] = "#"
-        g[cy0][cx0 if not right_vault else cx1] = "A"
-        g[cy1][cx1 if not right_vault else cx0] = "G"
-        for xx in range(cx0 - 1, cx1 + 2):
-            for yy in range(cy0 - 1, cy1 + 2):
-                protected.add((xx, yy))
-    else:
-        if not _put_a_pillar(g, rng, hx0, hy0, hx1, hy1, protected):
-            raise _AttemptFailed
+        protected |= placed_cells
+        niches = 1
+        mask_count += 1
+    bars = rng.randint(1, 2) if rich else rng.randint(0, 1)
+    _add_bar_walls(g, rng, hx0, hy0, hx1, hy1, protected, bars)
+    extra_masks = rng.randint(0, min(1, max(0, 4 - mask_count))) if rich else 0
+    mech_cells = {(x, y) for y in range(max(hy0, vy - 9), min(hy1, vy + 5) + 1)
+                  for x in range(hx0, hx1 + 1)}
+    if _place_open_masks(g, rng, mech_cells, protected, extra_masks) != extra_masks:
+        raise _AttemptFailed
+    if rich and rng.random() < 0.6:
+        _place_extra_fields(g, rng, hx0, hy0, hx1, hy1, protected, 1)
+    _add_doll_shrine(g, rng, hx0, hy0, hx1, hy1, protected, 2 if rich else 1, avoid_x=bx)
 
     cands = [(x, yy) for yy in range(hy0, hy1 + 1) for x in range(hx0, hx1 + 1)
-             if g[yy][x] == "." and (x, yy) not in protected]
+             if g[yy][x] == "." and (x, yy) not in protected and abs(x - bx) >= 3]
     if not cands:
         raise _AttemptFailed
-    px, py = rng.choice(cands)
+    far = sorted(cands, key=lambda p: abs(p[0] - bx) + abs(p[1] - vy), reverse=True)
+    px, py = rng.choice(far[:max(1, len(far) // 3)])
     g[py][px] = "B"
-    protected.add((px, py))
-    _add_bar_walls(g, rng, hx0, hy0, hx1, hy1, protected, wall_bars)
 
-    if open_masks:
-        cands = [(x, yy) for yy in range(max(hy0, vy - 10), min(hy1, vy + 2) + 1)
-                 for x in range(max(hx0, tx - 8), min(hx1, tx + 8) + 1)
-                 if g[yy][x] == "." and (x, yy) not in protected]
-        rng.shuffle(cands)
-        if len(cands) < open_masks:
-            raise _AttemptFailed
-        for x, yy in cands[:open_masks]:
-            g[yy][x] = "m"
-            protected.add((x, yy))
-    if extra_fields:
-        cands = [(x, yy) for yy in range(max(hy0, vy - 9), min(hy1, vy + 1) + 1)
-                 for x in range(hx0, hx1 + 1)
-                 if g[yy][x] == "." and (x, yy) not in protected]
-        rng.shuffle(cands)
-        for x, yy in cands[:extra_fields]:
-            g[yy][x] = rng.choice(["g", "w"])
-            protected.add((x, yy))
-    if decoys:
-        _scatter_objects(g, rng, hx0, hy0, hx1, hy1, protected, decoys, avoid_x=tx)
     rows = _rows(g)
-    required = ["blast", "mask", "exit"]
-    if duo:
-        required.append("swap")
-    return _finish(rows, family="duo" if duo else "vault", difficulty=difficulty, diff=diff,
-                   title=title, seed=seed, attempts=attempts, required=required,
-                   required_any=(("fall:b", "push:b"), ("fall:s", "push:s")),
-                   require_swap=duo, forbid_swap=not duo,
-                   max_states=80000 if duo else 60000, max_depth=120)
+    required = ["push:c", "field", "blast", "mask", "exit"]
+    if niches:
+        required.append("push:d")
+    return _finish(rows, family="chicken", difficulty=difficulty, diff=diff, title=title,
+                   seed=seed, attempts=attempts, required=required, forbid_swap=True,
+                   max_states=90000, max_depth=190)
 
 
 # ---------------------------------------------------------------------------
-# Difficulty -> family builder selection
+# Family "chain": reverse-planned snake of 2 or 3 chambers
+# ---------------------------------------------------------------------------
+def _chain_ordered_mechanism(g: list[list[str]], rng: random.Random, tx: int, target_y: int,
+                             top_y: int, protected: set[tuple[int, int]],
+                             mask_slots: int) -> int:
+    """Place an ordered bomb/fish drop on column ``tx`` ending at ``target_y``.
+
+    Bomb hangs on a removable support above the target cell and the fish hangs
+    on its own support above the bomb.  Wrong order (fish first) is a dead end
+    because the blast happens too high.  At most ``mask_slots`` supports become
+    masks (other supports are H-fields, keeping the BFS state space small).
+    Returns how many mask supports were used.
+    """
+    b0 = target_y - 3
+    b_sup = b0 + 1
+    f0 = target_y - 7
+    f_sup = f0 + 1
+    if f0 < top_y or b_sup > target_y - 2:
+        raise _AttemptFailed
+    used = 0
+
+    def choose(kind: str) -> str:
+        nonlocal used
+        if kind == "mask" and used >= mask_slots:
+            return "g"
+        if kind == "mask":
+            used += 1
+        return kind
+
+    sb = choose(rng.choice(("mask", "g")))
+    sf = choose(rng.choice(("mask", "g")))
+    g[target_y][tx] = "."                 # empty target for the falling bomb
+    g[target_y + 1][tx] = "#"             # pedestal
+    g[b0][tx] = "b"
+    g[b_sup][tx] = {"mask": "m", "g": "g"}[sb]
+    g[f0][tx] = "s"
+    g[f_sup][tx] = {"mask": "m", "g": "g"}[sf]
+    for yy in range(f_sup + 2, b0):
+        g[yy][tx] = "."
+    for yy in range(b_sup + 2, target_y):
+        g[yy][tx] = "."
+    protected.update((tx, yy) for yy in range(f0 - 1, target_y + 2))
+    for srow in (f_sup, b_sup):
+        protected.add((tx - 1, srow))
+        protected.add((tx + 1, srow))
+    protected.add((tx - 1, f_sup))
+    return used
+
+
+def _build_chain(rng: random.Random, difficulty: str, diff: Difficulty,
+                 title: str | None, seed: int, attempts: int, *, stages: int) -> GeneratedLevel:
+    """Three chambers in a snake: C0 (bottom-left) -> C1 (right hall) -> C2 (top-left).
+
+    Reverse plan: the final vault/exit lives in C2; the chicken launcher in C1
+    is placed to open the gate into C2; C0's ordered drop opens the gate into C1.
+    """
+    g = _blank()
+    lx1 = rng.randint(12, 14)            # right edge of left chambers
+    ty1 = rng.randint(12, 15)            # bottom edge of top-left chamber C2
+    hx0 = lx1 + 3                        # right hall C1 starts here
+    hx1 = 29
+    top0 = ty1 + 3                       # C0 top row
+    _fill(g, 2, 3, lx1, ty1)             # C2 (top-left)
+    _fill(g, 2, top0, lx1, 28)           # C0 (bottom-left, start)
+    _fill(g, hx0, 3, hx1, 28)            # C1 (right hall)
+    # portal rows
+    y1 = rng.randint(ty1 + 10, 27)       # C0 -> C1 gate row
+    g[y1][lx1 + 2] = "."                 # doorway notch in the thick wall
+    # ---- C0: ordered bomb/fish drop opening the gate at (lx1+1, y1)
+    _MAX_MASKS = 3 if stages == 3 else 2
+    support_slots = rng.randint(0, 2 if stages == 3 else 1)
+    protected0: set[tuple[int, int]] = set()
+    used0 = _chain_ordered_mechanism(g, rng, lx1, y1, top0, protected0, support_slots)
+    slots_left = support_slots - used0
+
+    # ---- C2: either an exit chamber (2 stages) or an inner ordered vault (3)
+    protected2: set[tuple[int, int]] = set()
+    y2: int | None = None
+    if stages == 3:
+        tvy = rng.randint(max(9, ty1 - 3), ty1 - 2)
+        vx2 = lx1 - 1
+        tx2 = vx2 - 2
+        if tx2 - 1 < 2:
+            raise _AttemptFailed
+        # shell 3 wide x 4 tall, cavity column vx2 rows tvy..tvy+1
+        for yy in range(tvy - 1, tvy + 3):
+            for xx in range(vx2 - 1, vx2 + 2):
+                g[yy][xx] = "#"
+        g[tvy][vx2] = "m"
+        g[tvy + 1][vx2] = "G"
+        protected2 |= {(xx, yy) for yy in range(tvy - 2, tvy + 4)
+                       for xx in range(vx2 - 2, vx2 + 3)}
+        used2 = _chain_ordered_mechanism(g, rng, tx2, tvy, 3, protected2, slots_left)
+        max_y2 = min(ty1 - 1, tvy - 2)
+        if max_y2 < 4:
+            raise _AttemptFailed
+        y2 = rng.randint(4, max_y2)
+    else:
+        y2 = rng.randint(4, ty1 - 1)
+    if y2 == y1:
+        raise _AttemptFailed
+    # protect portal cell and gate row (no random additions on C2 portal route)
+    protected2 |= {(lx1, y2), (lx1 + 1, y2)}
+    protected2.add((lx1, y2))
+    # C1 -> C2 bomb sits in the doorway notch at row y2
+    g[y2][lx1 + 2] = "b"
+    protected1: set[tuple[int, int]] = {(lx1 + 2, y2), (lx1 + 1, y2), (lx1, y2)}
+
+    # ---- C1: chicken launcher opening the gate (lx1+1, y2) into C2
+    above = rng.random() < 0.5
+    if above and y2 - 2 < 4:
+        above = False
+    cy = y2 - 1 if above else y2 + 1
+    sy = cy - 1 if above else cy + 1
+    if not (3 <= sy <= 28 and 3 <= cy <= 28):
+        raise _AttemptFailed
+    max_cx = min(hx1 - 2, hx0 + 8)
+    min_cx = hx0 + 3
+    if min_cx > max_cx:
+        raise _AttemptFailed
+    cx = rng.randint(min_cx, max_cx)
+    cs = cx - 1                           # firm support on the chicken's left
+    lane = [(x, y2) for x in range(lx1 + 3, cx)]
+    protected1 |= set(lane) | {(cx, cy), (cx, sy), (cx, y2), (cs, cy)}
+    g[cy][cx] = "c"
+    support_choices = ["wall", "wall", "doll", "w"]
+    if sum(row.count("m") for row in g) < _MAX_MASKS:
+        support_choices.append("mask")
+    support_kind = rng.choice(support_choices)
+    if support_kind == "wall":
+        g[cy][cs] = "#"
+        extra_y = cy - 1 if above else cy + 1
+        if 3 <= extra_y <= 28 and g[extra_y][cs] == "." and (cs, extra_y) not in protected1:
+            g[extra_y][cs] = "#"
+            protected1.add((cs, extra_y))
+    elif support_kind == "mask":
+        g[cy][cs] = "m"
+    elif support_kind == "doll":
+        g[cy][cs] = "d"
+    else:
+        g[cy][cs] = "w"
+    path_fields = rng.randint(1, min(3, max(1, len(lane) - 1)))
+    lane_cells = list(lane)
+    rng.shuffle(lane_cells)
+    lane_mask = (rng.random() < 0.5 and len(lane_cells) > path_fields
+                 and sum(row.count("m") for row in g) < _MAX_MASKS)
+    for x, yy in lane_cells[:path_fields]:
+        g[yy][x] = "g"
+    if lane_mask:
+        mx, my = lane_cells[path_fields]
+        g[my][mx] = "m"
+
+    # ---- C2 finishing touches (stage 2: exit chamber; stage 3: inner vault room)
+    if stages == 2:
+        open_cells = [(x, yy) for yy in range(3, ty1 + 1) for x in range(2, lx1 + 1)
+                      if g[yy][x] == "." and (x, yy) not in protected2
+                      and (x, yy) != (lx1, y2)]
+        rng.shuffle(open_cells)
+        if len(open_cells) < 4:
+            raise _AttemptFailed
+        gx, gy = open_cells[0]
+        g[gy][gx] = "G"
+        protected2.add((gx, gy))
+        existing = sum(row.count("m") for row in g)
+        free_mask_room = _MAX_MASKS - existing
+        c2_masks = min(rng.randint(1, 2), free_mask_room) if free_mask_room > 0 else 0
+        if existing + c2_masks == 0:
+            c2_masks = 1
+        if _place_open_masks(g, rng, open_cells[1:], protected2, c2_masks) != c2_masks:
+            raise _AttemptFailed
+        c2_niches = 0
+        if rng.random() < 0.7 and sum(row.count("m") for row in g) < _MAX_MASKS:
+            placed_cells = _place_mask_niche(g, rng, 2, 3, lx1, ty1, protected2)
+            if placed_cells is None:
+                raise _AttemptFailed
+            protected2 |= placed_cells
+            c2_niches = 1
+        _add_bar_walls(g, rng, 2, 3, lx1, ty1, protected2, rng.randint(0, 1))
+    else:
+        c2_niches = 0
+
+    # ---- C0 extras
+    c0_cells = [(x, yy) for yy in range(top0, 29) for x in range(2, lx1 + 1)
+                if g[yy][x] == "." and (x, yy) not in protected0]
+    if not c0_cells:
+        raise _AttemptFailed
+    px, py = rng.choice(c0_cells)
+    g[py][px] = "B"
+    protected0.add((px, py))
+
+    # ---- C1 extras
+    if not _put_a_pillar(g, rng, hx0, 3, 29, 28, protected1):
+        raise _AttemptFailed
+    c1_niche = rng.random() < 0.4 and sum(row.count("m") for row in g) < _MAX_MASKS
+    c1_niches = 0
+    if c1_niche:
+        placed_cells = _place_mask_niche(g, rng, hx0, 3, 29, 28, protected1)
+        if placed_cells is not None:
+            protected1 |= placed_cells
+            c1_niches = 1
+    _add_bar_walls(g, rng, hx0, 3, 29, 28, protected1, rng.randint(1, 2))
+    c1_mask_cells = [(x, yy) for yy in range(max(3, y2 - 8), min(28, y2 + 10) + 1)
+                     for x in range(hx0, 29)]
+    want_c1_masks = 1 if (stages == 3 and sum(row.count("m") for row in g) < _MAX_MASKS) else 0
+    if _place_open_masks(g, rng, c1_mask_cells, protected1, want_c1_masks) != want_c1_masks:
+        raise _AttemptFailed
+    _add_doll_shrine(g, rng, hx0, 3, 29, 28, protected1, 2, avoid_x=lx1 + 2)
+
+    rows = _rows(g)
+    niches = c1_niches + (c2_niches if stages == 2 else 0)
+    required = ["push:c", "field", "blast", "mask", "exit"]
+    if niches:
+        required.append("push:d")
+    min_tokens = {"blast": stages}
+    return _finish(rows, family="chain", difficulty=difficulty, diff=diff, title=title,
+                   seed=seed, attempts=attempts, required=required,
+                   required_any=(("fall:b", "push:b"), ("fall:s", "push:s")),
+                   min_tokens=min_tokens, forbid_swap=True,
+                   max_states=190000 if stages == 3 else 150000,
+                   max_depth=260 if stages == 3 else 230)
+
+
+# ---------------------------------------------------------------------------
+# Difficulty -> builder selection
 # ---------------------------------------------------------------------------
 def _build_once(difficulty: str, rng: random.Random, seed: int, attempt: int,
                 title: str | None) -> GeneratedLevel:
@@ -935,35 +1122,26 @@ def _build_once(difficulty: str, rng: random.Random, seed: int, attempt: int,
     if difficulty == "study":
         return _build_study(rng, difficulty, diff, title, seed, attempt)
     if difficulty == "easy":
-        if rng.random() < 0.2:
-            return _build_escape(rng, difficulty, diff, title, seed, attempt, rich=False)
-        return _build_trap(rng, difficulty, diff, title, seed, attempt, rich=False)
+        if rng.random() < 0.5:
+            return _build_chicken(rng, difficulty, diff, title, seed, attempt, rich=False)
+        return _build_vault(rng, difficulty, diff, title, seed, attempt,
+                            ordered=False, rich=False)
     if difficulty == "medium":
-        roll = rng.random()
-        if roll < 0.35:
-            return _build_escape(rng, difficulty, diff, title, seed, attempt, rich=False)
-        if roll < 0.75:
-            return _build_chicken(rng, difficulty, diff, title, seed, attempt, decorated=False)
-        return _build_trap(rng, difficulty, diff, title, seed, attempt, rich=True)
+        if rng.random() < 0.55:
+            return _build_vault(rng, difficulty, diff, title, seed, attempt,
+                                ordered=True, rich=False)
+        return _build_chicken(rng, difficulty, diff, title, seed, attempt, rich=True)
     if difficulty == "hard":
         roll = rng.random()
-        if roll < 0.4:
-            return _build_vault(rng, difficulty, diff, title, seed, attempt,
-                                duo=False, decorated=True)
-        if roll < 0.7:
-            return _build_escape(rng, difficulty, diff, title, seed, attempt, rich=True)
+        if roll < 0.62:
+            return _build_chain(rng, difficulty, diff, title, seed, attempt, stages=2)
         if roll < 0.85:
-            return _build_trap(rng, difficulty, diff, title, seed, attempt, rich=True)
-        return _build_chicken(rng, difficulty, diff, title, seed, attempt, decorated=True)
+            return _build_vault(rng, difficulty, diff, title, seed, attempt,
+                                ordered=True, rich=True)
+        return _build_vault(rng, difficulty, diff, title, seed, attempt,
+                            ordered=True, rich=False, duo=True)
     if difficulty == "expert":
-        roll = rng.random()
-        if roll < 0.55:
-            return _build_vault(rng, difficulty, diff, title, seed, attempt,
-                                duo=True, decorated=False)
-        if roll < 0.85:
-            return _build_vault(rng, difficulty, diff, title, seed, attempt,
-                                duo=False, decorated=True)
-        return _build_chicken(rng, difficulty, diff, title, seed, attempt, decorated=True)
+        return _build_chain(rng, difficulty, diff, title, seed, attempt, stages=3)
     raise ValueError(f"unknown concrete difficulty: {difficulty}")
 
 

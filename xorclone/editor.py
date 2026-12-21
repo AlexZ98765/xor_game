@@ -24,14 +24,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
-    QMessageBox,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from . import theme, tiles
+from . import dialogs, theme, tiles
 from .audio import SoundEngine
 from .engine import H, W
 from .levelkit import (
@@ -41,6 +40,7 @@ from .levelkit import (
     Validation,
     enforce_border_walls,
     export_embedded_maps,
+    gravity_support_problems,
     is_border_cell,
     load_map_file,
     renumber,
@@ -207,6 +207,8 @@ class EditorBoard(QWidget):
     cell_changed = Signal(int, int, str)
     content_changed = Signal()
     selection_changed = Signal()
+    edit_started = Signal()
+    edit_finished = Signal()
 
     PAD = 8.0
 
@@ -230,6 +232,8 @@ class EditorBoard(QWidget):
         self._pixmap: QPixmap | None = None
         self._pix_surface: tuple[float, float] | None = None
         self._pix_grid: bytes | None = None
+        self._stroke_edit = False
+        self._issue_cells: set[tuple[int, int]] = set()
 
     # -- model -------------------------------------------------------------
     def set_rows(self, rows) -> None:
@@ -265,6 +269,9 @@ class EditorBoard(QWidget):
         self._painting = False
         self._selecting = False
         self._sel_anchor = None
+        if self._stroke_edit:
+            self._stroke_edit = False
+            self.edit_finished.emit()
         if self._read_only:
             self._selection_mode = False
             self._selection = None
@@ -321,12 +328,12 @@ class EditorBoard(QWidget):
 
         Returns the rectangle actually covered (in board coordinates), or
         ``None`` if nothing could be pasted.  The locked border is never
-        touched.
+        touched.  The whole paste is one undoable edit.
         """
         if self._read_only or not block:
             return None
         src = [str(r) for r in block]
-        changed: list[tuple[int, int, str]] = []
+        changes: list[tuple[int, int, str]] = []
         min_x = min_y = 10 ** 6
         max_x = max_y = -1
         for dy, row in enumerate(src):
@@ -340,14 +347,20 @@ class EditorBoard(QWidget):
                 min_x, max_x = min(min_x, tx), max(max_x, tx)
                 min_y, max_y = min(min_y, ty), max(max_y, ty)
                 if self._rows[ty][tx] != ch:
-                    self._rows[ty][tx] = ch
-                    changed.append((tx, ty, ch))
+                    changes.append((tx, ty, ch))
         if max_x < 0:
             return None
-        if changed:
+        if changes:
+            grouped = not self._stroke_edit
+            if grouped:
+                self.edit_started.emit()
+            for tx, ty, ch in changes:
+                self._rows[ty][tx] = ch
             self._invalidate()
             self.update()
             self.content_changed.emit()
+            if grouped:
+                self.edit_finished.emit()
         return (min_x, min_y, max_x, max_y)
 
     def erase_selection(self) -> bool:
@@ -388,19 +401,37 @@ class EditorBoard(QWidget):
     def _clamp_interior(x: int, y: int) -> tuple[int, int]:
         return max(1, min(W - 2, x)), max(1, min(H - 2, y))
 
-    def apply_cell(self, x: int, y: int, ch: str) -> bool:
-        """Programmatic edit — handy for tests and for the generator hand-off."""
+    def _apply_cell_raw(self, x: int, y: int, ch: str) -> bool:
         if self._read_only or not (0 <= x < W and 0 <= y < H) or ch not in TILE_NAMES:
             return False
-        if is_border_cell(x, y):
-            return False
-        if self._rows[y][x] == ch:
+        if is_border_cell(x, y) or self._rows[y][x] == ch:
             return False
         self._rows[y][x] = ch
         self._patch_cell(x, y, ch)
         self.cell_changed.emit(x, y, ch)
         self.update()
         return True
+
+    def apply_cell(self, x: int, y: int, ch: str) -> bool:
+        """Edit one cell.  Standalone edits are undo steps; a mouse stroke is
+        grouped into a single undo step via ``edit_started``/``edit_finished``."""
+        if self._read_only or not (0 <= x < W and 0 <= y < H) or ch not in TILE_NAMES:
+            return False
+        if is_border_cell(x, y) or self._rows[y][x] == ch:
+            return False
+        if self._stroke_edit:
+            return self._apply_cell_raw(x, y, ch)
+        self.edit_started.emit()
+        changed = self._apply_cell_raw(x, y, ch)
+        self.edit_finished.emit()
+        return changed
+
+    def set_issue_cells(self, cells) -> None:
+        """Highlight cells that currently violate map rules (e.g. no support)."""
+        new = {(int(x), int(y)) for x, y in cells if 0 <= int(x) < W and 0 <= int(y) < H}
+        if new != self._issue_cells:
+            self._issue_cells = new
+            self.update()
 
     # -- geometry / rendering ----------------------------------------------
     def board_rect(self) -> QRectF:
@@ -528,6 +559,14 @@ class EditorBoard(QWidget):
             for by in (rect.y() + cs * 0.5, rect.bottom() - cs * 0.5):
                 p.drawEllipse(QPointF(bx, by), bolt, bolt)
 
+        if self._issue_cells:
+            for gx, gy in self._issue_cells:
+                ir = QRectF(rect.x() + gx * cs, rect.y() + gy * cs, cs, cs)
+                p.fillRect(ir, QColor(255, 92, 122, 60))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(255, 92, 122, 235), 2.0))
+                p.drawRect(ir.adjusted(1.5, 1.5, -1.5, -1.5))
+
         if self._selection is not None:
             sx0, sy0, sx1, sy1 = self._selection
             sr = QRectF(rect.x() + sx0 * cs, rect.y() + sy0 * cs,
@@ -575,16 +614,20 @@ class EditorBoard(QWidget):
             self._painting = False
             self.set_selection((ax, ay, ax, ay))
         elif left:
+            self._stroke_edit = True
+            self.edit_started.emit()
             self._painting = True
             self._paint_char = self._tile
-            self.apply_cell(cell[0], cell[1], self._tile)
+            self._apply_cell_raw(cell[0], cell[1], self._tile)
         elif right:
             if self._selection_mode:
                 self.clear_selection()
             else:
+                self._stroke_edit = True
+                self.edit_started.emit()
                 self._painting = True
                 self._paint_char = "."
-                self.apply_cell(cell[0], cell[1], ".")
+                self._apply_cell_raw(cell[0], cell[1], ".")
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -600,18 +643,24 @@ class EditorBoard(QWidget):
                 ax, ay = self._sel_anchor
                 self.set_selection((ax, ay, cx, cy))
         elif self._painting and cell is not None and not self._read_only:
-            self.apply_cell(cell[0], cell[1], self._paint_char)
+            self._apply_cell_raw(cell[0], cell[1], self._paint_char)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         self._painting = False
         self._selecting = False
         self._sel_anchor = None
+        if self._stroke_edit:
+            self._stroke_edit = False
+            self.edit_finished.emit()
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event):
         self._hover = None
         self._painting = False
+        if self._stroke_edit:
+            self._stroke_edit = False
+            self.edit_finished.emit()
         self._update_cursor()
         self.update()
         super().leaveEvent(event)
@@ -640,6 +689,13 @@ class EditorPage(QWidget):
         # Clipboard belongs to the editor page, not to a map, so it survives
         # switching maps, loading another pack or navigating to the menu.
         self.clipboard: tuple[str, ...] | None = None
+        # Undo/redo history: snapshots of the whole working set (cheap: a few KB).
+        self._undo_stack: list[dict] = []
+        self._redo_stack: list[dict] = []
+        self._edit_snapshot: dict | None = None
+        self._in_board_edit = False
+        self._title_edit_open = False
+        self._max_history = 120
 
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.setStyleSheet(CARD_STYLE)
@@ -725,8 +781,9 @@ class EditorPage(QWidget):
         self.lbl_tile = _label(f"Кисть: {TILE_NAMES['m']}", theme.CYAN, 12, 700)
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
-        tip = _label("Щёлкните символ и рисуйте по полю; ПКМ — стереть в пол.\n"
-                     "Внешняя рамка — стены, она заблокирована.",
+        tip = _label("ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
+                     "Рыба и H-бомба — на опоре снизу;\n"
+                     "курица и V-бомба — с упором слева.",
                      theme.DIM, 11, 500)
         tip.setWordWrap(True)
         left.addWidget(tip)
@@ -777,6 +834,26 @@ class EditorPage(QWidget):
         self.lbl_selection = _label("Выделение: нет  ·  буфер: пуст", theme.DIM, 11, 500)
         self.lbl_selection.setWordWrap(True)
         left.addWidget(self.lbl_selection)
+
+        left.addSpacing(4)
+        left.addWidget(_caps("ИСТОРИЯ ИЗМЕНЕНИЙ"))
+        undo_row = QHBoxLayout()
+        undo_row.setSpacing(6)
+        self.btn_undo = QPushButton("↶ Отменить")
+        self.btn_undo.setToolTip("Отменить последнее изменение карты (Ctrl+Z)")
+        self.btn_redo = QPushButton("↷ Повторить")
+        self.btn_redo.setToolTip("Повторить отменённое изменение (Ctrl+Y / Ctrl+Shift+Z)")
+        for btn in (self.btn_undo, self.btn_redo):
+            btn.setProperty("kind", "ghost")
+            btn.setStyleSheet(compact_btn)
+            btn.setFixedHeight(30)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setEnabled(False)
+            undo_row.addWidget(btn)
+        self.btn_undo.clicked.connect(self._on_undo_clicked)
+        self.btn_redo.clicked.connect(self._on_redo_clicked)
+        left.addLayout(undo_row)
         left.addStretch(1)
         left_holder = QWidget()
         left_holder.setFixedWidth(232)
@@ -790,6 +867,8 @@ class EditorPage(QWidget):
         self.board.cell_changed.connect(self._on_board_changed)
         self.board.content_changed.connect(self._on_board_content_changed)
         self.board.selection_changed.connect(self._on_selection_changed)
+        self.board.edit_started.connect(self._on_board_edit_started)
+        self.board.edit_finished.connect(self._on_board_edit_finished)
         self.btn_copy.clicked.connect(self._on_copy_clicked)
         self.btn_cut.clicked.connect(self._on_cut_clicked)
         self.btn_paste.clicked.connect(self._on_paste_clicked)
@@ -887,13 +966,117 @@ class EditorPage(QWidget):
             if not isinstance(child, (QLineEdit, QComboBox)):
                 child.installEventFilter(self)
         self.list_maps.viewport().installEventFilter(self)
+        # Watch focus loss on the title field to close a title-typing undo step
+        # (mouse presses are explicitly ignored for the title field in the filter).
+        self.edit_title.installEventFilter(self)
 
         self._refresh_list()
         self._load_into_ui(0)
         self._refresh_validation()
         self._update_selection_ui()
+        self._update_history_ui()
 
     # ------------------------------------------------------------------ model
+    def _take_snapshot(self, *, sync: bool = True) -> dict:
+        """Capture the whole working set (levels, selection index, dirty flag)."""
+        if sync:
+            self._sync_current()
+        return {
+            "levels": [(lv.title, tuple(lv.rows)) for lv in self.levels],
+            "current": self.current,
+            "dirty": self.dirty,
+        }
+
+    @staticmethod
+    def _same_document(a: dict, b: dict) -> bool:
+        return a["levels"] == b["levels"] and a["current"] == b["current"]
+
+    def _push_undo(self, snap: dict) -> None:
+        self._undo_stack.append(snap)
+        if len(self._undo_stack) > self._max_history:
+            del self._undo_stack[0]
+        self._redo_stack.clear()
+        self._update_history_ui()
+
+    def _commit_page_edit(self, snap: dict) -> bool:
+        current = self._take_snapshot()
+        if self._same_document(snap, current):
+            return False
+        self._push_undo(snap)
+        return True
+
+    def _update_history_ui(self) -> None:
+        if hasattr(self, "btn_undo"):
+            self.btn_undo.setEnabled(bool(self._undo_stack))
+            self.btn_redo.setEnabled(bool(self._redo_stack))
+
+    def _restore_snapshot(self, snap: dict) -> None:
+        self._syncing = True
+        self._title_edit_open = False
+        self.levels = [
+            Level(number=i + 1, title=title, rows=tuple(rows))
+            for i, (title, rows) in enumerate(snap["levels"])
+        ]
+        if not self.levels:
+            self.levels = [template_level()]
+        self.current = max(0, min(len(self.levels) - 1, int(snap["current"])))
+        self.dirty = bool(snap["dirty"])
+        self._refresh_list()
+        self._syncing = False
+        self._load_into_ui(self.current)
+        self._update_selection_ui()
+        self._update_history_ui()
+        self.lbl_sub.setText(DEFAULT_EDITOR_HINT)
+
+    def undo(self) -> bool:
+        """Revert the last map/pack edit; returns True if something was undone."""
+        if not self._undo_stack:
+            return False
+        self._title_edit_open = False
+        current = self._take_snapshot()
+        snap = self._undo_stack.pop()
+        self._redo_stack.append(current)
+        self._restore_snapshot(snap)
+        return True
+
+    def redo(self) -> bool:
+        """Reapply the last undone edit; returns True if something was redone."""
+        if not self._redo_stack:
+            return False
+        self._title_edit_open = False
+        current = self._take_snapshot()
+        target = self._redo_stack.pop()
+        self._undo_stack.append(current)
+        self._restore_snapshot(target)
+        return True
+
+    def _on_undo_clicked(self) -> None:
+        if self.undo():
+            self.audio.play("menu_click")
+        else:
+            self.audio.play("blocked")
+
+    def _on_redo_clicked(self) -> None:
+        if self.redo():
+            self.audio.play("menu_click")
+        else:
+            self.audio.play("blocked")
+
+    def _on_board_edit_started(self) -> None:
+        if self._syncing or self._in_board_edit:
+            return
+        self._in_board_edit = True
+        self._title_edit_open = False
+        self._edit_snapshot = self._take_snapshot()
+
+    def _on_board_edit_finished(self) -> None:
+        if not self._in_board_edit:
+            return
+        self._in_board_edit = False
+        snap = self._edit_snapshot
+        self._edit_snapshot = None
+        if snap is not None:
+            self._commit_page_edit(snap)
     def _current_title(self) -> str:
         title = self.edit_title.text().strip()
         return title or f"Карта {self.current + 1}"
@@ -1061,9 +1244,25 @@ class EditorPage(QWidget):
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.MouseButtonPress and obj is not self.edit_title:
             self.setFocus(Qt.FocusReason.MouseFocusReason)
+        elif event.type() == QEvent.Type.FocusOut and obj is self.edit_title:
+            self._title_edit_open = False
         return super().eventFilter(obj, event)
 
     def keyPressEvent(self, event):
+        mods = event.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        key = event.key()
+        if event.matches(QKeySequence.StandardKey.Undo) and not shift:
+            if self.undo():
+                event.accept()
+                return
+        elif (event.matches(QKeySequence.StandardKey.Redo)
+              or (ctrl and key == Qt.Key.Key_Y)
+              or (ctrl and shift and key == Qt.Key.Key_Z)):
+            if self.redo():
+                event.accept()
+                return
         if event.matches(QKeySequence.StandardKey.Copy):
             if self.copy_selection():
                 event.accept()
@@ -1095,6 +1294,11 @@ class EditorPage(QWidget):
     def _on_title_edited(self, _text: str) -> None:
         if self._syncing:
             return
+        if not self._title_edit_open:
+            # self.levels still holds the old title here, so the snapshot is taken
+            # without syncing the title field; the whole typing burst is one step.
+            self._push_undo(self._take_snapshot(sync=False))
+            self._title_edit_open = True
         self._sync_current()
         self._mark_dirty()
         self._update_list_item()
@@ -1106,7 +1310,9 @@ class EditorPage(QWidget):
 
     def _refresh_validation(self) -> None:
         lv = self._draft_from_ui()
-        v: Validation = validate_rows(lv.rows)
+        problems = gravity_support_problems(lv.rows)
+        self.board.set_issue_cells([(x, y) for x, y, _msg in problems])
+        v: Validation = validate_rows(lv.rows, check_gravity=True)
         c = v.counts
         if v.ok:
             self.lbl_status.setText("✓ Карта корректна — можно играть")
@@ -1140,11 +1346,18 @@ class EditorPage(QWidget):
         return renumber(self.levels)
 
     def validation_of(self, index: int) -> Validation:
-        return validate_rows(self.levels[index].rows)
+        return validate_rows(self.levels[index].rows, check_gravity=True)
 
     # ------------------------------------------------------------------ public API
-    def set_pack(self, levels, index: int = 0, source: str = "") -> None:
-        """Replace the working set (e.g. after loading a file or from generator)."""
+    def set_pack(self, levels, index: int = 0, source: str = "", *,
+                 record: bool = True) -> None:
+        """Replace the working set (e.g. after loading a file or from generator).
+
+        By default the previous working set is put on the undo stack, so an
+        accidental load can be rolled back.
+        """
+        snap = self._take_snapshot() if record else None
+        self._title_edit_open = False
         lvls = renumber([Level(number=i + 1, title=lv.title,
                                rows=enforce_border_walls(lv.rows))
                          for i, lv in enumerate(levels)])
@@ -1160,6 +1373,10 @@ class EditorPage(QWidget):
             self.lbl_sub.setText(f"Загружено: {source}")
         else:
             self.lbl_sub.setText(DEFAULT_EDITOR_HINT)
+        self._update_selection_ui()
+        if snap is not None:
+            self._commit_page_edit(snap)
+        self._update_history_ui()
 
     def current_level(self) -> Level:
         self._sync_current()
@@ -1169,12 +1386,14 @@ class EditorPage(QWidget):
         """Append a copy of embedded level ``number`` (1..15) and select it."""
         number = max(1, min(LEVEL_COUNT, int(number)))
         src = embedded_levels()[number - 1]
-        self._sync_current()
+        snap = self._take_snapshot()
+        self._title_edit_open = False
         self.levels.append(Level(number=len(self.levels) + 1,
                                  title=f"{src.title} · копия", rows=src.rows))
         self._refresh_list()
         self._load_into_ui(len(self.levels) - 1)
         self._mark_dirty()
+        self._commit_page_edit(snap)
         return self.levels[-1]
 
     def load_pack(self, path: str | Path) -> list[Level]:
@@ -1227,28 +1446,36 @@ class EditorPage(QWidget):
         self.combo_builtin.setCurrentIndex(0)
 
     def _on_new(self) -> None:
-        self._sync_current()
+        snap = self._take_snapshot()
+        self._title_edit_open = False
         self.levels.append(template_level(f"Карта {len(self.levels) + 1}"))
         self._refresh_list()
         self._load_into_ui(len(self.levels) - 1)
         self._mark_dirty()
+        self._commit_page_edit(snap)
         self.audio.play("click")
 
     def _on_duplicate(self) -> None:
-        self._sync_current()
+        snap = self._take_snapshot()
+        self._title_edit_open = False
         src = self.levels[self.current]
         copy = Level(number=len(self.levels) + 1, title=f"{src.title} (копия)", rows=src.rows)
         self.levels.insert(self.current + 1, copy)
         self._refresh_list()
         self._load_into_ui(self.current + 1)
         self._mark_dirty()
+        self._commit_page_edit(snap)
         self.audio.play("click")
 
     def _on_delete(self) -> None:
+        snap = self._take_snapshot()
+        self._title_edit_open = False
         if len(self.levels) <= 1:
             # Keep one draft so the editor always has something to show.
-            self.set_pack([template_level("Новая карта")], 0)
+            self.set_pack([template_level("Новая карта")], 0, record=False)
             self._mark_dirty()
+            self._commit_page_edit(snap)
+            self.audio.play("click")
             return
         idx = self.current
         del self.levels[idx]
@@ -1256,6 +1483,7 @@ class EditorPage(QWidget):
         self._refresh_list()
         self._load_into_ui(self.current)
         self._mark_dirty()
+        self._commit_page_edit(snap)
         self.audio.play("click")
 
     def _on_open(self) -> None:
@@ -1270,7 +1498,7 @@ class EditorPage(QWidget):
         try:
             self.load_pack(path)
         except MapFileError as exc:
-            QMessageBox.warning(self, "Не удалось открыть карты", str(exc))
+            dialogs.show_warning(self, "Не удалось открыть карты", str(exc))
 
     def _on_save(self) -> None:
         start_dir = getattr(self, "_last_dir", str(Path.cwd()))
@@ -1285,7 +1513,7 @@ class EditorPage(QWidget):
         try:
             self.save_pack(path)
         except Exception as exc:
-            QMessageBox.warning(self, "Не удалось сохранить", str(exc))
+            dialogs.show_warning(self, "Не удалось сохранить", str(exc))
 
     def _on_export_set(self) -> None:
         start_dir = getattr(self, "_last_dir", str(Path.cwd()))
@@ -1300,7 +1528,7 @@ class EditorPage(QWidget):
         try:
             self.export_set(path)
         except Exception as exc:
-            QMessageBox.warning(self, "Не удалось экспортировать", str(exc))
+            dialogs.show_warning(self, "Не удалось экспортировать", str(exc))
 
     def _on_export_builtin(self) -> None:
         start_dir = getattr(self, "_last_dir", str(Path.cwd()))
@@ -1316,23 +1544,26 @@ class EditorPage(QWidget):
         try:
             self.export_embedded(path)
         except Exception as exc:
-            QMessageBox.warning(self, "Не удалось экспортировать", str(exc))
+            dialogs.show_warning(self, "Не удалось экспортировать", str(exc))
 
     def _on_play(self) -> None:
         self._sync_current()
-        v = validate_rows(self.levels[self.current].rows)
+        v = validate_rows(self.levels[self.current].rows, check_gravity=True)
         if not v.ok:
-            QMessageBox.warning(self, "Карта не готова", "\n".join(v.errors))
+            dialogs.show_warning(self, "Карта не готова", "\n".join(v.errors))
             return
         self.audio.play("click")
         self._emit_play(self.current)
 
     def _on_play_set(self) -> None:
         self._sync_current()
-        broken = [f"{i + 1}. {self.levels[i].title}: {validate_rows(self.levels[i].rows).errors[0]}"
-                  for i in range(len(self.levels)) if not validate_rows(self.levels[i].rows).ok]
+        broken = []
+        for i in range(len(self.levels)):
+            validation = validate_rows(self.levels[i].rows, check_gravity=True)
+            if not validation.ok:
+                broken.append(f"{i + 1}. {self.levels[i].title}: {validation.errors[0]}")
         if broken:
-            QMessageBox.warning(
+            dialogs.show_warning(
                 self, "В наборе есть некорректные карты",
                 "Исправьте карты перед запуском:\n" + "\n".join(broken[:5]),
             )
@@ -1342,13 +1573,13 @@ class EditorPage(QWidget):
 
     def _on_back(self) -> None:
         if self.dirty:
-            answer = QMessageBox.question(
+            leave = dialogs.ask_confirm(
                 self, "Выйти из редактора?",
-                "В наборе есть несохранённые изменения. Выйти в меню без сохранения?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
+                "В наборе есть несохранённые изменения.\nВыйти в меню без сохранения?",
+                accept_text="Выйти без сохранения", reject_text="Остаться",
+                accept_kind="danger",
             )
-            if answer != QMessageBox.StandardButton.Yes:
+            if not leave:
                 return
         self.audio.play("click")
         self.back_requested.emit()
