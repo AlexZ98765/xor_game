@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import theme, tiles
+from . import animations, theme, tiles
 from .audio import SoundEngine
 from .board import BoardView
 from .engine import (
@@ -59,21 +59,24 @@ MOVE_MODE = "continuous"
 HOLD_DELAY_MS = 280
 HOLD_REPEAT_MS = 55
 
+MINI_SHIELD_ACTIVE = "#ffffff"
+MINI_SHIELD_INACTIVE = "#b8c0d0"
+
 MINI_COLORS = {
-    "g": "#5dffa0",
-    "w": "#3ee6ff",
+    "g": "#3ee6ff",   # H-field: cyan (matches the H-field waves on the board)
+    "w": "#5dffa0",   # V-field: green (matches the V-field diamonds on the board)
     "m": "#ffd166",
     "s": "#6fb6ff",
     "c": "#ff9a62",
     "b": "#ff9a4d",
     "p": "#c9a8ff",
-    "d": "#58e0c6",
+    "d": "#ff7ad9",   # doll: pink
     "t": "#b18cff",
     "x": "#8f7bff",
     "G": "#5dffa0",
-    "T": "#3ee6ff",
-    "A": "#c9a8ff",
-    "B": "#3ee6ff",
+    "T": "#3b82f6",   # teleport: blue
+    "A": MINI_SHIELD_INACTIVE,
+    "B": MINI_SHIELD_INACTIVE,
 }
 
 def _c(color: str | QColor, alpha: float = 1.0) -> QColor:
@@ -124,6 +127,14 @@ def _bar(p: QPainter, rect: QRectF, fraction: float, color_from: str,
     p.drawRoundedRect(fr, r, r)
 
 # ---------------------------------------------------------------------------
+def _minimap_color(ch: str, state: GameState) -> str:
+    """Colour for one minimap glyph: active shield is white, reserve is grey."""
+    if ch == "B":
+        return MINI_SHIELD_ACTIVE if state.cur == 0 else MINI_SHIELD_INACTIVE
+    if ch == "A":
+        return MINI_SHIELD_ACTIVE if state.cur == 1 else MINI_SHIELD_INACTIVE
+    return MINI_COLORS.get(ch, "#8592b3")
+
 def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -148,7 +159,7 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
             elif ch == ".":
                 continue
             else:
-                col = MINI_COLORS.get(ch, "#8592b3")
+                col = _minimap_color(ch, state)
                 inset = cell * (0.0 if ch in ("A", "B") else 0.16)
                 p.fillRect(QRectF(x + inset, y + inset, cell - 2 * inset, cell - 2 * inset),
                            QColor(col))
@@ -546,6 +557,7 @@ class GamePage(QWidget):
         content.setSpacing(18)
         self.board = BoardView()
         self.board.slide_ended.connect(self._on_slide_ended)
+        self.board.set_animations_enabled(self.save.animations_enabled())
         content.addWidget(self.board, 1)
 
         sidebar = QWidget()
@@ -683,6 +695,7 @@ class GamePage(QWidget):
         self._sync_sound_button()
         self._sync_wall_button()
         self._sync_zoom_button()
+        self._apply_animation_settings()
         self.update_hud()
         self.setFocus()
 
@@ -704,6 +717,18 @@ class GamePage(QWidget):
 
     def _tick_time(self) -> float:
         return time.monotonic()
+
+    # ------------------------------------------------------------------
+    # Animation policy (see xorclone.animations.ANIMATIONS)
+    # ------------------------------------------------------------------
+    def _animations_enabled(self) -> bool:
+        return self.save.animations_enabled()
+
+    def _animation_on(self, name: str) -> bool:
+        return animations.enabled(name, self._animations_enabled())
+
+    def _apply_animation_settings(self) -> None:
+        self.board.set_animations_enabled(self._animations_enabled())
 
     def update_hud(self) -> None:
         st = self.state
@@ -788,9 +813,12 @@ class GamePage(QWidget):
 
         if slides:
             self.audio.play("slide")
+            slide_anim = self._animation_on("board_slide")
             for s in slides:
                 dist = s.get("dist", 1)
-                if dist <= 1:
+                # Without slide animation there is no delayed slide_ended
+                # signal, so resolve every impact sound immediately.
+                if dist <= 1 or not slide_anim:
                     self.audio.play("impact")
                 else:
                     self._long_slides_pending += 1
@@ -944,7 +972,10 @@ class GamePage(QWidget):
         self._overlay_token += 1
         token = self._overlay_token
         state_ref = st
-        QTimer.singleShot(700, lambda: self._show_win_overlay(token, state_ref))
+        if self._animation_on("win_overlay_delay"):
+            QTimer.singleShot(700, lambda: self._show_win_overlay(token, state_ref))
+        else:
+            self._show_win_overlay(token, state_ref)
 
     def _next_custom_level(self, number: int) -> int | None:
         nxt = number + 1
@@ -1069,6 +1100,7 @@ class GamePage(QWidget):
         self._stop_autorepeat()
         dlg = SettingsDialog(self.save, self.audio, self)
         dlg.exec()
+        self._apply_animation_settings()
         self.setFocus()
 
     def _toggle_sound(self) -> None:
@@ -1145,6 +1177,7 @@ class GamePage(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._apply_animation_settings()
         self.setFocus()
 
     def focusOutEvent(self, event):

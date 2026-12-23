@@ -13,7 +13,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from . import theme, tiles
+from . import animations, theme, tiles
 from .engine import (
     CHICKEN, DOLL, EXIT, FISH, H_BOMB, H_FIELD,
     ICON_TO_CHAR, MASK, PLAYER0, PLAYER1, TELEPORT,
@@ -66,6 +66,7 @@ class BoardView(QWidget):
         self.setMinimumSize(420, 420)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.state: GameState | None = None
+        self._animations_enabled = True
 
         self._base: QPixmap | None = None
         self._base_key = None
@@ -167,6 +168,73 @@ class BoardView(QWidget):
 
     def zoomed(self) -> bool: return self._zoomed
 
+    # ------------------------------------------------------------------
+    # Animation policy (registry + "disable animations" setting)
+    # ------------------------------------------------------------------
+    def animations_enabled(self) -> bool:
+        return self._animations_enabled
+
+    def _animation_on(self, name: str) -> bool:
+        return animations.enabled(name, self._animations_enabled)
+
+    def _effect_animation_on(self, kind: str) -> bool:
+        if kind == "slide":
+            return self._animation_on("board_slide")
+        if kind == "explosion":
+            return self._animation_on("board_explosion")
+        return self._animation_on("board_effects")
+
+    def _ambient_clock_needed(self) -> bool:
+        return (self._animation_on("board_tiles")
+                or self._animation_on("board_shield"))
+
+    def _tile_animation_time(self) -> float:
+        return self._time if self._animation_on("board_tiles") else 0.0
+
+    def _shield_animation_time(self) -> float:
+        return self._time if self._animation_on("board_shield") else 0.0
+
+    def _sync_timer(self) -> None:
+        """Run the 60 FPS clock only when something on screen can animate."""
+        if not self.isVisible():
+            return
+        need = self._ambient_clock_needed() or bool(self._effects)
+        if need:
+            if not self._timer.isActive():
+                self._last_wall = time.monotonic()
+                self._timer.start()
+        elif self._timer.isActive():
+            self._timer.stop()
+
+    def set_animations_enabled(self, enabled: bool) -> None:
+        """Apply the "disable animations" preference without touching state.
+
+        Effects whose registry entry is disabled are removed at once, and the
+        board is repainted in its final state.  Game state, undo history and
+        the move counter are never modified here; slides that were interrupted
+        still emit ``slide_ended`` so pending sound callbacks resolve.
+        """
+        enabled = bool(enabled)
+        if enabled == self._animations_enabled:
+            return
+        self._animations_enabled = enabled
+        removed_slides = sum(
+            1 for e in self._effects
+            if e["kind"] == "slide" and not self._effect_animation_on("slide")
+        )
+        self._effects = [e for e in self._effects
+                         if self._effect_animation_on(e["kind"])]
+        self._rebuild_animating_cells()
+        if removed_slides:
+            self._base = None
+            self._base_key = None
+        self._anim_cache = self._anim_cache_key = None
+        self._shield_cache = self._shield_cache_key = None
+        self._sync_timer()
+        self.update()
+        for _ in range(removed_slides):
+            self.slide_ended.emit()
+
     def clear_tile_cache(self) -> None:
         self._base = self._base_key = self._base_surface = None
         self._anim_cache = self._anim_cache_key = None
@@ -236,6 +304,7 @@ class BoardView(QWidget):
         self._invalidate()
         self._reveal_fog_around_players()
         self._update_camera()
+        self._sync_timer()
         self.update()
 
     def refresh(self) -> None:
@@ -250,6 +319,7 @@ class BoardView(QWidget):
         self._invalidate()
         self._reveal_fog_around_players()
         self._update_camera()
+        self._sync_timer()
         self.update()
 
     def reset_fog(self) -> None:
@@ -290,7 +360,7 @@ class BoardView(QWidget):
 
     def showEvent(self, event):
         self._last_wall = time.monotonic()
-        self._timer.start()
+        self._sync_timer()
         super().showEvent(event)
 
     def hideEvent(self, event):
@@ -316,6 +386,8 @@ class BoardView(QWidget):
                 for _ in range(slides_before - slides_after):
                     self.slide_ended.emit()
         self.update()
+        if not self._effects and not self._ambient_clock_needed():
+            self._timer.stop()
 
     def _rebuild_animating_cells(self) -> None:
         self._animating_cells.clear()
@@ -327,9 +399,16 @@ class BoardView(QWidget):
     def notify_events(self, events: list[tuple], moves_used: int | None = None) -> list[dict]:
         self._invalidate()
         t0 = self._time
+        explode_on = self._effect_animation_on("explosion")
+        burst_on = self._effect_animation_on("burst")
+        slide_on = self._effect_animation_on("slide")
         for ev in events:
             if not ev: continue
             kind = ev[0]
+            if kind == "explode":
+                if not explode_on: continue
+            elif not burst_on:
+                continue
             self._seed += 1
             seed = self._seed * 7919
             if kind == "explode":
@@ -405,9 +484,10 @@ class BoardView(QWidget):
             dur = max(self.SLIDE_MIN_DUR, dist * self.SLIDE_PER_CELL)
             if first_slide_dur is None:
                 first_slide_dur = dur
-            self._effects.append({"kind": "slide", "t0": t0, "dur": dur, **s})
+            if slide_on:
+                self._effects.append({"kind": "slide", "t0": t0, "dur": dur, **s})
 
-        if slides:
+        if slides and slide_on:
             self._rebuild_animating_cells()
             # Сбрасываем кэши
             self._base = None
@@ -448,6 +528,7 @@ class BoardView(QWidget):
 
         self._reveal_fog_around_players()
         self._update_camera()
+        self._sync_timer()
         self.update()
         return slides
 
@@ -738,6 +819,8 @@ class BoardView(QWidget):
         dpr = self.devicePixelRatioF()
         bx, by = rect.x(), rect.y()
         t = self._time
+        t_tiles = self._tile_animation_time()
+        t_shield = self._shield_animation_time()
         cs = self._cell_size(side)
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
@@ -776,7 +859,7 @@ class BoardView(QWidget):
         cam_y = self._cam_y if self._zoomed else 0
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
-        p.drawPixmap(QPointF(bx, by), self._render_anim_cache(side, dpr, cs, cam_x, cam_y, t, exit_open))
+        p.drawPixmap(QPointF(bx, by), self._render_anim_cache(side, dpr, cs, cam_x, cam_y, t_tiles, exit_open))
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["anim"] += time.perf_counter() - t0
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
@@ -794,7 +877,7 @@ class BoardView(QWidget):
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["effects"] += time.perf_counter() - t0
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
-        p.drawPixmap(QPointF(bx, by), self._render_shield_cache(side, dpr, cs, cam_x, cam_y, t))
+        p.drawPixmap(QPointF(bx, by), self._render_shield_cache(side, dpr, cs, cam_x, cam_y, t_shield))
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["shield"] += time.perf_counter() - t0
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
@@ -961,8 +1044,8 @@ class BoardView(QWidget):
                 p.translate(cx + cs / 2.0, cy + cs / 2.0)
                 p.scale(cs / 24.0, cs / 24.0)
                 p.translate(-12.0, -12.0)
-                tiles.draw_shield(p, idx, active=True, t=self._time)
+                tiles.draw_shield(p, idx, active=True, t=self._shield_animation_time())
                 p.restore()
             else:
-                tiles.draw_tile(p, cx, cy, cs, ICON_TO_CHAR.get(icon, "."), t=self._time, wall_vis=True, exit_open=False)
+                tiles.draw_tile(p, cx, cy, cs, ICON_TO_CHAR.get(icon, "."), t=self._tile_animation_time(), wall_vis=True, exit_open=False)
             return

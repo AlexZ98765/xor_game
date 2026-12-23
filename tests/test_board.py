@@ -170,6 +170,46 @@ class BoardResizeTestCase(unittest.TestCase):
         board.grab()
         self.assertEqual((board._base.width(), board._base.height()), self.expected_px(board))
 
+    def test_disabling_animations_clears_effects_without_touching_state(self):
+        from xorclone.engine import FISH
+
+        board = self.make_board(MICRO_ROWS)
+        before_rows = board.state.to_rows()
+        before_moves = board.state.moves_used
+        self.assertTrue(board.animations_enabled())
+        self.assertTrue(board._timer.isActive())
+
+        board.notify_events([
+            ("move", FISH, 4, 5, 4, 7),
+            ("collect", "mask", 5, 5),
+        ])
+        self.assertTrue(any(e["kind"] == "slide" for e in board._effects))
+        self.assertTrue(any(e["kind"] == "burst" for e in board._effects))
+        ended: list[bool] = []
+        board.slide_ended.connect(lambda: ended.append(True))
+
+        board.set_animations_enabled(False)
+        self.assertEqual(board._effects, [])
+        self.assertEqual(ended, [True])  # pending long-slide audio resolves
+        self.assertEqual(board.state.to_rows(), before_rows)
+        self.assertEqual(board.state.moves_used, before_moves)
+        self.assertFalse(board._timer.isActive())
+        board.grab()
+
+        # While disabled, events still report physical slides for sound logic
+        # but create no visual effects and do not restart the clock.
+        slides = board.notify_events([
+            ("move", FISH, 4, 5, 4, 7),
+            ("collect", "mask", 5, 5),
+        ])
+        self.assertEqual(len(slides), 1)
+        self.assertEqual(board._effects, [])
+        self.assertFalse(board._timer.isActive())
+
+        # Re-enabling restores the ambient clock.
+        board.set_animations_enabled(True)
+        self.assertTrue(board._timer.isActive())
+
 
 if __name__ == "__main__":
     unittest.main()

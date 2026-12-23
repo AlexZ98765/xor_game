@@ -300,6 +300,56 @@ class TestGameplayScreen(UITestCase):
         self.assertTrue(self.save.settings["sound"])
         self.assertIn("вкл", g.btn_sound.text())
 
+    def test_disable_animations_keeps_state_and_skips_effects(self):
+        win, g = self._game()
+        self.assertTrue(g.board.animations_enabled())
+        self.assertTrue(g.board._timer.isActive())
+        self.save.set_animations(False)
+        g._apply_animation_settings()
+        self.assertFalse(g.board.animations_enabled())
+        self.assertFalse(g.board._timer.isActive())
+
+        # The move and mask pickup still happen exactly as usual.
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.masks_collected, 1)
+        self.assertEqual(g.state.moves_used, 1)
+        self.assertEqual(g.state.active_pos(), (5, 5))
+        self.assertTrue(g.btn_undo.isEnabled())
+        self.assertEqual(g.board._effects, [])
+        self.assertFalse(g.board._timer.isActive())
+        self.assertFalse(g.board.grab().isNull())
+
+        # Undo history and the board state are untouched by the mode.
+        _key(g, Qt.Key.Key_Z)
+        self.assertEqual(g.state.masks_collected, 0)
+        self.assertEqual(g.state.moves_used, 0)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertFalse(g.btn_undo.isEnabled())
+
+        # Long-slide sounds resolve immediately when there is no slide anim.
+        g._play_action_sounds([], [{"dist": 3}], True)
+        self.assertEqual(g._long_slides_pending, 0)
+
+        # Turning animations back on resumes the clock and visual effects.
+        self.save.set_animations(True)
+        g._apply_animation_settings()
+        self.assertTrue(g.board._timer.isActive())
+        _key(g, Qt.Key.Key_Right)
+        self.assertGreater(len(g.board._effects), 0)
+
+    def test_disable_animations_shows_win_overlay_immediately(self):
+        win, g = self._game()
+        self.save.set_animations(False)
+        g._apply_animation_settings()
+        _key(g, Qt.Key.Key_Right)  # mask
+        _key(g, Qt.Key.Key_Right)  # exit -> win
+        self.assertEqual(g.state.status, "won")
+        self.assertEqual(g.state.moves_used, 2)
+        self.assertTrue(self.save.is_completed(1))
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "win")
+        self.assertIn("Ходов сделано: 2", g.overlay.body.text())
+
     def test_win_flow_records_progress_and_advances(self):
         win, g = self._game()
         _key(g, Qt.Key.Key_Right)  # mask
@@ -433,6 +483,119 @@ class TestGameplayScreen(UITestCase):
         shot = win.help_page.grab()
         self.assertFalse(shot.isNull())
         self.assertGreater(shot.width(), 100)
+
+
+class TestAnimationSettingsAndMinimap(UITestCase):
+    def test_menu_backdrop_animation_toggle(self):
+        win = self.make_window(_micro_levels())
+        _pump(60)
+        self.assertTrue(win.menu._backdrop_anim_on)
+        self.assertTrue(win.menu._timer.isActive())
+        self.save.set_animations(False)
+        win.menu.refresh()
+        _pump(40)
+        self.assertFalse(win.menu._backdrop_anim_on)
+        self.assertFalse(win.menu._timer.isActive())
+        self.assertFalse(win.menu.grab().isNull())
+
+        # The preference also applies when entering the game afterwards.
+        win._start_level(1)
+        _pump(60)
+        self.assertFalse(win.game.board.animations_enabled())
+        self.assertFalse(win.game.board._timer.isActive())
+        win._show_menu()
+        _pump(40)
+        self.assertFalse(win.menu._timer.isActive())
+
+        self.save.set_animations(True)
+        win.menu.refresh()
+        _pump(40)
+        self.assertTrue(win.menu._backdrop_anim_on)
+        self.assertTrue(win.menu._timer.isActive())
+
+    def test_system_tab_has_disable_animation_checkbox(self):
+        from xorclone.settings import SettingsDialog
+
+        dlg = SettingsDialog(self.save, self.audio)
+        self.addCleanup(dlg.deleteLater)
+        dlg.show()
+        _pump(40)
+        labels = [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())]
+        self.assertEqual(labels, ["Звук", "Система"])
+        self.assertEqual(dlg.chk_disable_animations.text(), "Отключить анимацию")
+        self.assertFalse(dlg.chk_disable_animations.isChecked())
+        self.assertFalse(dlg.grab().isNull())
+
+        dlg.chk_disable_animations.setChecked(True)
+        _pump(20)
+        self.assertFalse(self.save.settings["animations"])
+        self.assertFalse(self.save.animations_enabled())
+        self.assertFalse(SaveData(self.save.path).animations_enabled())
+
+        dlg.chk_disable_animations.setChecked(False)
+        _pump(20)
+        self.assertTrue(self.save.settings["animations"])
+        self.assertTrue(SaveData(self.save.path).animations_enabled())
+
+    def test_system_tab_reflects_saved_disabled_state(self):
+        from xorclone.settings import SettingsDialog
+
+        self.save.set_animations(False)
+        dlg = SettingsDialog(self.save, self.audio)
+        self.addCleanup(dlg.deleteLater)
+        self.assertTrue(dlg.chk_disable_animations.isChecked())
+
+    def test_minimap_colors_and_active_shield(self):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from xorclone.engine import GameState
+        from xorclone.game import (
+            MINI_COLORS,
+            MINI_SHIELD_ACTIVE,
+            MINI_SHIELD_INACTIVE,
+            _minimap_color,
+            paint_minimap,
+        )
+
+        self.assertEqual(MINI_COLORS["g"], "#3ee6ff")   # H-field matches board
+        self.assertEqual(MINI_COLORS["w"], "#5dffa0")   # V-field matches board
+        self.assertEqual(MINI_COLORS["d"], "#ff7ad9")   # pink doll
+        self.assertEqual(MINI_COLORS["T"], "#3b82f6")   # blue teleport
+
+        rows = room((1, 1, 30, 30), {
+            (2, 2): "B", (3, 2): "A",
+            (4, 4): "d", (5, 4): "g", (6, 4): "w", (7, 4): "T",
+        })
+        state = GameState(rows)
+        state.have_map = 0b1111
+        self.assertEqual(_minimap_color("B", state), MINI_SHIELD_ACTIVE)
+        self.assertEqual(_minimap_color("A", state), MINI_SHIELD_INACTIVE)
+        state.cur = 1
+        self.assertEqual(_minimap_color("B", state), MINI_SHIELD_INACTIVE)
+        self.assertEqual(_minimap_color("A", state), MINI_SHIELD_ACTIVE)
+        state.cur = 0
+
+        img = QImage(128, 128, QImage.Format.Format_ARGB32)
+        img.fill(QColor(0, 0, 0, 255))
+        p = QPainter(img)
+        paint_minimap(p, QRectF(0.0, 0.0, 128.0, 128.0), state)
+        p.end()
+
+        def rgb(hex_color: str) -> tuple[int, int, int]:
+            c = QColor(hex_color)
+            return c.red(), c.green(), c.blue()
+
+        def center(gx: int, gy: int) -> tuple[int, int, int]:
+            c = img.pixelColor(int(gx * 4 + 2), int(gy * 4 + 2))
+            return c.red(), c.green(), c.blue()
+
+        self.assertEqual(center(2, 2), (255, 255, 255))  # active B is white
+        self.assertEqual(center(2, 2), rgb(MINI_SHIELD_ACTIVE))
+        self.assertEqual(center(3, 2), rgb(MINI_SHIELD_INACTIVE))  # reserve A
+        self.assertEqual(center(4, 4), rgb("#ff7ad9"))
+        self.assertEqual(center(5, 4), rgb("#3ee6ff"))
+        self.assertEqual(center(6, 4), rgb("#5dffa0"))
+        self.assertEqual(center(7, 4), rgb("#3b82f6"))
 
 
 class TestFieldTileVisuals(UITestCase):

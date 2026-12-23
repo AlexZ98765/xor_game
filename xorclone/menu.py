@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import theme
+from . import animations, theme
 from .audio import SoundEngine
 from .maps import (
     FINAL_WORD,
@@ -181,6 +181,20 @@ class MenuPage(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
+        self._backdrop_anim_on = self._backdrop_animation_on()
+
+    def _backdrop_animation_on(self) -> bool:
+        return animations.enabled("menu_backdrop", self.save.animations_enabled())
+
+    def _sync_backdrop_timer(self) -> None:
+        """Start/stop the menu backdrop clock according to the animation policy."""
+        self._backdrop_anim_on = self._backdrop_animation_on()
+        if self._backdrop_anim_on and self.isVisible():
+            if not self._timer.isActive():
+                self._last = time.monotonic()
+                self._timer.start()
+        elif self._timer.isActive():
+            self._timer.stop()
 
     def refresh(self) -> None:
         done = self.save.completed_count
@@ -191,6 +205,7 @@ class MenuPage(QWidget):
         self.lbl_progress.setText(
             f"Пройдено {done} из {LEVEL_COUNT} уровней  ·  секретное слово: {FINAL_WORD}"
         )
+        self._sync_backdrop_timer()
         self.update()
 
     def _click(self, signal) -> None:
@@ -214,6 +229,8 @@ class MenuPage(QWidget):
         self.audio.play("menu_click")
         dlg = SettingsDialog(self.save, self.audio, self)
         dlg.exec()
+        self._sync_backdrop_timer()
+        self.update()
 
     def _on_quit(self) -> None:
         self.audio.play("menu_click")
@@ -222,7 +239,7 @@ class MenuPage(QWidget):
     def showEvent(self, event):
         self.refresh()
         self._last = time.monotonic()
-        self._timer.start()
+        self._sync_backdrop_timer()
         self.btn_play.setFocus()
         super().showEvent(event)
 
@@ -231,6 +248,9 @@ class MenuPage(QWidget):
         super().hideEvent(event)
 
     def _tick(self) -> None:
+        if not self._backdrop_anim_on:
+            self._timer.stop()
+            return
         now = time.monotonic()
         self._time += min(0.1, now - self._last)
         self._last = now
@@ -239,7 +259,7 @@ class MenuPage(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         w, h = float(self.width()), float(self.height())
-        paint_backdrop(p, w, h, self._time)
+        paint_backdrop(p, w, h, self._time if self._backdrop_anim_on else 0.0)
 
         p.setFont(theme.ui_font(12, QFont.Weight.Bold, 3.0))
         p.setPen(QColor(theme.SKY))

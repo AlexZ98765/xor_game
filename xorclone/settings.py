@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QTabWidget, QWidget,
-    QLabel, QSlider, QGridLayout, QPushButton, QScrollArea
+    QCheckBox, QDialog, QVBoxLayout, QTabWidget, QWidget,
+    QLabel, QSlider, QGridLayout, QPushButton, QScrollArea,
 )
 
 from . import theme
@@ -59,6 +59,16 @@ class SettingsDialog(QDialog):
                 background: {theme.CYAN};
                 border-radius: 3px;
             }}
+            QCheckBox {{
+                color: {theme.TEXT};
+                font-size: 15px;
+                font-weight: 600;
+                spacing: 10px;
+            }}
+            QCheckBox::indicator {{
+                width: 18px;
+                height: 18px;
+            }}
         """)
 
         layout = QVBoxLayout(self)
@@ -66,7 +76,9 @@ class SettingsDialog(QDialog):
         layout.setSpacing(20)
 
         tabs = QTabWidget()
+        self.tabs = tabs
         tabs.addTab(self._create_sound_tab(), "Звук")
+        tabs.addTab(self._create_system_tab(), "Система")
         layout.addWidget(tabs)
 
         btn_close = QPushButton("Закрыть")
@@ -178,3 +190,37 @@ class SettingsDialog(QDialog):
         grid.setColumnStretch(1, 1)
         group_layout.addLayout(grid)
         return group
+
+    def _create_system_tab(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(14)
+
+        header = QLabel("Анимация")
+        header.setStyleSheet(
+            f"color: {theme.CYAN}; font-size: 15px; font-weight: 700; "
+            f"letter-spacing: 0.5px; padding: 8px 0; "
+            f"border-bottom: 1px solid {theme.BORDER};"
+        )
+        layout.addWidget(header)
+
+        self.chk_disable_animations = QCheckBox("Отключить анимацию")
+        self.chk_disable_animations.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_disable_animations.setChecked(not self.save.animations_enabled())
+        self.chk_disable_animations.toggled.connect(
+            lambda checked: self.save.set_animations(not bool(checked))
+        )
+        layout.addWidget(self.chk_disable_animations)
+
+        hint = QLabel(
+            "Отключает необязательные анимации: движение фона меню, фоновую "
+            "анимацию тайлов и щита, скольжение объектов, взрывы и эффекты, "
+            "а также задержку окна победы. Игровое состояние, ходы и история "
+            "отмены не меняются. Анимации с флагом «всегда включено» остаются."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {theme.MUTED}; font-size: 13px;")
+        layout.addWidget(hint)
+        layout.addStretch(1)
+        return widget

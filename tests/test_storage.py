@@ -29,7 +29,7 @@ class TestDefaults(SaveDataTestCase):
     def test_fresh_save(self):
         s = self.make()
         self.assertEqual(s.completed, {})
-        self.assertEqual(s.settings, {"sound": True, "volumes": {}})
+        self.assertEqual(s.settings, {"sound": True, "volumes": {}, "animations": True})
         self.assertFalse(s.load_error)
         self.assertEqual(s.completed_count, 0)
         self.assertFalse(self.path.exists())
@@ -137,16 +137,31 @@ class TestSettingsAndReset(SaveDataTestCase):
         s.set_sound(True)
         self.assertTrue(self.make().settings["sound"])
 
+    def test_animations_setting_persists(self):
+        s = self.make()
+        self.assertTrue(s.animations_enabled())
+        s.set_animations(False)
+        self.assertFalse(s.settings["animations"])
+        self.assertFalse(s.animations_enabled())
+        self.assertFalse(self.make().animations_enabled())
+        s.set_animations(False)  # no change, still consistent
+        self.assertFalse(self.make().animations_enabled())
+        s.set_animations(True)
+        self.assertTrue(self.make().animations_enabled())
+
     def test_reset_progress_keeps_settings(self):
         s = self.make()
         s.record_completion(1, 300)
         s.set_sound(False)
+        s.set_animations(False)
         s.reset_progress()
         self.assertEqual(s.completed, {})
         self.assertFalse(s.settings["sound"])
+        self.assertFalse(s.settings["animations"])
         reloaded = self.make()
         self.assertEqual(reloaded.completed, {})
         self.assertFalse(reloaded.settings["sound"])
+        self.assertFalse(reloaded.settings["animations"])
 
 
 class TestCorruptSaves(SaveDataTestCase):
@@ -156,7 +171,7 @@ class TestCorruptSaves(SaveDataTestCase):
         s = self.make()
         self.assertTrue(s.load_error)
         self.assertEqual(s.completed, {})
-        self.assertEqual(s.settings, {"sound": True, "volumes": {}})
+        self.assertEqual(s.settings, {"sound": True, "volumes": {}, "animations": True})
         self.assertEqual(s.start_level(), 1)
         # the next real write repairs the file
         s.record_completion(1, 400)
@@ -192,6 +207,7 @@ class TestCorruptSaves(SaveDataTestCase):
         self.assertEqual(s.best_moves(4), 600)
         self.assertEqual(s.completed[4]["score"], 600)
         self.assertFalse(s.settings["sound"])
+        self.assertTrue(s.settings["animations"])  # old saves default to animations on
 
     def test_save_is_atomic_and_leaves_no_temp_files(self):
         s = self.make()
@@ -203,7 +219,8 @@ class TestCorruptSaves(SaveDataTestCase):
         self.assertEqual(payload["version"], 1)
         self.assertEqual(payload["completed"]["1"], {"moves": 123, "score": 123})
         self.assertEqual(payload["completed"]["2"], {"moves": 456, "score": 456})
-        self.assertEqual(payload["settings"], {"sound": True, "volumes": {}})
+        self.assertEqual(payload["settings"],
+                         {"sound": True, "volumes": {}, "animations": True})
 
     def test_unwritable_location_reports_failure(self):
         # A regular file where a parent directory is needed makes saving fail.

@@ -31,13 +31,13 @@ class SaveData:
     def __init__(self, path: str | os.PathLike | None = None):
         self.path = Path(path) if path is not None else default_save_path()
         self.completed: dict[int, dict[str, int]] = {}
-        self.settings: dict[str, any] = {"sound": True, "volumes": {}}
+        self.settings: dict[str, any] = {"sound": True, "volumes": {}, "animations": True}
         self.load_error = False
         self.load()
 
     def load(self) -> None:
         self.completed = {}
-        self.settings = {"sound": True, "volumes": {}}
+        self.settings = {"sound": True, "volumes": {}, "animations": True}
         self.load_error = False
         if not self.path.is_file():
             return
@@ -56,9 +56,10 @@ class SaveData:
             settings = raw.get("settings") or {}
             self.settings["sound"] = bool(settings.get("sound", True))
             self.settings["volumes"] = dict(settings.get("volumes", {}))
+            self.settings["animations"] = bool(settings.get("animations", True))
         except Exception:
             self.completed = {}
-            self.settings = {"sound": True, "volumes": {}}
+            self.settings = {"sound": True, "volumes": {}, "animations": True}
             self.load_error = True
 
     def save(self) -> bool:
@@ -71,6 +72,7 @@ class SaveData:
             "settings": {
                 "sound": bool(self.settings.get("sound", True)),
                 "volumes": {k: float(v) for k, v in self.settings.get("volumes", {}).items()},
+                "animations": bool(self.settings.get("animations", True)),
             },
         }
         try:
@@ -136,6 +138,16 @@ class SaveData:
         if self.settings.get("sound") != enabled:
             self.settings["sound"] = enabled
             self.save()
+
+    def set_animations(self, enabled: bool) -> None:
+        """Persist the user preference: ``True`` = animations enabled."""
+        enabled = bool(enabled)
+        if self.settings.get("animations") != enabled:
+            self.settings["animations"] = enabled
+            self.save()
+
+    def animations_enabled(self) -> bool:
+        return bool(self.settings.get("animations", True))
 
     def set_volume(self, name: str, value: float) -> None:
         if "volumes" not in self.settings:
