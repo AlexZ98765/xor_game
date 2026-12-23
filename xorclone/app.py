@@ -11,7 +11,6 @@ from . import dialogs
 from .audio import SoundEngine
 from .editor import EditorPage
 from .game import GamePage
-from .generator_ui import GeneratorPage
 from .help import HelpPage
 from .icon import make_app_icon
 from .levelkit import MapFileError, load_map_file, renumber, validate_rows
@@ -49,16 +48,17 @@ class MainWindow(QMainWindow):
         self.game = GamePage(self.builtin_levels, self.save, self.audio)
         self.help_page = HelpPage(self.audio)
         self.editor = EditorPage(self.audio)
-        self.generator = GeneratorPage(self.audio)
+        # The generator screen (generator_ui.GeneratorPage) is intentionally
+        # not connected to the main window right now: map generation remains
+        # available as lab/CLI code only.
         for page in (self.menu, self.levels_page, self.game, self.help_page,
-                     self.editor, self.generator):
+                     self.editor):
             self.stack.addWidget(page)
 
         self.menu.play_requested.connect(self._continue_game)
         self.menu.levels_requested.connect(lambda: self._show_levels(False))
         self.menu.help_requested.connect(lambda: self._show_help("menu"))
         self.menu.editor_requested.connect(self._show_editor)
-        self.menu.generator_requested.connect(self._show_generator)
         self.menu.quit_requested.connect(self.close)
 
         self.levels_page.back_requested.connect(self._show_menu)
@@ -72,9 +72,6 @@ class MainWindow(QMainWindow):
 
         self.editor.back_requested.connect(self._show_menu)
         self.editor.play_requested.connect(self._play_custom_levels)
-        self.generator.back_requested.connect(self._show_menu)
-        self.generator.play_levels_requested.connect(self._play_custom_levels)
-        self.generator.edit_levels_requested.connect(self._open_in_editor)
 
         if custom_levels:
             self._play_custom_levels(custom_levels, custom_index)
@@ -112,14 +109,6 @@ class MainWindow(QMainWindow):
 
     def _show_editor(self) -> None:
         self.editor.audio.play("click")
-        self.stack.setCurrentWidget(self.editor)
-
-    def _show_generator(self) -> None:
-        self.generator.audio.play("click")
-        self.stack.setCurrentWidget(self.generator)
-
-    def _open_in_editor(self, levels, index: int = 0) -> None:
-        self.editor.set_pack(levels, index, source="из генератора")
         self.stack.setCurrentWidget(self.editor)
 
     def _help_back_action(self) -> None:

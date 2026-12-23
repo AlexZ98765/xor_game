@@ -175,30 +175,9 @@ def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
 # ---------------------------------------------------------------------------
 # Force fields
 # ---------------------------------------------------------------------------
-# def _draw_hfield(p: QPainter, t: float) -> None:
-#     pulse = 0.5 + 0.5 * math.sin(t * 3.0)
-#     _glow(p, 12.0, 12.0, 11.6, "#5dffa0", 0.16 + 0.12 * pulse)
-#     outer = QPolygonF([
-#         QPointF(12.0, 3.0), QPointF(21.0, 12.0),
-#         QPointF(12.0, 21.0), QPointF(3.0, 12.0),
-#     ])
-#     p.setBrush(_c("#5dffa0", 0.08 + 0.08 * pulse))
-#     p.setPen(_pen("#8affbf", 1.5, 0.72 + 0.28 * pulse))
-#     p.drawPolygon(outer)
-#     inner = QPolygonF([
-#         QPointF(12.0, 8.2), QPointF(15.8, 12.0),
-#         QPointF(12.0, 15.8), QPointF(8.2, 12.0),
-#     ])
-#     p.setPen(NO_PEN)
-#     p.setBrush(_c("#b6ffd9", 0.85))
-#     p.drawPolygon(inner)
-#     p.setPen(_pen("#5dffa0", 1.5, 0.9))
-#     for x1, y1, x2, y2 in ((1.2, 12.0, 3.0, 12.0), (21.0, 12.0, 22.8, 12.0),
-#                            (12.0, 1.2, 12.0, 3.0), (12.0, 21.0, 12.0, 22.8)):
-#         p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
-
-
-def _draw_hfield(p: QPainter, t: float) -> None:
+# H-field (g): horizontal cyan waves — passes horizontal movement.
+# V-field (w): vertical green diamond threads — passes vertical movement.
+def _draw_vfield(p: QPainter, t: float) -> None:
     pulse = 0.5 + 0.5 * math.sin(t * 3.0)
     _glow(p, 12.0, 12.0, 11.6, "#5dffa0", 0.16 + 0.12 * pulse)
 
@@ -258,7 +237,7 @@ def _draw_hfield(p: QPainter, t: float) -> None:
     p.drawPath(glint)
 
 
-def _draw_vfield(p: QPainter, t: float) -> None:
+def _draw_hfield(p: QPainter, t: float) -> None:
     pulse = 0.5 + 0.5 * math.sin(t * 3.0 + 1.0)
     _glow(p, 12.0, 12.0, 11.6, "#3ee6ff", 0.16 + 0.12 * pulse)
     p.setBrush(NO_BRUSH)
@@ -904,8 +883,8 @@ def draw_shield(p: QPainter, player: int, active: bool = True,
 # Public dispatcher
 # ---------------------------------------------------------------------------
 HANDLERS = {
-    "g": lambda p, t, **k: _draw_hfield(p, t),
-    "w": lambda p, t, **k: _draw_vfield(p, t),
+    "g": lambda p, t, **k: _draw_hfield(p, t),   # H-field: cyan horizontal waves
+    "w": lambda p, t, **k: _draw_vfield(p, t),   # V-field: green vertical diamonds
     "m": lambda p, t, **k: _draw_mask(p, True, t),
     "x": lambda p, t, **k: (_draw_mask(p, False, t), _draw_switch_badge(p)),
     "s": lambda p, t, **k: _draw_fish(p, t),

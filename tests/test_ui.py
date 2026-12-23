@@ -435,6 +435,48 @@ class TestGameplayScreen(UITestCase):
         self.assertGreater(shot.width(), 100)
 
 
+class TestFieldTileVisuals(UITestCase):
+    @staticmethod
+    def _avg_rgb(ch: str) -> tuple[float, float, float]:
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from xorclone import tiles
+
+        img = QImage(96, 96, QImage.Format.Format_ARGB32)
+        img.fill(QColor(0, 0, 0, 0))
+        p = QPainter(img)
+        try:
+            tiles.draw_tile(p, 12, 12, 72, ch, t=0.0)
+        finally:
+            p.end()
+        r = g = b = a = 0.0
+        for y in range(img.height()):
+            for x in range(img.width()):
+                c = img.pixelColor(x, y)
+                al = float(c.alpha())
+                if al > 40:
+                    r += c.red() * al
+                    g += c.green() * al
+                    b += c.blue() * al
+                    a += al
+        return r / a, g / a, b / a
+
+    def test_h_field_is_cyan_waves_v_field_green_diamonds(self):
+        from xorclone import help as help_page
+        from xorclone.levelkit import TILE_NAMES
+
+        gr, gg, gb = self._avg_rgb("g")
+        wr, wg, wb = self._avg_rgb("w")
+        self.assertGreater(gb, gr + 80)   # H-field (g) draws cyan waves
+        self.assertGreater(gb, gg + 5)
+        self.assertGreater(wg, wb + 10)   # V-field (w) draws green diamond threads
+        self.assertGreater(wg, wr + 80)
+        self.assertIn("голубое", TILE_NAMES["g"])
+        self.assertIn("зелёное", TILE_NAMES["w"])
+        legend = {char: name for char, name, *_ in help_page.LEGEND}
+        self.assertIn("голубое", legend["g"])
+        self.assertIn("зелёное", legend["w"])
+
+
 class TestLevelCard(UITestCase):
     def test_click_emits_only_when_unlocked(self):
         save = SaveData(self._case_dir / "cards.json")

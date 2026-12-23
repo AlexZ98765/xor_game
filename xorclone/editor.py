@@ -34,6 +34,8 @@ from . import dialogs, theme, tiles
 from .audio import SoundEngine
 from .engine import H, W
 from .levelkit import (
+    MAX_MAP_PIECES,
+    MAX_TELEPORTS,
     TILE_NAMES,
     TILE_ORDER,
     MapFileError,
@@ -334,6 +336,9 @@ class EditorBoard(QWidget):
             return None
         src = [str(r) for r in block]
         changes: list[tuple[int, int, str]] = []
+        counts = {"T": sum(row.count("T") for row in self._rows),
+                  "t": sum(row.count("t") for row in self._rows)}
+        limits = {"T": MAX_TELEPORTS, "t": MAX_MAP_PIECES}
         min_x = min_y = 10 ** 6
         max_x = max_y = -1
         for dy, row in enumerate(src):
@@ -344,10 +349,20 @@ class EditorBoard(QWidget):
                 tx = int(x0) + dx
                 if tx <= 0 or tx >= W - 1 or ch not in TILE_NAMES:
                     continue
+                old = self._rows[ty][tx]
+                if old != ch and ch in limits:
+                    # Placing another teleport/map piece beyond the limit is
+                    # simply skipped (the rest of the pasted block still fits).
+                    if counts[ch] >= limits[ch]:
+                        continue
                 min_x, max_x = min(min_x, tx), max(max_x, tx)
                 min_y, max_y = min(min_y, ty), max(max_y, ty)
-                if self._rows[ty][tx] != ch:
+                if old != ch:
                     changes.append((tx, ty, ch))
+                    if old in counts:
+                        counts[old] -= 1
+                    if ch in counts:
+                        counts[ch] += 1
         if max_x < 0:
             return None
         if changes:
@@ -401,10 +416,28 @@ class EditorBoard(QWidget):
     def _clamp_interior(x: int, y: int) -> tuple[int, int]:
         return max(1, min(W - 2, x)), max(1, min(H - 2, y))
 
+    def count_char(self, ch: str) -> int:
+        """How many times ``ch`` occurs on the current 32x32 board."""
+        return sum(row.count(ch) for row in self._rows)
+
+    def can_place(self, x: int, y: int, ch: str) -> bool:
+        """True if placing ``ch`` at ``(x, y)`` respects the tile-count limits."""
+        if ch == "T":
+            limit = MAX_TELEPORTS
+        elif ch == "t":
+            limit = MAX_MAP_PIECES
+        else:
+            return True
+        if self._rows[y][x] == ch:
+            return True
+        return self.count_char(ch) < limit
+
     def _apply_cell_raw(self, x: int, y: int, ch: str) -> bool:
         if self._read_only or not (0 <= x < W and 0 <= y < H) or ch not in TILE_NAMES:
             return False
         if is_border_cell(x, y) or self._rows[y][x] == ch:
+            return False
+        if not self.can_place(x, y, ch):
             return False
         self._rows[y][x] = ch
         self._patch_cell(x, y, ch)
@@ -414,10 +447,16 @@ class EditorBoard(QWidget):
 
     def apply_cell(self, x: int, y: int, ch: str) -> bool:
         """Edit one cell.  Standalone edits are undo steps; a mouse stroke is
-        grouped into a single undo step via ``edit_started``/``edit_finished``."""
+        grouped into a single undo step via ``edit_started``/``edit_finished``.
+
+        Placing more than two teleports or more than four map pieces is
+        rejected (returns False, the board is left untouched).
+        """
         if self._read_only or not (0 <= x < W and 0 <= y < H) or ch not in TILE_NAMES:
             return False
         if is_border_cell(x, y) or self._rows[y][x] == ch:
+            return False
+        if not self.can_place(x, y, ch):
             return False
         if self._stroke_edit:
             return self._apply_cell_raw(x, y, ch)

@@ -111,6 +111,37 @@ class TestValidate(unittest.TestCase):
         v3 = validate_rows(["".join(r) for r in rows])
         self.assertTrue(any("Фрагмент" in w for w in v3.warnings))
 
+    def test_hard_limits_for_teleports_and_map_pieces(self):
+        rows = [list(r) for r in template_level().rows]
+        for x in (10, 11):
+            rows[10][x] = "T"
+        for x in (10, 11, 12, 13):
+            rows[11][x] = "t"
+        ok_rows = ["".join(r) for r in rows]
+        v = validate_rows(ok_rows, check_gravity=True)
+        self.assertTrue(v.ok, v.errors)
+        self.assertFalse(any("телепорт" in w.lower() for w in v.warnings))
+        self.assertFalse(any("Фрагмент" in w for w in v.warnings))
+        # a third teleport is a hard error
+        rows[12][10] = "T"
+        v = validate_rows(["".join(r) for r in rows])
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Телепортов не может быть больше 2" in e for e in v.errors),
+                        v.errors)
+        rows[12][10] = "."
+        # a fifth map piece is a hard error
+        rows[11][14] = "t"
+        v = validate_rows(["".join(r) for r in rows])
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Фрагментов карты не может быть больше 4" in e
+                            for e in v.errors), v.errors)
+        # fewer pieces still only warn, not error
+        rows[11][14] = "."
+        rows[11][13] = "."
+        v = validate_rows(["".join(r) for r in rows])
+        self.assertTrue(v.ok, v.errors)
+        self.assertTrue(any("Фрагмент" in w for w in v.warnings))
+
     def test_validation_helpers(self):
         lv = template_level("X")
         self.assertEqual(lv.number, 1)

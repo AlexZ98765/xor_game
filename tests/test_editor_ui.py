@@ -319,6 +319,41 @@ class TestEditorBoard(QtCase):
         board.set_selection((-5, -5, 100, 100))
         self.assertEqual(board.selection(), (1, 1, 30, 30))
 
+    def test_teleport_and_map_piece_limits_on_board(self):
+        board = EditorBoard()
+        board.set_rows(template_level().rows)
+        self.track(board)
+        # at most four map pieces
+        for x in range(1, 5):
+            self.assertTrue(board.apply_cell(x, 2, "t"))
+        self.assertEqual(board.count_char("t"), 4)
+        self.assertFalse(board.apply_cell(5, 2, "t"))
+        self.assertFalse(board.can_place(5, 2, "t"))
+        self.assertEqual(board.rows()[2][5], ".")
+        self.assertIsNone(board.apply_block(("tt",), 6, 2))
+        self.assertEqual(board.count_char("t"), 4)
+        # erasing one piece frees a slot
+        self.assertTrue(board.apply_cell(1, 2, "."))
+        self.assertTrue(board.apply_cell(5, 2, "t"))
+        self.assertEqual(board.count_char("t"), 4)
+        # at most two teleports
+        self.assertTrue(board.apply_cell(1, 3, "T"))
+        self.assertTrue(board.apply_cell(2, 3, "T"))
+        self.assertEqual(board.count_char("T"), 2)
+        self.assertFalse(board.apply_cell(3, 3, "T"))
+        self.assertEqual(board.rows()[3][3], ".")
+        self.assertIsNone(board.apply_block(("TT",), 6, 3))
+        # a pasted block contributes only as many teleports as still allowed
+        self.assertTrue(board.apply_cell(2, 3, "."))
+        rect = board.apply_block(("TTTT",), 6, 3)
+        self.assertEqual(rect, (6, 3, 6, 3))
+        self.assertEqual(board.rows()[3][6], "T")
+        self.assertEqual(board.rows()[3][7], ".")
+        self.assertEqual(board.count_char("T"), 2)
+        # the outer frame is still intact
+        self.assertEqual(board.rows()[0], "#" * 32)
+        self.assertEqual(board.rows()[31], "#" * 32)
+
     def test_apply_block_and_erase_selection(self):
         board = EditorBoard()
         board.set_rows(template_level().rows)
@@ -1087,6 +1122,31 @@ class TestEditorPage(QtCase):
             self.assertEqual(spy.count(), 2)
             ask.assert_called_once()
 
+    def test_loaded_map_with_excess_teleports_or_pieces_is_rejected(self):
+        editor = self.make_editor()
+        rows = [list(r) for r in template_level("TooMany").rows]
+        for x in (5, 6, 7):
+            rows[5][x] = "T"
+        for x in (5, 6, 7, 8, 9):
+            rows[6][x] = "t"
+        editor.set_pack([Level(1, "TooMany", tuple("".join(r) for r in rows))], 0)
+        _pump(20)
+        v = editor.validation_of(0)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Телепортов не может быть больше 2" in e for e in v.errors),
+                        v.errors)
+        self.assertTrue(any("Фрагментов карты не может быть больше 4" in e
+                            for e in v.errors), v.errors)
+        self.assertFalse(editor.btn_play.isEnabled())
+        self.assertIn("Телепортов", editor.lbl_notes.text())
+        # deleting one excess teleport and one excess piece makes it valid
+        board = editor.board
+        self.assertTrue(board.apply_cell(7, 5, "."))
+        self.assertTrue(board.apply_cell(9, 6, "."))
+        _pump(20)
+        self.assertTrue(editor.validation_of(0).ok, editor.validation_of(0).errors)
+        self.assertTrue(editor.btn_play.isEnabled())
+
     def test_world_rule_in_editor_validation_and_highlights(self):
         editor = self.make_editor()
         board = editor.board
@@ -1183,15 +1243,25 @@ class TestGeneratorPage(QtCase):
         for i, g in enumerate(result):
             text = gen.list_results.item(i).text()
             self.assertIn(g.title, text)
+            self.assertIn(g.motif_title, text)
             self.assertIn(f"действий: {g.logical_actions}", text)
+            self.assertIn(f"типов: {g.object_kinds}", text)
+            self.assertIn(f"развилок: {g.decisions}", text)
+            self.assertIn(f"ложных веток: {g.traps}", text)
             self.assertIn(f"минимум {g.min_moves}", text)
         gen.list_results.setCurrentRow(2)
         _pump(20)
         self.assertEqual(gen.current, 2)
         self.assertIn("Карта 03", gen.lbl_preview.text())
+        self.assertIn(result[2].motif_title, gen.lbl_preview.text())
         self.assertIn("BFS", gen.lbl_solution.text())
         self.assertIn("Логические действия", gen.lbl_solution.text())
         self.assertIn(f"действий: {result[2].logical_actions}", gen.lbl_preview.text())
+        self.assertIn(f"типов: {result[2].object_kinds}", gen.lbl_preview.text())
+        self.assertIn(f"развилок: {result[2].decisions}", gen.lbl_preview.text())
+        self.assertIn(f"ложных веток: {result[2].traps}", gen.lbl_preview.text())
+        self.assertIn(f"первых действий: {result[2].first_events}", gen.lbl_solution.text())
+        self.assertIn(f"кукол {result[2].doll_pushes}", gen.lbl_solution.text())
 
     def test_generated_puzzles_are_built_from_interacting_objects(self):
         gen = self.make_generator()
@@ -1202,6 +1272,7 @@ class TestGeneratorPage(QtCase):
         puzzles = [g for g in result if g.family != "study"]
         self.assertEqual(len(studies), 2)
         self.assertTrue(puzzles)
+        self.assertEqual(len({g.motif for g in puzzles}), len(puzzles))
         for g in puzzles:
             text = "".join(g.rows)
             self.assertTrue(set(text) & set("dscpb"), g.title)
@@ -1215,13 +1286,21 @@ class TestGeneratorPage(QtCase):
             _pump(20)
             self.assertEqual(gen.current, i)
             self.assertIn(g.title, gen.lbl_preview.text())
+            self.assertIn(g.motif_title, gen.lbl_preview.text())
             self.assertIn(f"Карта {i + 1:02d}", gen.lbl_preview.text())
             self.assertIn(f"действий: {g.logical_actions}", gen.lbl_preview.text())
             self.assertIn(g.actions_text, gen.lbl_solution.text())
             item = gen.list_results.item(i).text()
             self.assertIn(g.title, item)
+            self.assertIn(g.motif_title, item)
             self.assertIn(f"действий: {g.logical_actions}", item)
+            self.assertIn(f"типов: {g.object_kinds}", item)
+            self.assertIn(f"развилок: {g.decisions}", item)
+            self.assertIn(f"ложных веток: {g.traps}", item)
+            self.assertIn(f"толчков: {g.pushes}", item)
             self.assertIn(g.family_title, item)
+            self.assertIn(f"первых действий: {g.first_events}", gen.lbl_solution.text())
+            self.assertIn(f"макс. серия {g.max_object_pushes}", gen.lbl_solution.text())
             self.assertEqual(gen.board.rows(), g.rows)
 
     def test_invalid_seed_is_reported(self):
@@ -1285,15 +1364,18 @@ class TestGeneratorPage(QtCase):
 
 
 class TestMainWindowCustomFlow(QtCase):
-    def test_menu_has_editor_and_generator_buttons(self):
+    def test_menu_has_editor_but_no_generator_entry(self):
         win = self.make_window(self._micro_builtin())
         self.assertEqual(win.menu.btn_editor.text().strip(), "✎  Редактор карт")
-        self.assertEqual(win.menu.btn_generator.text().strip(), "✦  Генератор карт")
+        self.assertFalse(hasattr(win.menu, "btn_generator"))
+        self.assertFalse(hasattr(win.menu, "generator_requested"))
+        self.assertFalse(hasattr(win, "generator"))
+        self.assertFalse(win.findChildren(GeneratorPage))
+        self.assertEqual(win.stack.count(), 5)
         win.resize(1180, 840)
         _pump(60)
         self.assertTrue(win.menu.btn_editor.isVisible())
-        self.assertTrue(win.menu.btn_generator.isVisible())
-        for btn in (win.menu.btn_editor, win.menu.btn_generator, win.menu.btn_quit):
+        for btn in (win.menu.btn_editor, win.menu.btn_quit):
             tip = btn.mapTo(win.menu, QPoint(btn.width() // 2, btn.height() - 1))
             self.assertLessEqual(tip.y(), win.menu.height())
 
@@ -1301,13 +1383,6 @@ class TestMainWindowCustomFlow(QtCase):
         _pump(40)
         self.assertIs(win.stack.currentWidget(), win.editor)
         win.editor._on_back()
-        _pump(40)
-        self.assertIs(win.stack.currentWidget(), win.menu)
-
-        win.menu.btn_generator.click()
-        _pump(40)
-        self.assertIs(win.stack.currentWidget(), win.generator)
-        win.generator._on_back()
         _pump(40)
         self.assertIs(win.stack.currentWidget(), win.menu)
 
@@ -1445,50 +1520,18 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertEqual(win.game.level.number, 2)
         self.assertIn("Карта 02", win.game.lbl_title.text())
 
-    def test_generated_pack_flows_to_editor_and_game(self):
+    def test_generated_pack_still_plays_through_custom_loader(self):
+        from xorclone.generator import generate_pack, levels_of
+
         win = self.make_window(self._micro_builtin())
-        win.menu.btn_generator.click()
-        _pump(40)
-        gen = win.generator
-        gen.edit_seed.setText("42")
-        idx = gen.combo_difficulty.findData("mixed")
-        gen.combo_difficulty.setCurrentIndex(idx)
-        gen.spin_count.setValue(3)
-        gen._on_generate_clicked()
-        _pump(40)
-        self.assertEqual(len(gen.generated), 3)
-        expected = [g.rows for g in gen.generated]
-
-        gen.list_results.setCurrentRow(1)
-        _pump(20)
-        gen._on_edit()
-        _pump(60)
-        self.assertIs(win.stack.currentWidget(), win.editor)
-        self.assertEqual([lv.rows for lv in win.editor.levels], expected)
-        self.assertEqual(win.editor.current, 1)
-        self.assertEqual(win.editor.board.rows(), expected[1])
-        self.assertTrue(win.editor.btn_play.isEnabled())
-
-        # play the second map straight from the editor
-        win.editor._on_play()
+        pack = levels_of(generate_pack(2, "study", seed=42))
+        self.assertTrue(win._play_custom_levels(pack, 1))
         _pump(80)
         self.assertIs(win.stack.currentWidget(), win.game)
         self.assertTrue(win.custom_mode)
         self.assertEqual(win.game.level.number, 2)
-        self.assertEqual(win.game.level.rows, expected[1])
+        self.assertEqual(win.game.level.rows, pack[1].rows)
         self.assertEqual(win.game.state.status, "playing")
-
-        # generator can also launch its pack directly, from a chosen card
-        win._show_generator()
-        _pump(40)
-        gen._on_play()
-        _pump(80)
-        self.assertIs(win.stack.currentWidget(), win.game)
-        self.assertEqual(win.game.level.number, 2)
-        # and the next-card button from a generated map works
-        _key(win.game, Qt.Key.Key_Escape)
-        self.assertEqual(win.game.overlay.mode, "pause")
-        _key(win.game, Qt.Key.Key_Escape)
 
     def test_custom_quicksave_restores_level_and_state(self):
         win = self.make_window(self._micro_builtin(), custom_levels=_custom_pack(), custom_index=0)

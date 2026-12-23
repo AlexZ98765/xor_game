@@ -45,8 +45,8 @@ TILE_NAMES: dict[str, str] = {
     "x": "Маска-переключатель",
     "t": "Фрагмент карты",
     "G": "Выход",
-    "g": "H-поле (зелёное)",
-    "w": "V-поле (голубое)",
+    "g": "H-поле (голубое)",
+    "w": "V-поле (зелёное)",
     "s": "Рыба",
     "c": "Курица",
     "b": "H-бомба",
@@ -70,6 +70,10 @@ DOWN_GRAVITY_CHARS = frozenset({"s", "b"})
 LEFT_GRAVITY_CHARS = frozenset({"c", "p"})
 DOWN_UNSUPPORTED = frozenset({".", "w"})
 LEFT_UNSUPPORTED = frozenset({".", "g"})
+
+# Hard limits for special tiles on a map.
+MAX_TELEPORTS = 2
+MAX_MAP_PIECES = 4
 
 
 class MapFileError(ValueError):
@@ -199,12 +203,21 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
             v.errors.extend(gravity_support_errors(row_list))
 
     teleports = counts.get("T", 0)
-    if teleports == 1:
+    if teleports > MAX_TELEPORTS:
+        v.errors.append(
+            f"Телепортов не может быть больше {MAX_TELEPORTS}, а сейчас {teleports}"
+        )
+    elif teleports == 1:
         v.warnings.append("Один телепорт не работает: нужно 0 или 2")
-    elif teleports % 2 == 1 and teleports > 1:
-        v.warnings.append("Нечётное число телепортов: последний останется без пары")
-    if counts.get("t", 0) not in (0, 4):
-        v.warnings.append("Фрагментов карты обычно 4 — они открывают четыре четверти миникарты")
+    pieces = counts.get("t", 0)
+    if pieces > MAX_MAP_PIECES:
+        v.errors.append(
+            f"Фрагментов карты не может быть больше {MAX_MAP_PIECES}, а сейчас {pieces}"
+        )
+    elif pieces not in (0, MAX_MAP_PIECES):
+        v.warnings.append(
+            f"Фрагментов карты обычно {MAX_MAP_PIECES} — они открывают четыре четверти миникарты"
+        )
 
     if not v.errors:
         try:

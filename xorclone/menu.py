@@ -95,7 +95,6 @@ class MenuPage(QWidget):
     levels_requested = Signal()
     help_requested = Signal()
     editor_requested = Signal()
-    generator_requested = Signal()
     quit_requested = Signal()
 
     def __init__(self, save: SaveData, audio: SoundEngine, parent=None):
@@ -146,13 +145,6 @@ class MenuPage(QWidget):
         self.btn_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_editor.clicked.connect(self._on_editor)
         tools.addWidget(self.btn_editor)
-        self.btn_generator = QPushButton("✦  Генератор карт")
-        self.btn_generator.setProperty("kind", "ghost")
-        self.btn_generator.setFixedHeight(42)
-        self.btn_generator.setToolTip("Генерировать проверенные головоломки: этюды в 1 ход и многоходовые лабиринты")
-        self.btn_generator.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_generator.clicked.connect(self._on_generator)
-        tools.addWidget(self.btn_generator)
         col.addLayout(tools)
 
         self.btn_settings = QPushButton("⚙  Настройки")
@@ -216,9 +208,6 @@ class MenuPage(QWidget):
 
     def _on_editor(self) -> None:
         self._click(self.editor_requested)
-
-    def _on_generator(self) -> None:
-        self._click(self.generator_requested)
 
     def _on_settings(self) -> None:
         from .settings import SettingsDialog
