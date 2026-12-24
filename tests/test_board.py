@@ -350,6 +350,40 @@ class BoardResizeTestCase(unittest.TestCase):
         # Active B is drawn once by the pinned shield layer, not by the slide.
         self.assertEqual(sum(1 for c in calls if c == (0, True)), 1)
 
+    def test_fog_is_painted_above_slides_shields_and_effects(self):
+        from xorclone.engine import FISH
+
+        board = self.make_board(MICRO_ROWS)
+        board.grab()
+        order: list[str] = []
+        original = {
+            "anim": board._render_anim_cache,
+            "shield": board._render_shield_cache,
+            "effect": board._paint_effect,
+            "fog": board._render_fog,
+        }
+
+        def recording(name):
+            def call(*args, **kwargs):
+                order.append(name)
+                return original[name](*args, **kwargs)
+            return call
+
+        board.notify_events([("move", FISH, 4, 5, 4, 6),
+                             ("collect", "mask", 5, 5)])
+        board._invalidate()
+        with mock.patch.object(board, "_render_anim_cache", side_effect=recording("anim")), \
+                mock.patch.object(board, "_render_shield_cache", side_effect=recording("shield")), \
+                mock.patch.object(board, "_paint_effect", side_effect=recording("effect")), \
+                mock.patch.object(board, "_render_fog", side_effect=recording("fog")):
+            self.assertFalse(board.grab().isNull())
+        self.assertIn("effect", order)
+        self.assertIn("shield", order)
+        self.assertIn("fog", order)
+        self.assertEqual(order[-1], "fog")
+        self.assertLess(order.index("anim"), order.index("fog"))
+        self.assertLess(order.index("effect"), order.index("fog"))
+
     def test_disabling_animations_finishes_zoom_pan_immediately(self):
         board = self.make_board(MICRO_ROWS)
         board.set_zoomed(True)

@@ -973,12 +973,6 @@ class BoardView(QWidget):
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["anim"] += time.perf_counter() - t0
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
-        fog_main, fog_stars = self._render_fog(side, dpr)
-        if fog_main is not None: p.drawPixmap(QPointF(bx, by), fog_main)
-        if fog_stars is not None: p.drawPixmap(QPointF(bx, by), fog_stars)
-        if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["fog"] += time.perf_counter() - t0
-
-        if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
         for eff in self._effects:
             if eff["kind"] != "slide": continue
             age = t - eff["t0"]
@@ -997,6 +991,15 @@ class BoardView(QWidget):
             if age < 0.0 or (k := age / eff["dur"]) > 1.25 or not self._effect_visible(eff): continue
             self._paint_effect(p, eff, min(1.0, k), bx, by, cs, cam_x, cam_y)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["effects"] += time.perf_counter() - t0
+
+        # The veil of darkness is the topmost board layer: moving objects,
+        # shields and effects are drawn underneath it and stay hidden while
+        # they cross unexplored cells.
+        if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
+        fog_main, fog_stars = self._render_fog(side, dpr)
+        if fog_main is not None: p.drawPixmap(QPointF(bx, by), fog_main)
+        if fog_stars is not None: p.drawPixmap(QPointF(bx, by), fog_stars)
+        if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["fog"] += time.perf_counter() - t0
 
         p.restore()
 
