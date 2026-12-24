@@ -35,6 +35,7 @@ from xorclone.engine import (
     STATUS_OUT_OF_MOVES,
     STATUS_PLAYING,
     STATUS_WON,
+    SUN,
     SWIFT,
     UP,
     UP_BOMB,
@@ -676,6 +677,63 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertNotIn("s", "".join(st.to_rows()))
         self.assertIn(("spikes_destroy", FISH, 5, 6, 5, 7), st.events)
         self.assertEqual(st.alive, [True, True])
+
+    def test_chain_of_objects_is_fully_destroyed_by_hedgehog(self):
+        # Column of three fish falls onto a hedgehog: every fish must vanish,
+        # none may stay hovering one step above the spikes.
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 7): "B", (5, 7): "m",
+            (5, 6): "s", (5, 5): "s", (5, 4): "s", (5, 8): "z",
+            (2, 12): "A",
+        }))
+        st.do_move(LEFT)   # pick the mask supporting the column
+        st.do_move(RIGHT)  # step away, the column falls into the hedgehog
+        self.assertNotIn("s", "".join(st.to_rows()))
+        self.assertEqual(st.icon_at(5, 8), SPIKES)
+        destroys = [e for e in st.events if e[0] == "spikes_destroy"]
+        self.assertEqual(len(destroys), 3)
+        self.assertEqual(st.active_pos(), (6, 7))
+        self.assertEqual(st.status, STATUS_PLAYING)
+        # the bugs were "hovering" cells just above the spikes
+        for y in range(1, 8):
+            self.assertNotIn(st.icon_at(5, y), (FISH,))
+
+        # The same works for a horizontal chain of swifts flying right.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 4): "B", (4, 5): "m",
+            (1, 5): "r", (2, 5): "r", (3, 5): "r", (5, 5): "z",
+            (2, 12): "A",
+        }))
+        st.do_move(DOWN)  # onto the mask
+        st.do_move(UP)    # off it: swifts fly right into the hedgehog
+        self.assertNotIn("r", "".join(st.to_rows()))
+        self.assertEqual(st.icon_at(5, 5), SPIKES)
+        destroys = [e for e in st.events if e[0] == "spikes_destroy"]
+        self.assertEqual(len(destroys), 3)
+        self.assertEqual(st.active_pos(), (4, 4))
+
+    def test_little_sun_lifts_fog_forever(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "*", (2, 12): "A",
+        }))
+        self.assertFalse(st.sun_found)
+        self.assertEqual(st.icon_at(5, 5), SUN)
+        st.do_move(RIGHT)
+        self.assertTrue(st.sun_found)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.icon_at(5, 5), PLAYER0)
+        self.assertNotIn("*", "".join(st.to_rows()))
+        self.assertIn(("collect", "sun", 5, 5), st.events)
+        self.assertEqual(st.moves_used, 1)
+
+        # A clone keeps the sunlight, and undo cannot switch it off again.
+        cp = st.clone()
+        self.assertTrue(cp.sun_found)
+        self.assertTrue(st.undo())
+        self.assertTrue(st.sun_found)
+        self.assertEqual(char_at(st, 5, 5), "*")
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.moves_used, 0)
 
     def test_lever_toggles_lever_gate_and_restores_floor_device(self):
         st = GameState(room((1, 1, 15, 15), {

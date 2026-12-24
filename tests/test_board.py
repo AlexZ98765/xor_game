@@ -183,7 +183,7 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertFalse(board.grab().isNull())
 
     def test_extended_tiles_render_on_the_board(self):
-        symbols = "!ruhqfilLoNn><^vz"
+        symbols = "*!ruhqfilLoNn><^vz"
         placements = {(2, 2): "B", (29, 29): "A", (28, 28): "G"}
         for i, ch in enumerate(symbols):
             placements[(3 + i, 5)] = ch
@@ -194,6 +194,33 @@ class BoardResizeTestCase(unittest.TestCase):
         # open/active appearance without touching the grid
         board.state.lever_on = True
         board.refresh()
+        self.assertFalse(board.grab().isNull())
+
+    def test_little_sun_removes_all_fog_permanently(self):
+        rows = room((1, 1, 30, 30), {
+            (4, 5): "B", (5, 5): "*", (28, 28): "A", (27, 27): "G",
+        })
+        board = self.make_board(rows)
+        board.grab()
+        before = board._fog.revealed_bytes()
+        self.assertFalse(all(before))
+        self.assertNotEqual(board._render_fog(board.board_rect().width(),
+                                             board.devicePixelRatioF()), (None, None))
+
+        self.assertTrue(board.state.do_move(RIGHT))  # pick up the little sun
+        board.notify_events(list(board.state.events))
+        self.assertTrue(all(board._fog.revealed_bytes()))
+        self.assertEqual(board._render_fog(board.board_rect().width(),
+                                           board.devicePixelRatioF()), (None, None))
+        self.assertTrue(any(e["kind"] == "burst" and e.get("label") == "СВЕТ"
+                            for e in board._effects))
+        self.assertFalse(board.grab().isNull())
+
+        # Undo restores the tile, but the sunlight stays (fog never returns).
+        self.assertTrue(board.state.undo())
+        self.assertTrue(board.state.sun_found)
+        board.refresh()
+        self.assertTrue(all(board._fog.revealed_bytes()))
         self.assertFalse(board.grab().isNull())
 
     def test_gate_state_change_forces_full_base_redraw(self):

@@ -88,6 +88,7 @@ MINI_COLORS = {
     "v": "#3ee6ff",
     "z": "#ff5c7a",   # hedgehog spikes
     "t": "#b18cff",
+    "*": "#ffe08a",   # little sun: reveals the whole map
     "x": "#8f7bff",
     "G": "#5dffa0",
     "T": "#3b82f6",   # teleport: blue
@@ -163,7 +164,8 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
 
     cell = rect.width() / 32.0
     grid = state.grid
-    revealed = [bool(state.have_map & (1 << i)) for i in range(4)]
+    sun = bool(getattr(state, "sun_found", False))
+    revealed = [sun or bool(state.have_map & (1 << i)) for i in range(4)]
     for gy in range(32):
         for gx in range(32):
             qi = (0 if gx < 16 else 1) + (0 if gy < 16 else 2)
@@ -403,20 +405,25 @@ class RadarCard(QWidget):
                  theme.AMBER, theme.GREEN)
 
             _small_caps(p, QRectF(left_x, 88.0, left_w * 0.6, 16.0), "КАРТА", theme.MUTED)
-            pieces = bin(st.have_map).count("1")
+            sun = bool(getattr(st, "sun_found", False))
+            pieces = 4 if sun else bin(st.have_map).count("1")
             _small_caps(p, QRectF(left_x + left_w * 0.5, 88.0, left_w * 0.5, 16.0),
                         f"{pieces} / 4", theme.DIM, AMP.AlignRight | AMP.AlignVCenter, 10)
             pip_w, pip_h, gap = 22.0, 9.0, 5.0
             for i in range(4):
                 pr = QRectF(left_x + i * (pip_w + gap), 112.0, pip_w, pip_h)
-                has = bool(st.have_map & (1 << i))
+                has = sun or bool(st.have_map & (1 << i))
                 if has:
                     p.setPen(NO_PEN)
-                    p.setBrush(_c("#b18cff", 0.35))
+                    p.setBrush(_c("#ffd166" if sun else "#b18cff", 0.35))
                     p.drawRoundedRect(pr.adjusted(-2.0, -2.0, 2.0, 2.0), 6.0, 6.0)
                     grad = QLinearGradient(pr.left(), 0.0, pr.right(), 0.0)
-                    grad.setColorAt(0.0, QColor("#c7b6ff"))
-                    grad.setColorAt(1.0, QColor("#7a5cff"))
+                    if sun:
+                        grad.setColorAt(0.0, QColor("#fff3b0"))
+                        grad.setColorAt(1.0, QColor("#ffd166"))
+                    else:
+                        grad.setColorAt(0.0, QColor("#c7b6ff"))
+                        grad.setColorAt(1.0, QColor("#7a5cff"))
                     p.setBrush(QBrush(grad))
                     p.drawRoundedRect(pr, 4.5, 4.5)
                 else:
@@ -425,12 +432,17 @@ class RadarCard(QWidget):
                     p.drawRoundedRect(pr, 4.5, 4.5)
             p.setFont(theme.ui_font(11, QFont.Weight.Normal))
             p.setPen(QColor(theme.DIM))
-            p.drawText(QRectF(left_x, 130.0, left_w + 16.0, 20.0),
-                       AMP.AlignLeft | AMP.AlignVCenter,
-                       "Собирайте фрагменты,")
-            p.drawText(QRectF(left_x, 143.0, left_w + 16.0, 16.0),
-                       AMP.AlignLeft | AMP.AlignVCenter,
-                       "чтобы открыть карту.")
+            if sun:
+                p.drawText(QRectF(left_x, 130.0, left_w + 16.0, 20.0),
+                           AMP.AlignLeft | AMP.AlignVCenter,
+                           "Солнышко сняло всю тьму.")
+            else:
+                p.drawText(QRectF(left_x, 130.0, left_w + 16.0, 20.0),
+                           AMP.AlignLeft | AMP.AlignVCenter,
+                           "Собирайте фрагменты,")
+                p.drawText(QRectF(left_x, 143.0, left_w + 16.0, 16.0),
+                           AMP.AlignLeft | AMP.AlignVCenter,
+                           "чтобы открыть карту.")
         p.end()
 
 class MovesCard(QWidget):
@@ -826,7 +838,7 @@ class GamePage(QWidget):
             return
         for e in events:
             if e[0] == "collect":
-                self.audio.play("map" if e[1] == "map" else "collect")
+                self.audio.play("map" if e[1] in ("map", "sun") else "collect")
                 break
 
         if "field_destroyed" in names:

@@ -212,9 +212,9 @@ class TestValidate(unittest.TestCase):
     def test_palette_covers_every_editor_character(self):
         # Every tile (including the cracked wall and all extended objects) is
         # available as an editor brush, in palette order.
-        self.assertEqual(len(TILE_ORDER), 33)
+        self.assertEqual(len(TILE_ORDER), 34)
         self.assertEqual(set(TILE_ORDER), set(TILE_NAMES))
-        expected = set(".mscgwbpdxtGTAB#!ruhqfilLoNn><^vz")
+        expected = set(".mscgwbpdxt*GTAB#!ruhqfilLoNn><^vz")
         self.assertEqual(set(TILE_ORDER), expected)
         self.assertIn("!", TILE_ORDER)
         self.assertIn("!", TILE_NAMES)
@@ -232,7 +232,7 @@ class TestValidate(unittest.TestCase):
             return make_rows(((1, 1, 30, 30),), base)
 
         # Every new symbol is accepted by validation and the engine.
-        symbols = "!ruhqfilLoNn><^vz"
+        symbols = "*!ruhqfilLoNn><^vz"
         placements = {}
         x = 3
         for ch in symbols:

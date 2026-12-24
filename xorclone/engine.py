@@ -55,6 +55,7 @@ TURN_L = 29         # "<" — leftward
 TURN_U = 30         # "^" — upward
 TURN_D = 31         # "v" — downward
 SPIKES = 32         # "z" — hedgehog: destroys pushed/moving objects, kills shield
+SUN = 33            # "*" — little sun: permanently clears the whole fog of war
 
 PLAYER_NAMES = {0: "Questor", 1: "Magus"}
 
@@ -92,6 +93,7 @@ CHAR_TO_ICON = {
     "^": TURN_U,
     "v": TURN_D,
     "z": SPIKES,
+    "*": SUN,
 }
 
 ICON_TO_CHAR = {
@@ -128,6 +130,7 @@ ICON_TO_CHAR = {
     TURN_U: "^",
     TURN_D: "v",
     SPIKES: "z",
+    SUN: "*",
 }
 
 # ---------------------------------------------------------------------------
@@ -212,6 +215,7 @@ ACTIONS = {
     TURN_U: (MVI_NONE, CT_BLOCK, 0, 0),
     TURN_D: (MVI_NONE, CT_BLOCK, 0, 0),
     SPIKES: (MVI_NONE, CT_BLOCK, 0, 0),
+    SUN: (MVI_NONE, CT_PICKUP, 0, 0),
 }
 
 STATUS_PLAYING = "playing"
@@ -386,6 +390,7 @@ class GameState:
         self.alive = [True, True]
         self.wall_vis = True
         self.have_map = 0
+        self.sun_found = False
         self.status = STATUS_PLAYING
 
         self.events: list[tuple] = []
@@ -420,6 +425,7 @@ class GameState:
         other.alive = list(self.alive)
         other.wall_vis = self.wall_vis
         other.have_map = self.have_map
+        other.sun_found = self.sun_found
         other.status = self.status
         other.events = []
         if light:
@@ -495,6 +501,7 @@ class GameState:
             self.status,
             dict(self._underlay),
             self.lever_on,
+            self.sun_found,
         )
 
     def _restore(self, snap: tuple) -> None:
@@ -510,10 +517,15 @@ class GameState:
             self.status,
             underlay,
             lever_on,
+            sun_found,
         ) = snap
         self.grid = bytearray(grid_bytes)
         self._underlay = dict(underlay)
         self.lever_on = lever_on
+        # Sunlight is irreversible: once the little sun has been collected,
+        # the fog of war stays lifted for the rest of the level even if the
+        # player undoes the move that picked it up.
+        self.sun_found = self.sun_found or sun_found
         self.alive = [alive0, alive1]
         self.events = []
         self._mvlist = None
@@ -717,16 +729,28 @@ class GameState:
                     # Spikes destroy the moving object without letting it enter.
                     events.append(("spikes_destroy", cmv.from_obj,
                                    cmv.from_x, cmv.from_y, cmv.to_x, cmv.to_y))
-                    self._vacate_cell(cmv.from_x, cmv.from_y)
-                    self._spawn_chains_after_vacated(ml, cmv.from_x, cmv.from_y,
-                                                     cmv.dir)
-                    tmplnk = ml.current
-                    nxt = ml.cycle_next()
-                    if nxt is not None and nxt is not tmplnk:
-                        cmv = xmv = ml.current.xmv
+                    old_x, old_y = cmv.from_x, cmv.from_y
+                    self._vacate_cell(old_x, old_y)
+                    if cmv.chain is not None:
+                        # Only the leading object is destroyed; the rest of
+                        # the chain keeps moving into the freed cell and is
+                        # consumed by the spikes one by one as well.
+                        nxt_node = cmv.chain
+                        cmv.chain = None
+                        ml.current.xmv = nxt_node
+                        self._spawn_chains_after_vacated(ml, old_x, old_y,
+                                                         cmv.dir)
+                        cmv = xmv = nxt_node
                     else:
-                        cmv = xmv = None
-                    ml.unlink(tmplnk)
+                        self._spawn_chains_after_vacated(ml, old_x, old_y,
+                                                         cmv.dir)
+                        tmplnk = ml.current
+                        nxt = ml.cycle_next()
+                        if nxt is not None and nxt is not tmplnk:
+                            cmv = xmv = ml.current.xmv
+                        else:
+                            cmv = xmv = None
+                        ml.unlink(tmplnk)
                 elif cont == CT_EXPLODE:
                     self._explode_process_detonator(ml.current)
                     cmv = cmv_next
@@ -1082,6 +1106,10 @@ class GameState:
             self.events.append(("collect", "map", x, y))
         elif to == SWITCH:
             self._toggle_walls(x, y)
+        elif to == SUN:
+            self.sun_found = True
+            self.grid[y * W + x] = SPACE
+            self.events.append(("collect", "sun", x, y))
 
     def _teleport_index(self, x: int, y: int) -> int:
         for i, pos in enumerate(self.teleports):

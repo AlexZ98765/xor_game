@@ -21,6 +21,13 @@ class FogOfWar:
     def reset(self) -> None:
         self._revealed = bytearray(self.width * self.height)
 
+    def reveal_all(self) -> bool:
+        """Lift the fog from every cell of the board (irreversible)."""
+        if all(self._revealed):
+            return False
+        self._revealed = bytearray(b"\x01" * (self.width * self.height))
+        return True
+
     def reveal_around(self, x: int, y: int, radius: int = 1) -> bool:
         changed = False
         for dy in range(-radius, radius + 1):

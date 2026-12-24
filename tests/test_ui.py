@@ -677,7 +677,7 @@ class TestFieldTileVisuals(UITestCase):
         from xorclone.engine import GameState
         from xorclone.game import MINI_COLORS, MINI_GATE_OPEN, paint_minimap
 
-        for ch in "ruhqfilLoNn><^vz":
+        for ch in "*ruhqfilLoNn><^vz":
             self.assertIn(ch, MINI_COLORS)
         rows = room((1, 1, 30, 30), {
             (2, 2): "B", (29, 29): "A",
@@ -704,6 +704,26 @@ class TestFieldTileVisuals(UITestCase):
         state.lever_on = True
         self.assertEqual(paint_pixel(), rgb(MINI_GATE_OPEN))
 
+        # The little sun reveals every minimap quadrant without map pieces.
+        sun_rows = room((1, 1, 30, 30), {
+            (2, 2): "B", (29, 29): "A", (20, 20): "m",
+        })
+        sun_state = GameState(sun_rows)
+        sun_state.have_map = 0
+
+        def far_pixel() -> tuple[int, int, int]:
+            img = QImage(128, 128, QImage.Format.Format_ARGB32)
+            img.fill(QColor(0, 0, 0, 255))
+            p = QPainter(img)
+            paint_minimap(p, QRectF(0.0, 0.0, 128.0, 128.0), sun_state)
+            p.end()
+            c = img.pixelColor(20 * 4 + 2, 20 * 4 + 2)
+            return c.red(), c.green(), c.blue()
+
+        self.assertNotEqual(far_pixel(), rgb(MINI_COLORS["m"]))
+        sun_state.sun_found = True
+        self.assertEqual(far_pixel(), rgb(MINI_COLORS["m"]))
+
     def test_h_field_is_cyan_waves_v_field_green_diamonds(self):
         from xorclone import help as help_page
         from xorclone.levelkit import TILE_NAMES
@@ -728,7 +748,7 @@ class TestFieldTileVisuals(UITestCase):
         from xorclone import tiles
 
         new_chars = [char for char, *_ in LEGEND_NEW]
-        self.assertEqual(set(new_chars), set("!ruhqfilLoNn><^vz"))
+        self.assertEqual(set(new_chars), set("*!ruhqfilLoNn><^vz"))
         self.assertEqual(len(new_chars), len(set(new_chars)))
         old_chars = {char for char, *_ in LEGEND}
         self.assertFalse(old_chars & set(new_chars))

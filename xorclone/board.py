@@ -432,7 +432,7 @@ class BoardView(QWidget):
     def _reveal_fog_around_players(self) -> None:
         st = self.state
         if st is None: return
-        changed = False
+        changed = bool(getattr(st, "sun_found", False) and self._fog.reveal_all())
         for p in range(2):
             if st.alive[p]:
                 pos = st.player_pos(p)
@@ -520,7 +520,15 @@ class BoardView(QWidget):
                                       "embers": _particles(seed, 16, 2.0, 6.2, 1.4, 3.4, ["#fff1b8", "#ffd166", "#ff9a4d", "#ff6b3d"])})
             elif kind == "collect":
                 _, what, x, y = ev
-                color, label, pal = ("#ffd166", "+1", ["#fff4c2", "#ffd166", "#ffb347"]) if what == "mask" else ("#a892ff", "MAP", ["#ffffff", "#d1c5ff", "#8f7bff", "#3ee6ff"])
+                if what == "mask":
+                    color, label, pal = ("#ffd166", "+1",
+                                         ["#fff4c2", "#ffd166", "#ffb347"])
+                elif what == "sun":
+                    color, label, pal = ("#ffe08a", "СВЕТ",
+                                         ["#ffffff", "#fff3b0", "#ffe08a", "#ffd166"])
+                else:
+                    color, label, pal = ("#a892ff", "MAP",
+                                         ["#ffffff", "#d1c5ff", "#8f7bff", "#3ee6ff"])
                 self._effects.append({"kind": "burst", "t0": t0, "dur": 0.75, "x": x, "y": y, "color": color, "label": label, "particles": _particles(seed, 14, 0.7, 2.5, 1.3, 3.2, pal)})
             elif kind == "teleport":
                 _, _icon, ox, oy, px, py = ev
