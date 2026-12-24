@@ -384,6 +384,59 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertLess(order.index("anim"), order.index("fog"))
         self.assertLess(order.index("effect"), order.index("fog"))
 
+    def test_long_fish_fall_does_not_hide_chickens(self):
+        from xorclone.engine import CHICKEN, FISH, RIGHT, GameState
+
+        rows = room((1, 1, 15, 15), {
+            (2, 2): "A", (3, 2): "s", (15, 15): "B",
+            (2, 3): "#", (3, 3): "g", (4, 3): "w",
+            (5, 3): "c", (6, 3): "c", (7, 3): "c",
+        })
+        board = self.make_board(rows)
+        board._time = 0.0
+        st = board.state
+        st.cur = 1
+        self.assertTrue(st.do_move(RIGHT))
+        board.notify_events(list(st.events))
+
+        fish_slides = [e for e in board._effects
+                       if e["kind"] == "slide" and e["icon"] == FISH]
+        chicken_slides = [e for e in board._effects
+                          if e["kind"] == "slide" and e["icon"] == CHICKEN]
+        # A pushed fish is one continuous fall path even though chicken moves
+        # are interleaved between its steps.
+        self.assertEqual(len(fish_slides), 1)
+        self.assertEqual(
+            (fish_slides[0]["fx"], fish_slides[0]["fy"],
+             fish_slides[0]["tx"], fish_slides[0]["ty"]),
+            (3, 2, 4, 15),
+        )
+        # Three chickens run left as independent slides, all the way to their
+        # final cells (not fragments split by the fish events).
+        self.assertEqual(len(chicken_slides), 3)
+        self.assertEqual(
+            {(e["fx"], e["fy"], e["tx"], e["ty"]) for e in chicken_slides},
+            {(5, 3, 3, 3), (6, 3, 4, 3), (7, 3, 5, 3)},
+        )
+        fish_dur = fish_slides[0]["dur"]
+        self.assertLess(max(e["dur"] for e in chicken_slides), fish_dur)
+
+        # Let the chickens finish while the fish is still falling.
+        board._time = 0.12
+        board._last_wall = 0.12
+        with mock.patch("xorclone.board.time.monotonic", return_value=0.12):
+            board._tick()
+        self.assertTrue(any(e["kind"] == "slide" and e["icon"] == FISH
+                            for e in board._effects))
+        self.assertFalse(any(e["kind"] == "slide" and e["icon"] == CHICKEN
+                             for e in board._effects))
+        # The base was invalidated as soon as the short slides ended, so the
+        # chickens are painted back before the fish reaches the bottom.
+        self.assertIsNone(board._base)
+        for cell in ((3, 3), (4, 3), (5, 3)):
+            self.assertNotIn(cell, board._animating_cells)
+        self.assertFalse(board.grab().isNull())
+
     def test_disabling_animations_finishes_zoom_pan_immediately(self):
         board = self.make_board(MICRO_ROWS)
         board.set_zoomed(True)

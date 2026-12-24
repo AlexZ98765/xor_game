@@ -470,7 +470,11 @@ class BoardView(QWidget):
                 self._rebuild_animating_cells()
                 self._invalidate()
                 slides_after = sum(1 for e in self._effects if e["kind"] == "slide")
-                if slides_before > 0 and slides_after == 0:
+                if slides_after < slides_before:
+                    # Some slide cells are no longer animated and must be
+                    # painted back into the base right away (not only when the
+                    # very last slide finishes, otherwise objects whose short
+                    # slides ended while a long slide continues stay hidden).
                     self._base = None
                     self._base_key = None
                 for _ in range(slides_before - slides_after):
@@ -552,29 +556,31 @@ class BoardView(QWidget):
                     {"kind": "ring", "t0": t0, "dur": 0.75, "x": tx, "y": ty, "color": "#5dffa0", "max_cells": 2.6, "width": 0.14}
                 ])
 
-        slides, prev = [], None
+        slides = []
         for ev in events:
             if not ev or ev[0] != "move":
-                if prev is not None: slides.append(prev); prev = None
                 continue
             _, icon, fx, fy, tx, ty = ev
             if icon not in (FISH, CHICKEN, H_BOMB, V_BOMB, DOLL):
-                if prev is not None: slides.append(prev); prev = None
                 continue
-            if prev is not None and prev["icon"] == icon and prev["tx"] == fx and prev["ty"] == fy:
-                prev["tx"], prev["ty"] = tx, ty
+            # One physical object can move many cells in an action, and its
+            # moves may be interleaved with moves of other objects (for
+            # example a falling fish triggers chickens).  Continue the path
+            # whose end matches this move's start instead of starting a new
+            # flash for every event, otherwise different objects of the same
+            # kind get fragments of paths and final cells stay hidden.
+            for s in reversed(slides):
+                if s["icon"] == icon and s["tx"] == fx and s["ty"] == fy:
+                    s["tx"], s["ty"] = tx, ty
+                    break
             else:
-                if prev is not None: slides.append(prev)
-                prev = {"icon": icon, "fx": fx, "fy": fy, "tx": tx, "ty": ty}
-        if prev is not None: slides.append(prev)
+                slides.append({"icon": icon, "fx": fx, "fy": fy,
+                               "tx": tx, "ty": ty})
 
-        first_slide_dur = None
         for s in slides:
             dist = abs(s["tx"] - s["fx"]) + abs(s["ty"] - s["fy"])
             s["dist"] = dist
             dur = max(self.SLIDE_MIN_DUR, dist * self.SLIDE_PER_CELL)
-            if first_slide_dur is None:
-                first_slide_dur = dur
             if slide_on:
                 self._effects.append({"kind": "slide", "t0": t0, "dur": dur, **s})
 
@@ -587,7 +593,9 @@ class BoardView(QWidget):
             self._shield_cache_key = None
 
             # === СИНХРОНИЗАЦИЯ ДВИЖЕНИЯ ЩИТА С ТОЛКАЕМЫМ ОБЪЕКТОМ ===
-            if self.state is not None and first_slide_dur is not None:
+            # The shield itself always moves one cell, so its slide duration
+            # must not stretch to the long fall/run of a pushed object.
+            if self.state is not None:
                 active_icon = PLAYER0 if self.state.cur == 0 else PLAYER1
                 shield_slide = None
                 for ev in events:
@@ -598,10 +606,11 @@ class BoardView(QWidget):
                             break
 
                 if shield_slide is not None:
+                    shield_dur = max(self.SLIDE_MIN_DUR, self.SLIDE_PER_CELL)
                     self._effects.append({
                         "kind": "slide",
                         "t0": t0,
-                        "dur": first_slide_dur,
+                        "dur": shield_dur,
                         "icon": active_icon,
                         "fx": shield_slide[0],
                         "fy": shield_slide[1],
