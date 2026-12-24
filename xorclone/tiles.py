@@ -889,9 +889,9 @@ def draw_shield(p: QPainter, player: int, active: bool = True,
 # Extended objects: swift, balloon, reversed bombs, fences, devices, hazards
 # ---------------------------------------------------------------------------
 def _draw_swift(p: QPainter, t: float) -> None:
-    """The swift rises upward, its beak pointing up."""
+    """The swift rises upward, its beak pointing up (jade/emerald, unlike the blue fish)."""
     bob = 0.35 * math.sin(t * 5.0)
-    _glow(p, 12.0, 12.0, 12.0, "#4fc3ff", 0.30)
+    _glow(p, 12.0, 12.0, 12.0, "#2fe0b0", 0.28)
     p.save()
     p.translate(0.0, bob)
     # turn the right-facing bird so its beak points upward
@@ -901,14 +901,14 @@ def _draw_swift(p: QPainter, t: float) -> None:
 
     # swept swallow wings
     p.setPen(NO_PEN)
-    p.setBrush(_c("#3f8cff", 0.95))
+    p.setBrush(_c("#159e82", 0.95))
     wing_top = QPainterPath()
     wing_top.moveTo(9.6, 11.2)
     wing_top.quadTo(7.0, 4.0, 2.2, 2.8)
     wing_top.quadTo(5.4, 6.6, 6.6, 12.2)
     wing_top.closeSubpath()
     p.drawPath(wing_top)
-    p.setBrush(_c("#5aa7ff", 0.95))
+    p.setBrush(_c("#2fc9a8", 0.95))
     wing_bot = QPainterPath()
     wing_bot.moveTo(9.8, 12.8)
     wing_bot.quadTo(7.2, 19.6, 2.4, 21.2)
@@ -917,7 +917,7 @@ def _draw_swift(p: QPainter, t: float) -> None:
     p.drawPath(wing_bot)
 
     # forked tail on the left
-    p.setBrush(QColor("#2f6fe0"))
+    p.setBrush(QColor("#0f6f61"))
     p.drawPolygon(QPolygonF([
         QPointF(6.6, 12.0), QPointF(1.4, 8.8), QPointF(4.2, 12.0),
         QPointF(1.4, 15.4),
@@ -925,22 +925,22 @@ def _draw_swift(p: QPainter, t: float) -> None:
 
     # streamlined body
     grad = QLinearGradient(0.0, 8.5, 0.0, 15.5)
-    grad.setColorAt(0.0, QColor("#b9e7ff"))
-    grad.setColorAt(1.0, QColor("#2d6fd8"))
+    grad.setColorAt(0.0, QColor("#d8fff4"))
+    grad.setColorAt(1.0, QColor("#0f8a70"))
     body = QPainterPath()
     body.addEllipse(QPointF(11.8, 12.0), 6.2, 3.3)
     p.setBrush(QBrush(grad))
-    p.setPen(_pen("#dff5ff", 0.85, 0.65))
+    p.setPen(_pen("#e8fff8", 0.85, 0.65))
     p.drawPath(body)
 
     # head and beak pointing right
     head = QPainterPath()
     head.addEllipse(QPointF(17.2, 11.2), 2.75, 2.75)
     hg = QLinearGradient(0.0, 8.4, 0.0, 14.0)
-    hg.setColorAt(0.0, QColor("#d8f2ff"))
-    hg.setColorAt(1.0, QColor("#3d82e8"))
+    hg.setColorAt(0.0, QColor("#e0fff8"))
+    hg.setColorAt(1.0, QColor("#16a084"))
     p.setBrush(QBrush(hg))
-    p.setPen(_pen("#e8f8ff", 0.85, 0.7))
+    p.setPen(_pen("#effffb", 0.85, 0.7))
     p.drawPath(head)
     p.setPen(NO_PEN)
     p.setBrush(QColor("#ffb020"))
@@ -948,33 +948,33 @@ def _draw_swift(p: QPainter, t: float) -> None:
         QPointF(19.6, 10.8), QPointF(23.2, 11.7), QPointF(19.6, 12.5),
     ]))
     # eye
-    p.setBrush(QColor("#0a1b3a"))
+    p.setBrush(QColor("#08261f"))
     p.drawEllipse(QPointF(18.1, 10.7), 0.75, 0.75)
     p.setBrush(_c("#ffffff", 0.9))
     p.drawEllipse(QPointF(18.35, 10.45), 0.27, 0.27)
-    # breast hint
-    p.setBrush(_c("#ffd6a0", 0.85))
+    # warm breast hint
+    p.setBrush(_c("#ffe3b0", 0.85))
     p.drawEllipse(QPointF(15.2, 13.4), 1.9, 1.25)
     p.restore()
 
 
 def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
-    """Ёж: надувающаяся рыба-шар с колючками, которая летит вправо."""
+    """Ёж: надувающаяся фиолетовая рыба-шар с колючками, которая летит вправо."""
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
     puff = 0.30 + 0.70 * pulse          # how inflated the fish currently is
-    _glow(p, 12.0, 12.2, 12.2, "#ffb347", 0.24 + 0.10 * pulse)
+    _glow(p, 12.0, 12.2, 12.2, "#9b7bff", 0.24 + 0.10 * pulse)
     cx, cy = 11.8, 12.2
     body_r = 5.2 + 0.9 * puff
 
     # fan tail on the left
     p.setPen(NO_PEN)
-    p.setBrush(QColor("#d97a2e"))
+    p.setBrush(QColor("#5a32c4"))
     p.drawPolygon(QPolygonF([
         QPointF(6.8, 12.2), QPointF(1.6, 8.6), QPointF(3.9, 12.2),
         QPointF(1.6, 15.8),
     ]))
     # small dorsal fin peeking behind the body
-    p.setBrush(_c("#ffc15c", 0.95))
+    p.setBrush(_c("#b99aff", 0.95))
     p.drawPolygon(QPolygonF([
         QPointF(9.6, 7.0), QPointF(12.4, 4.6), QPointF(14.0, 7.4),
     ]))
@@ -986,7 +986,7 @@ def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
         half = 0.105
         r0 = body_r - 0.4
         r1 = body_r + 2.1 + 1.3 * puff + (0.55 if i % 2 == 0 else 0.0)
-        p.setBrush(QColor("#a8571f" if i % 2 == 0 else "#e08a2e"))
+        p.setBrush(QColor("#33206e" if i % 2 == 0 else "#7550e0"))
         p.drawPolygon(QPolygonF([
             QPointF(cx + r0 * math.cos(ang - half), cy + r0 * math.sin(ang - half)),
             QPointF(cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
@@ -997,34 +997,34 @@ def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
     body = QPainterPath()
     body.addEllipse(QPointF(cx, cy), body_r + 0.35, body_r)
     grad = QRadialGradient(QPointF(cx - 1.7, cy - 2.1), body_r * 2.3)
-    grad.setColorAt(0.0, QColor("#fff0b8"))
-    grad.setColorAt(0.42, QColor("#ffc45c"))
-    grad.setColorAt(0.78, QColor("#e88a2e"))
-    grad.setColorAt(1.0, QColor("#a34b1a"))
+    grad.setColorAt(0.0, QColor("#f2e9ff"))
+    grad.setColorAt(0.42, QColor("#c9a8ff"))
+    grad.setColorAt(0.78, QColor("#8054e6"))
+    grad.setColorAt(1.0, QColor("#3b1f8f"))
     p.setBrush(QBrush(grad))
-    p.setPen(_pen("#ffe3a0", 1.0, 0.85))
+    p.setPen(_pen("#e8dbff", 1.0, 0.85))
     p.drawPath(body)
 
     # pale belly
     p.setPen(NO_PEN)
-    p.setBrush(_c("#fff6d6", 0.55))
+    p.setBrush(_c("#f4edff", 0.55))
     p.drawEllipse(QPointF(cx + 0.6, cy + 2.6), body_r * 0.52, body_r * 0.34)
 
     # big eye on the right side
     p.setBrush(QColor("#ffffff"))
     p.drawEllipse(QPointF(14.4, 10.5), 1.55, 1.55)
-    p.setBrush(QColor("#13203f"))
+    p.setBrush(QColor("#1b1245"))
     p.drawEllipse(QPointF(14.75, 10.6), 0.82, 0.82)
     p.setBrush(_c("#ffffff", 0.9))
     p.drawEllipse(QPointF(14.5, 10.3), 0.3, 0.3)
 
     # puffing lips and rosy cheek
-    p.setBrush(_c("#ff7a5c", 0.5))
+    p.setBrush(_c("#ff8ad8", 0.45))
     p.drawEllipse(QPointF(12.3, 13.7), 1.0, 0.6)
-    p.setBrush(QColor("#ff7a5c"))
+    p.setBrush(QColor("#ff8ad8"))
     p.drawEllipse(QPointF(17.0, 13.0), 0.9, 0.55)
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#8a3a14", 1.0, 0.9))
+    p.setPen(_pen("#5a1a70", 1.0, 0.9))
     p.drawArc(QRectF(14.4, 12.3, 3.0, 2.2), 120 * 16, 160 * 16)
 
 
@@ -1109,40 +1109,54 @@ def _draw_dynamite_bundle(p: QPainter, t: float, light: str, dark: str,
 
 
 def _draw_hydrogen_balloon(p: QPainter, t: float) -> None:
-    """Хлопушка: воздушный шарик, наполненный водородом (с надписью H2)."""
+    """Хлопушка: маджентовый шарик с водородом и химической формулой H₂."""
     bob = 0.5 * math.sin(t * 3.0)
-    _glow(p, 12.0, 9.0 + bob, 12.0, "#4fc3ff", 0.26)
+    _glow(p, 12.0, 9.0 + bob, 12.0, "#ff5ac8", 0.26)
     # horizontal blast markers (explodes left/right)
     p.setPen(NO_PEN)
-    p.setBrush(_c("#bfefff", 0.9))
+    p.setBrush(_c("#ffc4ec", 0.92))
     for pts in (
         ((0.8, 12.2), (3.8, 9.6), (3.8, 14.8)),
         ((23.2, 12.2), (20.2, 9.6), (20.2, 14.8)),
     ):
         p.drawPolygon(QPolygonF([QPointF(*q) for q in pts]))
 
-    # hydrogen balloon envelope
+    # hydrogen balloon envelope (magenta)
     envelope = QPainterPath()
     envelope.addEllipse(QPointF(12.0, 8.7 + bob), 6.2, 7.3)
     grad = QRadialGradient(QPointF(9.6, 5.8 + bob), 11.0)
-    grad.setColorAt(0.0, QColor("#e8fcff"))
-    grad.setColorAt(0.38, QColor("#6fd0ff"))
-    grad.setColorAt(1.0, QColor("#1668c4"))
+    grad.setColorAt(0.0, QColor("#ffe6f6"))
+    grad.setColorAt(0.38, QColor("#ff6bd0"))
+    grad.setColorAt(1.0, QColor("#8e1f78"))
     p.setBrush(QBrush(grad))
-    p.setPen(_pen("#d6f5ff", 1.05, 0.88))
+    p.setPen(_pen("#ffd6f2", 1.05, 0.88))
     p.drawPath(envelope)
 
     # glossy highlight
     p.setPen(NO_PEN)
-    p.setBrush(_c("#ffffff", 0.45))
+    p.setBrush(_c("#ffffff", 0.42))
     p.drawEllipse(QPointF(9.2, 5.6 + bob), 1.6, 2.3)
 
-    # bold H2 label on the balloon
-    label_rect = QRectF(5.8, 6.1 + bob, 12.4, 8.0)
-    p.setFont(theme.ui_font(9, QFont.Weight.Black))
-    p.setPen(_c("#06243f", 0.92))
-    p.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, "H2")
-    p.setPen(_c("#ffffff", 0.0))
+    # small chemical formula H₂, shifted a little to the right
+    font_h = theme.ui_font(8, QFont.Weight.Black)
+    font_2 = theme.ui_font(5, QFont.Weight.Black)
+    p.setFont(font_h)
+    h_w = float(p.fontMetrics().horizontalAdvance("H"))
+    p.setFont(font_2)
+    two_w = float(p.fontMetrics().horizontalAdvance("2"))
+    gap = 0.15
+    total_w = h_w + gap + two_w
+    x0 = 13.25 - total_w / 2.0
+    base_y = 11.25 + bob
+    for dx, dy, color, alpha in (
+        (0.45, 0.5, "#4a0a3f", 0.72),
+        (0.0, 0.0, "#ffffff", 0.96),
+    ):
+        p.setPen(_c(color, alpha))
+        p.setFont(font_h)
+        p.drawText(QPointF(x0 + dx, base_y + dy), "H")
+        p.setFont(font_2)
+        p.drawText(QPointF(x0 + h_w + gap + dx, base_y + 1.65 + dy), "2")
 
     # knot
     p.setPen(NO_PEN)
