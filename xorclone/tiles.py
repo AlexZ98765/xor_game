@@ -948,55 +948,98 @@ def _draw_swift(p: QPainter, t: float) -> None:
     p.restore()
 
 
-def _draw_balloon(p: QPainter, t: float) -> None:
-    bob = 0.55 * math.sin(t * 3.2)
-    _glow(p, 12.0, 9.0 + bob, 11.8, "#ff7fae", 0.28)
-    p.save()
-    # rising motion chevrons (small, translucent)
+def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
+    """Ёжик: надувающаяся рыба-шар с колючками, которая всплывает вверх."""
+    pulse = 0.5 + 0.5 * math.sin(t * 2.6)
+    puff = 0.30 + 0.70 * pulse          # how inflated the fish currently is
+    _glow(p, 12.0, 12.2, 12.2, "#ffb347", 0.24 + 0.10 * pulse)
+    cx, cy = 11.8, 12.2
+    body_r = 5.2 + 0.9 * puff
+
+    # rising motion chevrons at the bottom
     p.setBrush(NO_BRUSH)
-    for k, y0 in enumerate((20.4, 22.6)):
+    for k, y0 in enumerate((22.0, 23.2)):
         a = 0.55 - 0.22 * k
-        p.setPen(_pen("#ffb3d1", 1.1, a))
-        p.drawLine(QPointF(4.6, y0 - 1.2), QPointF(6.2, y0 - 2.6))
-        p.drawLine(QPointF(6.2, y0 - 2.6), QPointF(7.8, y0 - 1.2))
-        p.drawLine(QPointF(16.2, y0 - 1.2), QPointF(17.8, y0 - 2.6))
-        p.drawLine(QPointF(17.8, y0 - 2.6), QPointF(19.4, y0 - 1.2))
+        p.setPen(_pen("#ffd98a", 1.05, a))
+        p.drawLine(QPointF(4.8, y0 - 1.0), QPointF(6.2, y0 - 2.2))
+        p.drawLine(QPointF(6.2, y0 - 2.2), QPointF(7.6, y0 - 1.0))
+        p.drawLine(QPointF(16.4, y0 - 1.0), QPointF(17.8, y0 - 2.2))
+        p.drawLine(QPointF(17.8, y0 - 2.2), QPointF(19.2, y0 - 1.0))
 
-    # balloon envelope
-    envelope = QPainterPath()
-    envelope.addEllipse(QPointF(12.0, 8.6 + bob), 6.2, 7.6)
-    grad = QRadialGradient(QPointF(9.6, 5.8 + bob), 11.0)
-    grad.setColorAt(0.0, QColor("#ffe0ec"))
-    grad.setColorAt(0.35, QColor("#ff8fb6"))
-    grad.setColorAt(1.0, QColor("#c93a72"))
-    p.setBrush(QBrush(grad))
-    p.setPen(_pen("#ffd0e2", 1.05, 0.85))
-    p.drawPath(envelope)
-
-    # glossy highlight
+    # fan tail on the left
     p.setPen(NO_PEN)
-    p.setBrush(_c("#ffffff", 0.45))
-    p.drawEllipse(QPointF(9.3, 5.6 + bob), 1.7, 2.5)
-
-    # knot
-    p.setBrush(QColor("#ffd166"))
+    p.setBrush(QColor("#d97a2e"))
     p.drawPolygon(QPolygonF([
-        QPointF(11.1, 16.1 + bob), QPointF(12.9, 16.1 + bob),
-        QPointF(12.0, 17.6 + bob),
+        QPointF(6.8, 12.2), QPointF(1.6, 8.6), QPointF(3.9, 12.2),
+        QPointF(1.6, 15.8),
     ]))
-    # wavy string
-    string = QPainterPath()
-    string.moveTo(12.0, 17.4 + bob)
-    string.cubicTo(14.4, 19.0 + bob, 9.6, 20.6, 12.2, 22.8 + bob)
+    # small dorsal fin peeking behind the body
+    p.setBrush(_c("#ffc15c", 0.95))
+    p.drawPolygon(QPolygonF([
+        QPointF(9.6, 7.0), QPointF(12.4, 4.6), QPointF(14.0, 7.4),
+    ]))
+
+    # inflating spines around the round body (drawn behind it)
+    n = 12
+    for i in range(n):
+        ang = math.tau * i / n + 0.06 * math.sin(t * 1.6 + i)
+        half = 0.17
+        r0 = body_r - 0.6
+        r1 = body_r + 1.9 + 1.2 * puff + (0.45 if i % 2 == 0 else 0.0)
+        p.setBrush(QColor("#a8571f" if i % 2 == 0 else "#e08a2e"))
+        p.drawPolygon(QPolygonF([
+            QPointF(cx + r0 * math.cos(ang - half), cy + r0 * math.sin(ang - half)),
+            QPointF(cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
+            QPointF(cx + r0 * math.cos(ang + half), cy + r0 * math.sin(ang + half)),
+        ]))
+        # pale tip on every spine
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#ffe6a6", 0.7))
+        p.drawEllipse(QPointF(cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
+                      0.55, 0.55)
+
+    # round inflated body
+    body = QPainterPath()
+    body.addEllipse(QPointF(cx, cy), body_r + 0.35, body_r)
+    grad = QRadialGradient(QPointF(cx - 1.7, cy - 2.1), body_r * 2.3)
+    grad.setColorAt(0.0, QColor("#fff0b8"))
+    grad.setColorAt(0.42, QColor("#ffc45c"))
+    grad.setColorAt(0.78, QColor("#e88a2e"))
+    grad.setColorAt(1.0, QColor("#a34b1a"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#ffe3a0", 1.0, 0.85))
+    p.drawPath(body)
+
+    # pale belly
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#fff6d6", 0.55))
+    p.drawEllipse(QPointF(cx + 0.6, cy + 2.6), body_r * 0.52, body_r * 0.34)
+
+    # big eye on the right side
+    p.setBrush(QColor("#ffffff"))
+    p.drawEllipse(QPointF(14.4, 10.5), 1.55, 1.55)
+    p.setBrush(QColor("#13203f"))
+    p.drawEllipse(QPointF(14.75, 10.6), 0.82, 0.82)
+    p.setBrush(_c("#ffffff", 0.9))
+    p.drawEllipse(QPointF(14.5, 10.3), 0.3, 0.3)
+
+    # puffing lips and rosy cheek
+    p.setBrush(_c("#ff7a5c", 0.5))
+    p.drawEllipse(QPointF(12.3, 13.7), 1.0, 0.6)
+    p.setBrush(QColor("#ff7a5c"))
+    p.drawEllipse(QPointF(17.0, 13.0), 0.9, 0.55)
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#ffe6a6", 1.0, 0.9))
-    p.drawPath(string)
-    p.restore()
+    p.setPen(_pen("#8a3a14", 1.0, 0.9))
+    p.drawArc(QRectF(14.4, 12.3, 3.0, 2.2), 120 * 16, 160 * 16)
 
 
 def _draw_dynamite_stick(p: QPainter, x: float, top: float, bottom: float,
-                         w: float, light: str, dark: str, outline: str) -> None:
+                         w: float, light: str, dark: str, outline: str,
+                         back: bool = False) -> None:
     """One cardboard dynamite stick with a cylindrical gradient."""
+    if back:
+        light = QColor(light).darker(132).name()
+        dark = QColor(dark).darker(124).name()
     grad = QLinearGradient(x, 0.0, x + w, 0.0)
     grad.setColorAt(0.0, QColor(dark))
     grad.setColorAt(0.34, QColor(light))
@@ -1007,7 +1050,7 @@ def _draw_dynamite_stick(p: QPainter, x: float, top: float, bottom: float,
     p.drawRoundedRect(QRectF(x, top, w, bottom - top), w * 0.34, w * 0.34)
     # glossy stripe
     p.setPen(NO_PEN)
-    p.setBrush(_c("#ffffff", 0.24))
+    p.setBrush(_c("#ffffff", 0.22 if back else 0.28))
     p.drawRoundedRect(QRectF(x + w * 0.22, top + 0.9, w * 0.16, bottom - top - 2.0),
                       w * 0.08, w * 0.08)
     # dark top cap
@@ -1018,113 +1061,132 @@ def _draw_dynamite_stick(p: QPainter, x: float, top: float, bottom: float,
 def _draw_dynamite_bundle(p: QPainter, t: float, light: str, dark: str,
                           outline: str, strap: str, fuse_color: str,
                           fuse_end: tuple[float, float]) -> None:
-    """A bundle of three dynamite sticks with a cord hanging from below."""
-    # side sticks first, the middle one slightly in front
-    _draw_dynamite_stick(p, 4.9, 5.8, 17.1, 4.4, light, dark, outline)
-    _draw_dynamite_stick(p, 14.7, 6.0, 17.1, 4.4, light, dark, outline)
-    _draw_dynamite_stick(p, 9.8, 4.8, 17.5, 4.4, light, dark, outline)
+    """A voluminous bundle of five dynamite sticks with a cord hanging below."""
+    # back row of three (slightly darker) sticks
+    for x, top, bottom, w in (
+        (4.3, 4.5, 17.6, 4.3),
+        (9.85, 4.75, 17.9, 4.3),
+        (15.4, 4.5, 17.6, 4.3),
+    ):
+        _draw_dynamite_stick(p, x, top, bottom, w, light, dark, outline, back=True)
+    # front row of two bigger sticks overlapping the gaps of the back row
+    for x, top, bottom, w in (
+        (6.95, 5.1, 18.2, 4.6),
+        (12.45, 5.1, 18.2, 4.6),
+    ):
+        _draw_dynamite_stick(p, x, top, bottom, w, light, dark, outline)
 
-    # two binding straps around the bundle
-    for sy in (8.3, 13.4):
+    # two binding straps around the whole bundle
+    for sy in (8.25, 13.7):
         p.setBrush(_c(strap, 0.96))
-        p.setPen(_pen(outline, 1.0, 0.9))
-        p.drawRoundedRect(QRectF(4.5, sy, 15.0, 1.95), 0.75, 0.75)
+        p.setPen(_pen(outline, 1.05, 0.9))
+        p.drawRoundedRect(QRectF(3.9, sy, 16.2, 2.05), 0.8, 0.8)
         p.setPen(NO_PEN)
         p.setBrush(_c("#ffffff", 0.35))
-        p.drawRoundedRect(QRectF(5.3, sy + 0.45, 13.4, 0.38), 0.18, 0.18)
-        # small buckle on the central stick
+        p.drawRoundedRect(QRectF(4.8, sy + 0.45, 14.4, 0.42), 0.2, 0.2)
+        # buckle in the middle of the bundle
         p.setBrush(_c(outline, 0.85))
-        p.drawRoundedRect(QRectF(11.05, sy - 0.25, 1.9, 2.45), 0.45, 0.45)
+        p.drawRoundedRect(QRectF(10.9, sy - 0.3, 2.2, 2.65), 0.5, 0.5)
         p.setBrush(_c(strap, 0.95))
-        p.drawRoundedRect(QRectF(11.55, sy + 0.3, 0.9, 1.35), 0.25, 0.25)
+        p.drawRoundedRect(QRectF(11.45, sy + 0.3, 1.1, 1.45), 0.3, 0.3)
 
     # cord from the bottom of the bundle
     ex, ey = fuse_end
     fuse = QPainterPath()
-    fuse.moveTo(12.0, 17.5)
-    fuse.cubicTo(12.0, 19.6, ex, 19.2, ex, ey)
+    fuse.moveTo(12.0, 18.1)
+    fuse.cubicTo(12.0, 20.0, ex, 19.6, ex, ey)
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen(outline, 2.4, 0.9))
+    p.setPen(_pen(outline, 2.5, 0.9))
     p.drawPath(fuse)
-    p.setPen(_pen(fuse_color, 1.3, 0.96))
+    p.setPen(_pen(fuse_color, 1.35, 0.96))
     p.drawPath(fuse)
     flick = 0.85 + 0.15 * math.sin(t * 16.0)
-    _spark(p, ex, ey, 2.0 * flick, "#ffe08a", 1.0)
+    _spark(p, ex, ey, 2.1 * flick, "#ffe08a", 1.0)
 
 
 def _draw_upbomb(p: QPainter, t: float) -> None:
-    """Хлопушка: связка динамитных шашек со шнуром снизу, взрывается влево-вправо."""
-    _glow(p, 12.0, 11.8, 12.2, "#ff6b7a", 0.32)
+    """Хлопушка: объёмная связка динамитных шашек со шнуром снизу, взрывается влево-вправо."""
+    _glow(p, 12.0, 12.0, 12.2, "#ff6b7a", 0.32)
     # horizontal blast markers
     p.setPen(NO_PEN)
     p.setBrush(_c("#ffd0a8", 0.95))
     for pts in (
-        ((1.2, 12.1), (4.1, 9.5), (4.1, 14.7)),
-        ((22.8, 12.1), (19.9, 9.5), (19.9, 14.7)),
+        ((0.7, 12.1), (3.8, 9.4), (3.8, 14.8)),
+        ((23.3, 12.1), (20.2, 9.4), (20.2, 14.8)),
     ):
         p.drawPolygon(QPolygonF([QPointF(*q) for q in pts]))
     # upward motion chevron above the bundle
     p.setBrush(NO_BRUSH)
     p.setPen(_pen("#ffe0c2", 1.3, 0.9))
-    p.drawLine(QPointF(10.2, 3.5), QPointF(12.0, 1.4))
-    p.drawLine(QPointF(12.0, 1.4), QPointF(13.8, 3.5))
+    p.drawLine(QPointF(10.4, 3.2), QPointF(12.0, 1.2))
+    p.drawLine(QPointF(12.0, 1.2), QPointF(13.6, 3.2))
     _draw_dynamite_bundle(
         p, t, "#ff9a8a", "#b82636", "#4d0f1c", "#ffd166", "#ffe6a6",
-        (8.6, 22.4),
+        (8.4, 22.5),
     )
 
 
 def _draw_rightbomb(p: QPainter, t: float) -> None:
-    """Петарда: связка динамитных шашек со шнуром снизу, взрывается вверх-вниз."""
-    _glow(p, 12.0, 11.8, 12.2, "#5de8a4", 0.30)
+    """Петарда: объёмная связка динамитных шашек со шнуром снизу, взрывается вверх-вниз."""
+    _glow(p, 12.0, 12.0, 12.2, "#5de8a4", 0.30)
     # vertical blast markers on the left margin
     p.setPen(NO_PEN)
     p.setBrush(_c("#c8ffd9", 0.95))
     p.drawPolygon(QPolygonF([
-        QPointF(2.3, 6.2), QPointF(0.7, 9.6), QPointF(3.9, 9.6),
+        QPointF(1.5, 5.6), QPointF(0.35, 8.9), QPointF(2.65, 8.9),
     ]))
     p.drawPolygon(QPolygonF([
-        QPointF(2.3, 17.8), QPointF(0.7, 14.4), QPointF(3.9, 14.4),
+        QPointF(1.5, 18.4), QPointF(0.35, 15.1), QPointF(2.65, 15.1),
     ]))
     _draw_dynamite_bundle(
         p, t, "#8af2c8", "#137a5e", "#073828", "#d8ff9a", "#e8ffb8",
-        (15.4, 22.4),
+        (15.6, 22.5),
     )
 
 
 def _draw_fence(p: QPainter, t: float) -> None:
-    """Wattle fence: woven sticks that stop only dolls."""
+    """Stylized diagonal lattice fence: stops only dolls."""
     _glow(p, 12.0, 12.0, 11.6, "#d9a36a", 0.18)
-    # vertical stakes with dark outline
-    for sx in (5.4, 12.0, 18.6):
-        p.setPen(_pen("#3c2410", 2.5, 0.85))
-        p.drawLine(QPointF(sx, 3.4), QPointF(sx, 21.4))
-        p.setPen(_pen("#d9a36a", 1.35, 0.95))
-        p.drawLine(QPointF(sx, 3.6), QPointF(sx, 21.2))
-    # woven horizontal bands (gentle sine wave over/under stakes)
-    for i, y0 in enumerate((7.4, 12.0, 16.6)):
-        path = QPainterPath()
-        x = 2.4
-        first = True
-        while x <= 21.61:
-            y = y0 + 1.15 * math.sin((x - 2.4) * 0.9 + i * math.pi)
-            if first:
-                path.moveTo(x, y)
-                first = False
+    panel = QRectF(2.5, 3.3, 19.0, 17.4)
+    clip = QPainterPath()
+    clip.addRoundedRect(panel, 2.2, 2.2)
+    p.save()
+    p.setClipPath(clip)
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#160f0a", 0.30))
+    p.drawRect(panel)
+
+    # two families of diagonal slats forming a diamond lattice
+    for family in (0, 1):
+        for k in range(-4, 6):
+            x0 = 2.5 + k * 5.2
+            if family == 0:
+                a = QPointF(x0, 3.3)
+                b = QPointF(x0 + 17.4, 20.7)
             else:
-                path.lineTo(x, y)
-            x += 0.7
-        p.setBrush(NO_BRUSH)
-        p.setPen(_pen("#4a2c12", 2.6, 0.9))
-        p.drawPath(path)
-        p.setPen(_pen("#efbf82", 1.35, 0.95))
-        p.drawPath(path)
-        # little knots at the stakes
-        p.setPen(NO_PEN)
-        p.setBrush(_c("#ffe0b0", 0.75))
-        for sx in (5.4, 12.0, 18.6):
-            yy = y0 + 1.15 * math.sin((sx - 2.4) * 0.9 + i * math.pi)
-            p.drawEllipse(QPointF(sx, yy), 0.75, 0.75)
+                a = QPointF(x0, 20.7)
+                b = QPointF(x0 + 17.4, 3.3)
+            p.setPen(_pen("#2a1709", 2.6, 0.9))
+            p.drawLine(a, b)
+            p.setPen(_pen("#e8ba7e" if k % 2 == 0 else "#c9965a", 1.25, 0.96))
+            p.drawLine(a, b)
+            # thin light edge along the slat
+            p.setPen(_pen("#ffe6bd", 0.55, 0.35))
+            p.drawLine(QPointF(a.x() - 0.45, a.y() - 0.45),
+                       QPointF(b.x() - 0.45, b.y() - 0.45))
+    p.restore()
+
+    # wooden frame around the lattice
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#2a1709", 3.1, 0.9))
+    p.drawRoundedRect(panel, 2.2, 2.2)
+    p.setPen(_pen("#e8ba7e", 1.35, 0.95))
+    p.drawRoundedRect(panel, 2.2, 2.2)
+    # small corner nails
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffe0b0", 0.85))
+    for bx, by in ((4.6, 5.4), (19.4, 5.4), (4.6, 18.6), (19.4, 18.6)):
+        p.drawEllipse(QPointF(bx, by), 0.65, 0.65)
 
 
 def _draw_glass(p: QPainter, t: float) -> None:
@@ -1168,11 +1230,14 @@ def _draw_ram(p: QPainter, t: float) -> None:
     _glow(p, 12.0, 12.0, 12.4, "#b9c6e0", 0.22)
     cx = cy = 12.0
     radius = 9.5
+    # Tilt the regular octagon a little so it does not rest on a flat side.
+    tilt = 12.0
+    base_angle = 22.5 + tilt
 
     def _octagon(r: float) -> QPolygonF:
         pts = []
         for i in range(8):
-            ang = math.radians(22.5 + i * 45.0)
+            ang = math.radians(base_angle + i * 45.0)
             pts.append(QPointF(cx + r * math.cos(ang), cy + r * math.sin(ang)))
         return QPolygonF(pts)
 
@@ -1199,9 +1264,9 @@ def _draw_ram(p: QPainter, t: float) -> None:
     # right and bottom bevel facets in slightly darker stone
     p.setPen(NO_PEN)
     p.setBrush(_c("#2f3a52", 0.20))
-    for i in (7, 0, 1):
-        ang_a = math.radians(22.5 + i * 45.0)
-        ang_b = math.radians(22.5 + ((i + 1) % 8) * 45.0)
+    for i in (7, 0, 1, 2):
+        ang_a = math.radians(base_angle + i * 45.0)
+        ang_b = math.radians(base_angle + ((i + 1) % 8) * 45.0)
         pa = QPointF(cx + radius * math.cos(ang_a), cy + radius * math.sin(ang_a))
         pb = QPointF(cx + radius * math.cos(ang_b), cy + radius * math.sin(ang_b))
         qa = QPointF(cx + 7.7 * math.cos(ang_a), cy + 7.7 * math.sin(ang_a))
@@ -1314,41 +1379,58 @@ def _draw_plate(p: QPainter, t: float) -> None:
 
 
 def _draw_gate(p: QPainter, t: float, open_: bool, accent: str, emblem: str) -> None:
-    """Two-post gate; ``emblem`` is 'lever' or 'plate'."""
-    _glow(p, 12.0, 12.0, 11.8, accent, 0.16 if open_ else 0.24)
-    # posts
-    p.setPen(NO_PEN)
-    p.setBrush(_c("#040812", 0.55))
-    p.drawRoundedRect(QRectF(2.2, 2.4, 4.4, 19.8), 1.4, 1.4)
-    p.drawRoundedRect(QRectF(17.4, 2.4, 4.4, 19.8), 1.4, 1.4)
-    for px in (3.0, 18.2):
-        pg = QLinearGradient(0.0, 2.4, 0.0, 22.0)
-        pg.setColorAt(0.0, QColor("#7189c4"))
+    """Four corner supports instead of side columns; ``emblem`` is 'lever' or 'plate'."""
+    _glow(p, 12.0, 12.0, 11.8, accent, 0.20 if open_ else 0.24)
+    if open_:
+        # subtle lit floor inside the open gate
+        p.setPen(NO_PEN)
+        p.setBrush(_c(accent, 0.07))
+        p.drawRoundedRect(QRectF(5.2, 5.2, 13.6, 13.6), 3.0, 3.0)
+
+    # four corner supports (posts only in the corners, all sides passable)
+    for cx, cy in ((2.2, 2.2), (18.0, 2.2), (2.2, 18.0), (18.0, 18.0)):
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#040812", 0.55))
+        p.drawRoundedRect(QRectF(cx - 0.7, cy - 0.7, 6.2, 6.2), 1.7, 1.7)
+        pg = QLinearGradient(cx, cy, cx + 4.8, cy + 4.8)
+        pg.setColorAt(0.0, QColor("#7a93cf" if open_ else "#7189c4"))
         pg.setColorAt(1.0, QColor("#24345c"))
         p.setBrush(QBrush(pg))
-        p.setPen(_pen(accent, 0.9, 0.75))
-        p.drawRoundedRect(QRectF(px, 2.8, 2.8, 18.8), 1.1, 1.1)
+        p.setPen(_pen(accent, 1.05, 0.95 if open_ else 0.75))
+        p.drawRoundedRect(QRectF(cx, cy, 4.8, 4.8), 1.3, 1.3)
+        p.setPen(NO_PEN)
+        p.setBrush(_c(accent, 0.95 if open_ else 0.55))
+        p.drawEllipse(QPointF(cx + 2.4, cy + 2.4), 0.95, 0.95)
+        p.setBrush(_c("#ffffff", 0.35))
+        p.drawEllipse(QPointF(cx + 1.55, cy + 1.45), 0.42, 0.42)
 
     if open_:
-        # retracted bars hidden in the posts, faint threshold and arrow
+        # open gate: dashed frame between the four supports + centre latch ring
+        pen = _pen(accent, 0.85, 0.58, DASH)
+        pen.setDashPattern([2.0, 1.8])
         p.setBrush(NO_BRUSH)
-        pen = _pen(accent, 0.8, 0.45, DASH)
-        pen.setDashPattern([2.2, 2.0])
         p.setPen(pen)
-        p.drawLine(QPointF(6.6, 4.4), QPointF(6.6, 20.0))
-        p.drawLine(QPointF(17.4, 4.4), QPointF(17.4, 20.0))
+        p.drawRoundedRect(QRectF(5.6, 5.6, 12.8, 12.8), 2.4, 2.4)
+        # small retracted-bar stubs near the corner supports
+        p.setPen(_pen(accent, 1.4, 0.55))
+        for sx, ex in ((6.9, 9.3), (14.7, 17.1)):
+            for sy in (9.4, 14.6):
+                p.drawLine(QPointF(sx, sy), QPointF(ex, sy))
+        p.setPen(_pen(accent, 1.0, 0.62))
+        p.setBrush(NO_BRUSH)
+        p.drawEllipse(QPointF(12.0, 12.0), 2.2, 2.2)
         p.setPen(NO_PEN)
-        p.setBrush(_c(accent, 0.28))
-        p.drawRoundedRect(QRectF(7.4, 20.3, 9.2, 1.5), 0.7, 0.7)
+        p.setBrush(_c(accent, 0.78))
+        p.drawEllipse(QPointF(12.0, 12.0), 0.85, 0.85)
         return
 
-    # closed gate bars
-    for by in (6.8, 12.0, 17.2):
+    # closed gate bars stretched between the corner supports
+    for by in (6.7, 12.0, 17.3):
         p.setBrush(NO_BRUSH)
-        p.setPen(_pen("#0a1022", 3.0, 0.8))
-        p.drawLine(QPointF(5.2, by), QPointF(18.8, by))
+        p.setPen(_pen("#0a1022", 3.0, 0.82))
+        p.drawLine(QPointF(5.8, by), QPointF(18.2, by))
         p.setPen(_pen(accent, 1.6, 0.95))
-        p.drawLine(QPointF(5.2, by), QPointF(18.8, by))
+        p.drawLine(QPointF(5.8, by), QPointF(18.2, by))
     # center lock medallion
     p.setPen(_pen("#0a1022", 1.3, 0.85))
     p.setBrush(QColor("#1a2747"))
@@ -1422,49 +1504,66 @@ def _draw_turnstile(p: QPainter, t: float, angle: float) -> None:
     p.restore()
 
 
-def _draw_spikes(p: QPainter, t: float) -> None:
-    """Hedgehog: destroys moving/pushed objects and kills a shield entering."""
-    pulse = 0.5 + 0.5 * math.sin(t * 4.2)
-    # cool teal forest glow instead of the old hot solar orange
-    _glow(p, 12.0, 12.4, 12.2, "#5fd6a0", 0.20 + 0.07 * pulse)
-    cx, cy = 12.0, 12.5
-    # spines
-    p.setPen(NO_PEN)
-    n = 14
-    for i in range(n):
-        ang = math.tau * i / n + 0.12 * math.sin(t * 2.0 + i)
-        tip_r = 9.3 + (0.45 if i % 2 == 0 else 0.0)
-        left = ang - 0.20
-        right = ang + 0.20
-        p.setBrush(QColor("#2f9e8f" if i % 2 == 0 else "#6fe0c0"))
-        p.drawPolygon(QPolygonF([
-            QPointF(cx + 5.2 * math.cos(left), cy + 5.2 * math.sin(left)),
-            QPointF(cx + tip_r * math.cos(ang), cy + tip_r * math.sin(ang)),
-            QPointF(cx + 5.2 * math.cos(right), cy + 5.2 * math.sin(right)),
-        ]))
-    # body
-    body = QPainterPath()
-    body.addEllipse(QPointF(cx, cy), 5.6, 5.2)
-    grad = QRadialGradient(QPointF(cx - 1.4, cy - 1.8), 7.6)
-    grad.setColorAt(0.0, QColor("#f0e2c8"))
-    grad.setColorAt(0.55, QColor("#b58c68"))
-    grad.setColorAt(1.0, QColor("#5f4634"))
+def _draw_black_hole(p: QPainter, t: float) -> None:
+    """Black hole: destroys moving/pushed objects and kills a shield entering."""
+    pulse = 0.5 + 0.5 * math.sin(t * 3.0)
+    # warm accretion glow like the first black-hole photographs
+    _glow(p, 12.0, 12.0, 11.8, "#ff9a3d", 0.22 + 0.10 * pulse)
+    # faint outer halo diamond
+    halo = QPolygonF([
+        QPointF(12.0, 1.8), QPointF(22.2, 12.0),
+        QPointF(12.0, 22.2), QPointF(1.8, 12.0),
+    ])
+    p.setBrush(_c("#ff8a2a", 0.05 + 0.04 * pulse))
+    p.setPen(_pen("#ff9a3d", 1.2, 0.30 + 0.12 * pulse))
+    p.drawPolygon(halo)
+
+    # outer diamond (the old single-diamond field shape) with a glowing ring
+    outer = QPolygonF([
+        QPointF(12.0, 3.0), QPointF(21.0, 12.0),
+        QPointF(12.0, 21.0), QPointF(3.0, 12.0),
+    ])
+    grad = QRadialGradient(QPointF(12.0, 12.0), 10.5)
+    grad.setColorAt(0.0, QColor("#000000"))
+    grad.setColorAt(0.46, QColor("#050303"))
+    grad.setColorAt(0.66, QColor("#341306"))
+    grad.setColorAt(0.82, QColor("#c95816"))
+    grad.setColorAt(1.0, QColor("#ffb347"))
     p.setBrush(QBrush(grad))
-    p.setPen(_pen("#f4e8d0", 0.95, 0.75))
-    p.drawPath(body)
-    # face
-    p.setPen(NO_PEN)
-    p.setBrush(QColor("#1e1a22"))
-    p.drawEllipse(QPointF(10.2, 11.2), 0.75, 0.85)
-    p.drawEllipse(QPointF(13.8, 11.2), 0.75, 0.85)
-    p.setBrush(QColor("#fff5e6"))
-    p.drawEllipse(QPointF(10.0, 10.9), 0.26, 0.26)
-    p.drawEllipse(QPointF(13.6, 10.9), 0.26, 0.26)
-    p.setBrush(QColor("#8a5a4a"))
-    p.drawEllipse(QPointF(12.0, 13.6), 0.95, 0.75)
+    p.setPen(_pen("#ffb45a", 1.5, 0.82 + 0.18 * pulse))
+    p.drawPolygon(outer)
+
+    # tilted accretion-disk arcs
+    p.save()
+    p.translate(12.0, 12.0)
+    p.rotate(-18.0)
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#4a3528", 0.85, 0.85))
-    p.drawArc(QRectF(10.3, 13.6, 3.4, 2.2), 200 * 16, 140 * 16)
+    p.setPen(_pen("#ffe0a3", 1.15, 0.72))
+    p.drawArc(QRectF(-6.6, -3.2, 13.2, 6.4), 20 * 16, 140 * 16)
+    p.setPen(_pen("#ff8a2a", 0.95, 0.55))
+    p.drawArc(QRectF(-6.0, -3.8, 12.0, 7.6), 200 * 16, 140 * 16)
+    p.restore()
+
+    # event horizon: the inner diamond from the old field drawing
+    inner = QPolygonF([
+        QPointF(12.0, 8.2), QPointF(15.8, 12.0),
+        QPointF(12.0, 15.8), QPointF(8.2, 12.0),
+    ])
+    p.setBrush(QColor("#000000"))
+    p.setPen(_pen("#ffe0a3", 1.05, 0.9))
+    p.drawPolygon(inner)
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffd98a", 0.8))
+    p.drawEllipse(QPointF(12.0, 12.0), 0.85, 0.85)
+
+    # four short ticks from the old field drawing
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#ffb45a", 1.4, 0.8))
+    for x1, y1, x2, y2 in (
+        (1.2, 12.0, 3.0, 12.0), (21.0, 12.0, 22.8, 12.0),
+        (12.0, 1.2, 12.0, 3.0), (12.0, 21.0, 12.0, 22.8),
+    ):
+        p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
 
 
 def _draw_sun(p: QPainter, t: float) -> None:
@@ -1538,7 +1637,7 @@ HANDLERS = {
     "B": lambda p, t, active=True, **k: draw_shield(p, 0, active, t),
     "A": lambda p, t, active=True, **k: draw_shield(p, 1, active, t),
     "r": lambda p, t, **k: _draw_swift(p, t),
-    "u": lambda p, t, **k: _draw_balloon(p, t),
+    "u": lambda p, t, **k: _draw_hedgehog_fish(p, t),
     "h": lambda p, t, **k: _draw_upbomb(p, t),
     "q": lambda p, t, **k: _draw_rightbomb(p, t),
     "f": lambda p, t, **k: _draw_fence(p, t),
@@ -1552,7 +1651,7 @@ HANDLERS = {
     "<": lambda p, t, **k: _draw_turnstile(p, t, 180.0),
     "^": lambda p, t, **k: _draw_turnstile(p, t, -90.0),
     "v": lambda p, t, **k: _draw_turnstile(p, t, 90.0),
-    "z": lambda p, t, **k: _draw_spikes(p, t),
+    "z": lambda p, t, **k: _draw_black_hole(p, t),
 }
 
 

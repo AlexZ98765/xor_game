@@ -223,6 +223,53 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertTrue(all(board._fog.revealed_bytes()))
         self.assertFalse(board.grab().isNull())
 
+    def test_idol_wall_effect_appears_only_after_impact(self):
+        from xorclone.engine import RAM
+
+        def check(wall_char: str, event_kind: str, hold_char: str):
+            rows = room((1, 1, 15, 15), {
+                (4, 5): "B", (5, 5): "i", (6, 5): ".", (7, 5): ".",
+                (8, 5): wall_char, (2, 12): "A",
+            })
+            board = self.make_board(rows)
+            board.grab()
+            self.assertTrue(board.state.do_move(RIGHT))
+            board.notify_events(list(board.state.events))
+            # The idol rolls two cells (5->6->7) before hitting the wall at 8.
+            delay = 2 * board.SLIDE_PER_CELL
+            hold = next(e for e in board._effects if e["kind"] == "hold")
+            self.assertEqual((hold["x"], hold["y"], hold["ch"]), (8, 5, hold_char))
+            self.assertAlmostEqual(hold["dur"], delay, places=6)
+            main_effect = next(
+                e for e in board._effects
+                if e["kind"] in ("ring", "burst") and e.get("x") == 8
+                and e.get("y") == 5
+            )
+            # the impact effect starts exactly when the slide finishes
+            self.assertAlmostEqual(main_effect["t0"] - hold["t0"], delay, places=6)
+            ram_slide = next(e for e in board._effects
+                             if e["kind"] == "slide" and e["icon"] == RAM)
+            self.assertEqual(ram_slide["dist"], 2)
+            self.assertFalse(board.grab().isNull())
+
+        check("#", "wall_cracked", "#")
+        check("!", "wall_broken", "!")
+
+        # Directly adjacent wall: no slide, the impact effect is immediate.
+        rows = room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "i", (6, 5): "#", (2, 12): "A",
+        })
+        board = self.make_board(rows)
+        board.grab()
+        self.assertTrue(board.state.do_move(RIGHT))
+        t_before = board._time
+        board.notify_events(list(board.state.events))
+        self.assertFalse(any(e["kind"] == "hold" for e in board._effects))
+        ring = next(e for e in board._effects
+                    if e["kind"] == "ring" and e.get("x") == 6 and e.get("y") == 5)
+        self.assertAlmostEqual(ring["t0"], t_before, places=6)
+        self.assertFalse(board.grab().isNull())
+
     def test_gate_state_change_forces_full_base_redraw(self):
         rows = room((1, 1, 15, 15), {
             (4, 5): "B", (5, 5): "o", (7, 5): "N", (9, 5): "m", (2, 12): "A",

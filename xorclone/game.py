@@ -69,7 +69,7 @@ MINI_COLORS = {
     "s": "#6fb6ff",
     "c": "#ff9a62",
     "r": "#4fc3ff",   # swift
-    "u": "#ff8fb6",   # balloon
+    "u": "#ffc04d",   # puffer-fish "Ёжик"
     "b": "#ff9a4d",
     "p": "#c9a8ff",
     "h": "#ff6bcb",   # up-bomb ("хлопушка")
@@ -86,7 +86,7 @@ MINI_COLORS = {
     "<": "#3ee6ff",
     "^": "#3ee6ff",
     "v": "#3ee6ff",
-    "z": "#ff5c7a",   # hedgehog spikes
+    "z": "#ff7a1a",   # black hole accretion glow
     "t": "#b18cff",
     "*": "#ffe08a",   # little sun: reveals the whole map
     "x": "#8f7bff",
@@ -494,6 +494,7 @@ class GamePage(QWidget):
     levels_requested = Signal()
     menu_requested = Signal()
     help_requested = Signal()
+    editor_requested = Signal()
 
     KEY_DIRS = {
         Qt.Key.Key_Left: LEFT,
@@ -512,6 +513,7 @@ class GamePage(QWidget):
         super().__init__(parent)
         self.levels = list(levels)
         self.custom = False
+        self.from_editor = False
         self.save = save
         self.audio = audio
         self.state: GameState | None = None
@@ -532,6 +534,15 @@ class GamePage(QWidget):
         self.btn_back.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_back.clicked.connect(self._go_levels)
         header.addWidget(self.btn_back)
+
+        self.btn_editor = QPushButton("Вернуться в редактор")
+        self.btn_editor.setProperty("kind", "ghost")
+        self.btn_editor.setToolTip("Закончить игру и вернуться в редактор карт")
+        self.btn_editor.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_editor.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_editor.clicked.connect(self._go_editor)
+        self.btn_editor.setVisible(False)
+        header.addWidget(self.btn_editor)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(1)
@@ -679,10 +690,13 @@ class GamePage(QWidget):
         self._quicksave: tuple[Level, bool, GameState] | None = None
         self._long_slides_pending = 0
 
-    def set_levels(self, levels: list[Level], custom: bool = False) -> None:
+    def set_levels(self, levels: list[Level], custom: bool = False,
+                   from_editor: bool = False) -> None:
         """Switch the playable set (built-in 15 levels or a custom map pack)."""
         self.levels = list(levels)
         self.custom = bool(custom)
+        self.from_editor = bool(from_editor) and bool(custom)
+        self._sync_editor_button()
         self._quicksave = None
         self.state = None
         self.level = None
@@ -690,6 +704,15 @@ class GamePage(QWidget):
         self.overlay.hide()
         self.lbl_save.setVisible(False)
         self.board.set_state(None, reset=True)
+
+    def _sync_editor_button(self) -> None:
+        self.btn_editor.setVisible(bool(self.from_editor))
+
+    def _go_editor(self) -> None:
+        self._stop_autorepeat()
+        self._overlay_token += 1
+        self.overlay.hide()
+        self.editor_requested.emit()
 
     def _make_button(self, text: str, kind: str, tooltip: str, w: int | None,
                      h: int, handler) -> QPushButton:
@@ -725,6 +748,7 @@ class GamePage(QWidget):
         else:
             self.lbl_title.setText(f"Уровень {level_number:02d}  ·  {self.level.title}")
         self._sync_header()
+        self._sync_editor_button()
         self._sync_sound_button()
         self._sync_wall_button()
         self._sync_zoom_button()
@@ -955,6 +979,8 @@ class GamePage(QWidget):
             buttons.append(("⟲  Начать заново", "secondary", self.restart))
         else:
             buttons.append(("⟲  Начать заново", "primary", self.restart))
+        if self.from_editor:
+            buttons.append(("Вернуться в редактор", "ghost", self._go_editor))
         buttons.append(("К уровням", "ghost", self._go_levels))
         buttons.append(("В меню", "ghost", self._go_menu))
         self.overlay.present(title, subtitle, body, buttons, mode=mode, accent=theme.RED)
@@ -965,7 +991,7 @@ class GamePage(QWidget):
         if st is None or lvl is None or st.status != STATUS_PLAYING:
             self.audio.play("blocked")
             return
-        self._quicksave = (lvl, self.custom, st.clone())
+        self._quicksave = (lvl, self.custom, st.clone(), self.from_editor)
         self.audio.play("click")
         self._sync_save_badge()
 
@@ -976,7 +1002,7 @@ class GamePage(QWidget):
         if self._quicksave is None:
             self.audio.play("blocked")
             return
-        saved_level, saved_custom, saved_state = self._quicksave
+        saved_level, saved_custom, saved_state, saved_from_editor = self._quicksave
         if self.level is not saved_level or self.custom != saved_custom:
             if saved_level not in self.levels:
                 self.levels = list(self.levels)
@@ -988,6 +1014,8 @@ class GamePage(QWidget):
             else:
                 self.lbl_title.setText(f"Уровень {idx:02d}  ·  {saved_level.title}")
             self._sync_header()
+        self.from_editor = bool(saved_from_editor) and self.custom
+        self._sync_editor_button()
         self._overlay_token += 1
         self.overlay.hide()
         self.state = saved_state.clone()
@@ -1080,6 +1108,8 @@ class GamePage(QWidget):
         else:
             buttons.append(("К уровням", "primary", self._go_levels))
         buttons.append(("⟲  Пройти ещё раз", "secondary", self.restart))
+        if self.from_editor:
+            buttons.append(("Вернуться в редактор", "ghost", self._go_editor))
         if next_level is not None:
             buttons.append(("К уровням", "ghost", self._go_levels))
         buttons.append(("В меню", "ghost", self._go_menu))
@@ -1089,7 +1119,10 @@ class GamePage(QWidget):
 
     def _escape_from_win(self) -> None:
         if self._next_level_number() is None:
-            self._go_levels()
+            if self.from_editor:
+                self._go_editor()
+            else:
+                self._go_levels()
         else:
             self._dismiss_overlay()
 
@@ -1169,10 +1202,14 @@ class GamePage(QWidget):
         buttons = [
             ("Продолжить", "primary", self._dismiss_overlay),
             ("⟲  Начать заново", "secondary", self.restart),
+        ]
+        if self.from_editor:
+            buttons.append(("Вернуться в редактор", "ghost", self._go_editor))
+        buttons.extend([
             ("Как играть", "ghost", self.help_requested.emit),
             ("К уровням", "ghost", self._go_levels),
             ("В меню", "ghost", self._go_menu),
-        ]
+        ])
         self.overlay.present("Пауза", f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}",
                              body, buttons, mode="pause", on_escape=self._dismiss_overlay)
 

@@ -51,7 +51,7 @@ TILE_NAMES: dict[str, str] = {
     "s": "Рыба",
     "c": "Курица",
     "r": "Стриж",
-    "u": "Воздушный шарик",
+    "u": "Ёжик (рыба-шар)",
     "b": "H-бомба",
     "p": "V-бомба",
     "h": "Хлопушка",
@@ -66,7 +66,7 @@ TILE_NAMES: dict[str, str] = {
     "<": "Турникет влево",
     "^": "Турникет вверх",
     "v": "Турникет вниз",
-    "z": "Ёжик (шипы)",
+    "z": "Чёрная дыра",
     "f": "Плетень",
     "l": "Стеклянный забор",
     "T": "Телепорт",
@@ -170,7 +170,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             elif ch in UP_GRAVITY_CHARS:
                 above = row_list[y - 1][x]
                 if above in _FIELD_PASS_UP:
-                    name = "Воздушный шарик" if ch == "u" else "Хлопушка"
+                    name = "Ёжик" if ch == "u" else "Хлопушка"
                     if above == ".":
                         what = "висит в воздухе"
                     elif above == "w":

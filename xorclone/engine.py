@@ -367,6 +367,8 @@ class GameState:
         self.map_pieces: list[tuple[int, int]] = []
         self._underlay: dict[int, int] = {}
         self.lever_on = False
+        self._open_gates: set[int] = set()
+        self._pending_open_gates: list[int] = []
         for idx, icon in enumerate(grid):
             x = idx % W
             y = idx // W
@@ -415,6 +417,8 @@ class GameState:
         other.grid = bytearray(self.grid)
         other._underlay = dict(self._underlay)
         other.lever_on = self.lever_on
+        other._open_gates = set(self._open_gates)
+        other._pending_open_gates = []
         other.max_moves = self.max_moves
         other.mask_total = self.mask_total
         other.mask_count = self.mask_count
@@ -522,6 +526,11 @@ class GameState:
         self.grid = bytearray(grid_bytes)
         self._underlay = dict(underlay)
         self.lever_on = lever_on
+        # Undo restores the gate baseline without triggering gravity: an
+        # opened gate must not start moving objects just because time went
+        # backwards.
+        self._open_gates = self._collect_open_gates()
+        self._pending_open_gates = []
         # Sunlight is irreversible: once the little sun has been collected,
         # the fog of war stays lifted for the rest of the level even if the
         # player undoes the move that picked it up.
@@ -589,6 +598,50 @@ class GameState:
             return self._gate_open(dev)
         return False
 
+    def _collect_open_gates(self) -> set[int]:
+        return {
+            idx for idx, icon in self._underlay.items()
+            if icon in (LEVER_GATE, PLATE_GATE) and self._gate_open(icon)
+        }
+
+    def _sync_open_gates(self) -> None:
+        current = self._collect_open_gates()
+        newly_opened = current - self._open_gates
+        self._open_gates = current
+        if newly_opened:
+            self._pending_open_gates.extend(sorted(newly_opened))
+
+    def _resolve_opened_gates(self) -> None:
+        """Wake gravity objects resting on gates that have just opened.
+
+        A closed gate supports fish, balloons, swifts, chickens and bombs
+        from any of its four sides.  When the gate opens, those objects must
+        be able to start moving through it; chains opened by their motion are
+        processed in the same action.
+        """
+        if self._mvlist is not None:
+            return
+        self._sync_open_gates()
+        while self._pending_open_gates:
+            gates = self._pending_open_gates
+            self._pending_open_gates = []
+            for idx in gates:
+                if idx not in self._open_gates:
+                    continue
+                gx, gy = idx % W, idx // W
+                specs = (
+                    (gx, gy - 1, DOWN),
+                    (gx, gy + 1, UP),
+                    (gx - 1, gy, RIGHT),
+                    (gx + 1, gy, LEFT),
+                )
+                for nx, ny, gdir in specs:
+                    if 0 <= nx < W and 0 <= ny < H:
+                        chain = self._create_gravity_chain_xydir(nx, ny, gdir)
+                        if chain is not None:
+                            self._move_gravity_process(chain)
+            self._sync_open_gates()
+
     # ------------------------------------------------------------------
     def _move_object_init(self, mv: Move) -> int:
         grid = self.grid
@@ -613,6 +666,8 @@ class GameState:
         if to == FENCE:
             return CT_BLOCK if from_obj == DOLL else CT_PASS
         if to == GLASS:
+            if from_obj == RAM:
+                return CT_PASS
             return CT_PASS if (mv.gravity and from_obj in GRAVITY_MOVERS) else CT_BLOCK
         if to == SPIKES:
             return CT_DESTROY
@@ -622,9 +677,10 @@ class GameState:
             return CT_PASS
         if to in (LEVER_GATE, PLATE_GATE):
             return CT_PASS if self._gate_open(to) else CT_BLOCK
-        # The stone idol never enters force fields, in either direction.
+        # The stone idol smashes force fields just like the self-moving
+        # gravity objects do (in any direction of its slide).
         if from_obj == RAM and to in (H_FIELD, V_FIELD):
-            return CT_BLOCK
+            return CT_PASS
 
         _, cont, _, cont_dir = ACTIONS[to]
         if cont == CT_BLOCK or cont == CT_PASS:
@@ -942,7 +998,7 @@ class GameState:
         return x <= 0 or y <= 0 or x >= W - 1 or y >= H - 1
 
     def _move_hard_push_ram(self, pmv: Move) -> bool:
-        """Push the stone idol; it slides and shatters walls, then vanishes."""
+        """Push the stone idol; it slides, breaks destructibles and shatters walls."""
         grid = self.grid
         ram_x0, ram_y0 = pmv.to_x, pmv.to_y
         omv = Move(ram_x0, ram_y0, 0, pmv.dir)
@@ -955,8 +1011,12 @@ class GameState:
                 self._vacate_cell(omv.from_x, omv.from_y)
                 grid[ny * W + nx] = RAM
                 self.events.append(("move", RAM, omv.from_x, omv.from_y, nx, ny))
-                if destroyed == FENCE:
+                if destroyed in (H_FIELD, V_FIELD):
+                    self.events.append(("field_destroyed", nx, ny, destroyed))
+                elif destroyed == FENCE:
                     self.events.append(("fence_destroyed", nx, ny))
+                elif destroyed == GLASS:
+                    self.events.append(("glass_destroyed", nx, ny))
                 self._enter_cell(nx, ny)
                 omv.from_x, omv.from_y = nx, ny
                 moved = True
@@ -982,8 +1042,8 @@ class GameState:
                 self._wake_perpendicular_movers(omv.from_x, omv.from_y, pmv.dir)
                 moved = True
                 break
-            # Anything else (border, glass, another object, closed gate...)
-            # stops the idol.  A push that cannot move it even one step fails.
+            # Anything else (border, another object, closed gate...) stops
+            # the idol.  A push that cannot move it even one step fails.
             if not moved:
                 return False
             break
@@ -1173,6 +1233,7 @@ class GameState:
             self._player_death(pmv.from_obj, pmv.to_x, pmv.to_y)
             self.undo_stack_push(snap)
             self.moves_remaining -= 1
+            self._resolve_opened_gates()
             self._finish_action()
             return self.status
 
@@ -1215,6 +1276,7 @@ class GameState:
         if recorded:
             self.undo_stack_push(snap)
             self.moves_remaining -= 1
+            self._resolve_opened_gates()
             self._finish_action()
         return self.status
 

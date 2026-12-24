@@ -1524,6 +1524,64 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertFalse(g.custom)
         self.assertEqual(g.level.number, 1)
 
+    def test_editor_play_adds_return_to_editor_button(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        win.editor.set_pack(_custom_pack(), 0)
+        win.editor._on_play()
+        _pump(80)
+        g = win.game
+        self.assertIs(win.stack.currentWidget(), g)
+        self.assertTrue(g.from_editor)
+        self.assertTrue(g.btn_editor.isVisible())
+        self.assertEqual(g.btn_editor.text(), "Вернуться в редактор")
+
+        # Pause overlay offers the same return path.
+        g._show_pause()
+        _pump(30)
+        self.assertTrue(g.overlay.isVisible())
+        btns = _buttons(g.overlay)
+        self.assertIn("Вернуться в редактор", btns)
+        btns["Вернуться в редактор"].click()
+        _pump(50)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+        self.assertEqual([lv.title for lv in win.editor.levels], ["Alpha", "Beta"])
+
+        # Header button returns to the editor as well.
+        win.editor._on_play()
+        _pump(80)
+        self.assertTrue(g.btn_editor.isVisible())
+        g.btn_editor.click()
+        _pump(50)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+
+        # Win overlay has it too.
+        win.editor._on_play()
+        _pump(80)
+        g = win.game
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertTrue(g.overlay.isVisible())
+        btns = _buttons(g.overlay)
+        self.assertIn("Вернуться в редактор", btns)
+        btns["Вернуться в редактор"].click()
+        _pump(50)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+
+        # A pack loaded from the command line was not launched from the
+        # editor, so it has no return-to-editor button.
+        win2 = self.make_window(self._micro_builtin(), custom_levels=_custom_pack(),
+                                custom_index=0)
+        _pump(60)
+        self.assertFalse(win2.game.from_editor)
+        self.assertFalse(win2.game.btn_editor.isVisible())
+        win2.game._show_pause()
+        _pump(30)
+        self.assertNotIn("Вернуться в редактор", _buttons(win2.game.overlay))
+        win2.game._dismiss_overlay()
+
     def test_startup_with_custom_pack_skips_menu(self):
         win = self.make_window(self._micro_builtin(), custom_levels=_custom_pack(), custom_index=1)
         self.assertIs(win.stack.currentWidget(), win.game)

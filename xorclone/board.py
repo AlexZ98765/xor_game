@@ -502,6 +502,26 @@ class BoardView(QWidget):
         explode_on = self._effect_animation_on("explosion")
         burst_on = self._effect_animation_on("burst")
         slide_on = self._effect_animation_on("slide")
+        # An idol that travels several cells before hitting a wall delays the
+        # wall reaction until the moment of impact (when its slide ends).
+        ram_delay = 0.0
+        if slide_on:
+            ram_dist = 0
+            for ev in events:
+                if ev and ev[0] == "move" and ev[1] == RAM:
+                    ram_dist += abs(ev[4] - ev[2]) + abs(ev[5] - ev[3])
+            if ram_dist > 0:
+                ram_delay = max(self.SLIDE_MIN_DUR, ram_dist * self.SLIDE_PER_CELL)
+        if ram_delay > 0.0:
+            for ev in events:
+                if not ev:
+                    continue
+                if ev[0] == "wall_cracked":
+                    self._effects.append({"kind": "hold", "t0": t0, "dur": ram_delay,
+                                          "x": ev[1], "y": ev[2], "ch": "#"})
+                elif ev[0] == "wall_broken":
+                    self._effects.append({"kind": "hold", "t0": t0, "dur": ram_delay,
+                                          "x": ev[1], "y": ev[2], "ch": "!"})
         for ev in events:
             if not ev: continue
             kind = ev[0]
@@ -565,10 +585,10 @@ class BoardView(QWidget):
                 self._effects.append({"kind": "burst", "t0": t0, "dur": 0.4, "x": tx, "y": ty, "color": "#ff7a5c", "label": None, "scale": 0.5, "particles": _particles(seed, 8, 0.5, 2.0, 0.8, 1.5, ["#ffe0c2", "#ff7a5c", "#ff5c7a"])})
             elif kind == "wall_cracked":
                 _, x, y = ev
-                self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": x, "y": y, "color": "#ffc078", "max_cells": 0.9, "width": 0.10})
+                self._effects.append({"kind": "ring", "t0": t0 + ram_delay, "dur": 0.35, "x": x, "y": y, "color": "#ffc078", "max_cells": 0.9, "width": 0.10})
             elif kind == "wall_broken":
                 _, x, y = ev
-                self._effects.append({"kind": "burst", "t0": t0, "dur": 0.5, "x": x, "y": y, "color": "#9fb3df", "label": None, "scale": 0.75, "particles": _particles(seed, 12, 0.7, 2.6, 0.9, 1.7, ["#e2e8f3", "#9fb3df", "#5d6980"])})
+                self._effects.append({"kind": "burst", "t0": t0 + ram_delay, "dur": 0.5, "x": x, "y": y, "color": "#9fb3df", "label": None, "scale": 0.75, "particles": _particles(seed, 12, 0.7, 2.6, 0.9, 1.7, ["#e2e8f3", "#9fb3df", "#5d6980"])})
             elif kind == "lever":
                 _, x, y, on = ev
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.4, "x": x, "y": y, "color": "#7dffb0" if on else "#ffb86b", "max_cells": 1.1, "width": 0.10})
@@ -1098,6 +1118,14 @@ class BoardView(QWidget):
         def sy(gy: float) -> float: return by + (gy - cam_y) * cs
 
         kind = eff["kind"]
+        if kind == "hold":
+            # Old wall tile kept on screen while the idol is still rolling
+            # toward it; removed exactly when the slide reaches the wall.
+            if k >= 1.0:
+                return
+            tiles.draw_tile(p, sx(eff["x"]), sy(eff["y"]), cs, eff["ch"],
+                            t=0.0, wall_vis=True, exit_open=False)
+            return
         fade = max(0.0, 1.0 - k)
         if kind == "ring":
             p.setBrush(Qt.BrushStyle.NoBrush)

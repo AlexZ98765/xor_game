@@ -568,7 +568,7 @@ class TestExtendedObjects(unittest.TestCase):
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (6, 5))
 
-    def test_stone_idol_respects_border_fields_glass_fence_spikes_and_gates(self):
+    def test_stone_idol_border_destructibles_spikes_and_gates(self):
         # The map border never breaks: pushing the idol into it just fails.
         st = GameState(room((1, 1, 15, 15), {
             (2, 5): "B", (1, 5): "i", (2, 12): "A",
@@ -578,16 +578,39 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertEqual(st.icon_at(1, 5), RAM)
         self.assertEqual(char_at(st, 0, 5), "#")
 
-        # Fields and glass stop the idol.
-        for ch, icon in (("g", H_FIELD), ("w", V_FIELD), ("l", GLASS)):
+        # Fields and glass are smashed by the idol, just like by the
+        # self-moving gravity objects; it keeps sliding through them.
+        for ch, icon, event in (
+            ("g", H_FIELD, ("field_destroyed", 6, 5, H_FIELD)),
+            ("w", V_FIELD, ("field_destroyed", 6, 5, V_FIELD)),
+            ("l", GLASS, ("glass_destroyed", 6, 5)),
+        ):
             with self.subTest(ch=ch):
                 st = GameState(room((1, 1, 15, 15), {
-                    (4, 5): "B", (5, 5): "i", (6, 5): ch, (2, 12): "A",
+                    (4, 5): "B", (5, 5): "i", (6, 5): ch,
+                    (8, 5): "m", (2, 12): "A",
                 }))
                 st.do_move(RIGHT)
-                self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
-                self.assertEqual(st.icon_at(5, 5), RAM)
-                self.assertEqual(st.icon_at(6, 5), icon)
+                self.assertEqual(st.active_pos(), (5, 5))
+                self.assertEqual(st.icon_at(6, 5), SPACE)
+                self.assertEqual(st.icon_at(7, 5), RAM)
+                self.assertEqual(st.icon_at(8, 5), MASK)
+                self.assertIn(event, st.events)
+                self.assertEqual(st.moves_used, 1)
+
+        # The idol breaks fields in the vertical direction as well (the old
+        # rule "fields stop the idol" is gone).
+        for ch, icon in (("g", H_FIELD), ("w", V_FIELD)):
+            with self.subTest(direction="down", ch=ch):
+                st = GameState(room((1, 1, 15, 15), {
+                    (5, 4): "B", (5, 5): "i", (5, 6): ch,
+                    (5, 8): "m", (2, 12): "A",
+                }))
+                st.do_move(DOWN)
+                self.assertEqual(st.active_pos(), (5, 5))
+                self.assertEqual(st.icon_at(5, 6), SPACE)
+                self.assertEqual(st.icon_at(5, 7), RAM)
+                self.assertIn(("field_destroyed", 5, 6, icon), st.events)
 
         # Fence breaks and the idol keeps sliding until the next obstacle.
         st = GameState(room((1, 1, 15, 15), {
@@ -677,6 +700,66 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertNotIn("s", "".join(st.to_rows()))
         self.assertIn(("spikes_destroy", FISH, 5, 6, 5, 7), st.events)
         self.assertEqual(st.alive, [True, True])
+
+    def test_opening_gate_releases_all_objects_resting_on_it(self):
+        from xorclone.engine import CHAR_TO_ICON
+
+        # Lever gate: an object resting on the closed gate from each of the
+        # four sides starts moving through it as soon as the lever opens it.
+        cases = [
+            ("s", (8, 7), (8, 15)),   # fish falls down through the gate
+            ("u", (8, 9), (8, 1)),    # balloon rises up through it
+            ("r", (7, 8), (15, 8)),   # swift flies right through it
+            ("c", (9, 8), (1, 8)),    # chicken runs left through it
+        ]
+        for mover, start, dest in cases:
+            with self.subTest(mover=mover):
+                rows = room((1, 1, 15, 15), {
+                    (5, 7): "B", (6, 7): "L", (8, 8): "n",
+                    start: mover, (2, 12): "A",
+                })
+                st = GameState(rows)
+                # gate is closed at first: the object rests against it
+                self.assertFalse(st.gate_open_at(8, 8))
+                st.do_move(RIGHT)  # B steps onto the lever
+                self.assertTrue(st.lever_on)
+                self.assertTrue(st.gate_open_at(8, 8))
+                self.assertEqual(st.icon_at(dest[0], dest[1]),
+                                 CHAR_TO_ICON[mover])
+                self.assertNotEqual(st.icon_at(*start),
+                                    CHAR_TO_ICON[mover])
+                self.assertEqual(st.active_pos(), (6, 7))
+                self.assertEqual(st.moves_used, 1)
+                # the whole chain happened in the same action
+                self.assertIn(("lever", 6, 7, True), st.events)
+
+        # Plate gate: pressing the plate opens it and a fish resting on the
+        # gate falls through in the same move.
+        rows = room((1, 1, 15, 15), {
+            (5, 7): "B", (6, 7): "o", (8, 8): "N", (8, 7): "s",
+            (2, 12): "A",
+        })
+        st = GameState(rows)
+        self.assertFalse(st.gate_open_at(8, 8))
+        st.do_move(RIGHT)
+        self.assertTrue(st._any_plate_pressed())
+        self.assertTrue(st.gate_open_at(8, 8))
+        self.assertEqual(st.icon_at(8, 15), FISH)
+        self.assertEqual(st.moves_used, 1)
+
+        # Open gates pass pushed dolls as well; the gate floor device is
+        # restored after the doll slides through.
+        rows = room((1, 1, 15, 15), {
+            (2, 5): "B", (3, 5): "L", (4, 5): "d", (6, 5): "n",
+            (8, 5): "m", (2, 12): "A",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)  # onto the lever
+        st.do_move(RIGHT)  # push the doll through the open gate
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.icon_at(7, 5), DOLL)
+        self.assertEqual(st.icon_at(6, 5), LEVER_GATE)
+        self.assertTrue(st.gate_open_at(6, 5))
 
     def test_chain_of_objects_is_fully_destroyed_by_hedgehog(self):
         # Column of three fish falls onto a hedgehog: every fish must vanish,

@@ -67,11 +67,12 @@ class MainWindow(QMainWindow):
         self.game.levels_requested.connect(self._on_game_levels)
         self.game.menu_requested.connect(self._show_menu)
         self.game.help_requested.connect(lambda: self._show_help("game"))
+        self.game.editor_requested.connect(self._return_to_editor)
 
         self.help_page.back_requested.connect(self._help_back_action)
 
         self.editor.back_requested.connect(self._show_menu)
-        self.editor.play_requested.connect(self._play_custom_levels)
+        self.editor.play_requested.connect(self._play_editor_levels)
 
         if custom_levels:
             self._play_custom_levels(custom_levels, custom_index)
@@ -110,6 +111,12 @@ class MainWindow(QMainWindow):
     def _show_editor(self) -> None:
         self.editor.audio.play("click")
         self.stack.setCurrentWidget(self.editor)
+
+    def _return_to_editor(self) -> None:
+        """Return to the editor after playing a map launched from it."""
+        self._show_editor()
+        self.editor._refresh_validation()
+        self.editor.setFocus()
 
     def _help_back_action(self) -> None:
         if self._help_back == "game" and self.game.state is not None:
@@ -151,7 +158,12 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.game)
         self.game.setFocus()
 
-    def _play_custom_levels(self, levels, index: int = 0) -> bool:
+    def _play_editor_levels(self, levels, index: int = 0) -> bool:
+        """Launch a map pack from the editor (adds a return-to-editor path)."""
+        return self._play_custom_levels(levels, index, from_editor=True)
+
+    def _play_custom_levels(self, levels, index: int = 0,
+                            from_editor: bool = False) -> bool:
         """Launch a custom/generated map pack (validated before start)."""
         pack = renumber([lv for lv in levels])
         if not pack:
@@ -171,7 +183,7 @@ class MainWindow(QMainWindow):
         self._custom_set = pack
         self.levels = pack
         self.custom_mode = True
-        self.game.set_levels(pack, custom=True)
+        self.game.set_levels(pack, custom=True, from_editor=from_editor)
         self.levels_page.set_levels(pack, custom=True)
         self.game.start_level(start + 1)
         self.stack.setCurrentWidget(self.game)

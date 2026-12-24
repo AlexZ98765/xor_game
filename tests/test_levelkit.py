@@ -270,7 +270,7 @@ class TestValidate(unittest.TestCase):
             ("u", "w", "опора сверху"),
         ]
         names = {"r": "Стриж", "q": "Петарда",
-                 "u": "Воздушный шарик", "h": "Хлопушка"}
+                 "u": "Ёжик", "h": "Хлопушка"}
         for ch, support, needle in cases:
             with self.subTest(ch=ch, support=support):
                 if ch in ("u", "h"):
