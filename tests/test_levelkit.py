@@ -247,9 +247,9 @@ class TestValidate(unittest.TestCase):
 
         # Firm supports on the corresponding side are valid.
         valid = rows_with({
-            (5, 5): "r", (6, 5): "#",
+            (5, 5): "u", (6, 5): "#",
             (8, 5): "q", (9, 5): "#",
-            (11, 5): "u", (11, 4): "#",
+            (11, 5): "r", (11, 4): "#",
             (14, 5): "h", (14, 4): "#",
         })
         v = validate_rows(valid, check_gravity=True)
@@ -258,22 +258,23 @@ class TestValidate(unittest.TestCase):
         # Empty floor, fields that pass the mover and breakable floors do not
         # count as support for the four new directions.
         cases = [
-            ("r", "r", "опора справа"),
-            ("q", "q", "опора справа"),
-            ("u", "u", "опора сверху"),
+            ("r", "r", "опора сверху"),
             ("h", "h", "опора сверху"),
-            ("r", "f", "опора справа"),
-            ("r", "l", "опора справа"),
+            ("r", "f", "опора сверху"),
+            ("r", "l", "опора сверху"),
+            ("r", "w", "опора сверху"),
+            ("u", "u", "опора справа"),
+            ("q", "q", "опора справа"),
+            ("u", "f", "опора справа"),
+            ("u", "l", "опора справа"),
+            ("u", "g", "опора справа"),
             ("q", ">", "опора справа"),
-            ("u", "f", "опора сверху"),
-            ("u", "l", "опора сверху"),
-            ("u", "w", "опора сверху"),
         ]
         names = {"r": "Стриж", "q": "Петарда",
-                 "u": "Ёжик", "h": "Хлопушка"}
+                 "u": "Ёж", "h": "Хлопушка"}
         for ch, support, needle in cases:
             with self.subTest(ch=ch, support=support):
-                if ch in ("u", "h"):
+                if ch in ("r", "h"):
                     rows = rows_with({(5, 5): ch, (5, 4): support})
                 else:
                     rows = rows_with({(5, 5): ch, (6, 5): support})

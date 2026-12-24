@@ -39,8 +39,8 @@ PLAYER0 = 14
 PLAYER1 = 15
 # Extended tile set (new objects).
 CRACKED_WALL = 16   # "!" — damaged wall, one more ram hit breaks it
-SWIFT = 17          # "r" — right-flying bird (reverse chicken)
-BALLOON = 18        # "u" — rising balloon (reverse fish)
+SWIFT = 17          # "r" — swift: rises upward (beak up)
+BALLOON = 18        # "u" — "Ёж": puffer-fish with spines, flies right
 UP_BOMB = 19        # "h" — "хлопушка": rises up, explodes horizontally
 RIGHT_BOMB = 20     # "q" — "петарда": flies right, explodes vertically
 FENCE = 21          # "f" — wattle fence: stops only dolls, breaks from anything else
@@ -199,8 +199,8 @@ ACTIONS = {
     PLAYER0: (MVI_PLAYER, CT_BLOCK, 0, 0),
     PLAYER1: (MVI_PLAYER, CT_BLOCK, 0, 0),
     CRACKED_WALL: (MVI_NONE, CT_BLOCK, 0, 0),
-    SWIFT: (MVI_GRAVITY, CT_PUSH | CT_PDEATH, RIGHT, VERT),
-    BALLOON: (MVI_GRAVITY, CT_PUSH | CT_PDEATH, UP, HORIZ),
+    SWIFT: (MVI_GRAVITY, CT_PUSH | CT_PDEATH, UP, HORIZ),
+    BALLOON: (MVI_GRAVITY, CT_PUSH | CT_PDEATH, RIGHT, VERT),
     UP_BOMB: (MVI_GRAVITY, CT_PUSH | CT_EXPLODE | CT_PDEATH, UP, HORIZ),
     RIGHT_BOMB: (MVI_GRAVITY, CT_PUSH | CT_EXPLODE | CT_PDEATH, RIGHT, VERT),
     FENCE: (MVI_NONE, CT_PASS, 0, 0),

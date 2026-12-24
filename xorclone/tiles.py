@@ -482,15 +482,21 @@ def _draw_hbomb(p: QPainter, t: float) -> None:
 
 
 def _draw_vbomb(p: QPainter, t: float) -> None:
-    _glow(p, 12.0, 12.0, 12.2, "#b18cff", 0.32)
+    """V-бомба: компактная связка динамитных шашек, взрывается вверх-вниз."""
+    _glow(p, 12.0, 12.0, 12.2, "#ff6b7a", 0.30)
+    # vertical blast arrows (up and down)
     p.setPen(NO_PEN)
-    p.setBrush(_c("#ffb3ea", 0.95))
-    for pts in (
-        ((12.0, 1.2), (9.4, 4.1), (14.6, 4.1)),
-        ((12.0, 22.8), (9.4, 19.9), (14.6, 19.9)),
-    ):
-        p.drawPolygon(QPolygonF([QPointF(*q) for q in pts]))
-    _draw_bomb_common(p, 12.0, 12.0, 5.0, "#d4b8ff", (16.3, 4.5), t + 0.4)
+    p.setBrush(_c("#ffd0a8", 0.95))
+    p.drawPolygon(QPolygonF([
+        QPointF(12.0, 1.0), QPointF(8.8, 4.6), QPointF(15.2, 4.6),
+    ]))
+    p.drawPolygon(QPolygonF([
+        QPointF(12.0, 23.0), QPointF(8.8, 19.4), QPointF(15.2, 19.4),
+    ]))
+    _draw_dynamite_bundle(
+        p, t, "#ff9a8a", "#b82636", "#4d0f1c", "#ffd166", "#ffe6a6",
+        (7.0, 22.4), compact=True,
+    )
 
 
 # def _draw_doll(p: QPainter, t: float) -> None:
@@ -883,11 +889,15 @@ def draw_shield(p: QPainter, player: int, active: bool = True,
 # Extended objects: swift, balloon, reversed bombs, fences, devices, hazards
 # ---------------------------------------------------------------------------
 def _draw_swift(p: QPainter, t: float) -> None:
-    """The swift flies right (mirror image of the chicken's flight)."""
+    """The swift rises upward, its beak pointing up."""
     bob = 0.35 * math.sin(t * 5.0)
     _glow(p, 12.0, 12.0, 12.0, "#4fc3ff", 0.30)
     p.save()
     p.translate(0.0, bob)
+    # turn the right-facing bird so its beak points upward
+    p.translate(12.0, 12.0)
+    p.rotate(-90.0)
+    p.translate(-12.0, -12.0)
 
     # swept swallow wings
     p.setPen(NO_PEN)
@@ -949,22 +959,12 @@ def _draw_swift(p: QPainter, t: float) -> None:
 
 
 def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
-    """Ёжик: надувающаяся рыба-шар с колючками, которая всплывает вверх."""
+    """Ёж: надувающаяся рыба-шар с колючками, которая летит вправо."""
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
     puff = 0.30 + 0.70 * pulse          # how inflated the fish currently is
     _glow(p, 12.0, 12.2, 12.2, "#ffb347", 0.24 + 0.10 * pulse)
     cx, cy = 11.8, 12.2
     body_r = 5.2 + 0.9 * puff
-
-    # rising motion chevrons at the bottom
-    p.setBrush(NO_BRUSH)
-    for k, y0 in enumerate((22.0, 23.2)):
-        a = 0.55 - 0.22 * k
-        p.setPen(_pen("#ffd98a", 1.05, a))
-        p.drawLine(QPointF(4.8, y0 - 1.0), QPointF(6.2, y0 - 2.2))
-        p.drawLine(QPointF(6.2, y0 - 2.2), QPointF(7.6, y0 - 1.0))
-        p.drawLine(QPointF(16.4, y0 - 1.0), QPointF(17.8, y0 - 2.2))
-        p.drawLine(QPointF(17.8, y0 - 2.2), QPointF(19.2, y0 - 1.0))
 
     # fan tail on the left
     p.setPen(NO_PEN)
@@ -983,20 +983,15 @@ def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
     n = 12
     for i in range(n):
         ang = math.tau * i / n + 0.06 * math.sin(t * 1.6 + i)
-        half = 0.17
-        r0 = body_r - 0.6
-        r1 = body_r + 1.9 + 1.2 * puff + (0.45 if i % 2 == 0 else 0.0)
+        half = 0.105
+        r0 = body_r - 0.4
+        r1 = body_r + 2.1 + 1.3 * puff + (0.55 if i % 2 == 0 else 0.0)
         p.setBrush(QColor("#a8571f" if i % 2 == 0 else "#e08a2e"))
         p.drawPolygon(QPolygonF([
             QPointF(cx + r0 * math.cos(ang - half), cy + r0 * math.sin(ang - half)),
             QPointF(cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
             QPointF(cx + r0 * math.cos(ang + half), cy + r0 * math.sin(ang + half)),
         ]))
-        # pale tip on every spine
-        p.setPen(NO_PEN)
-        p.setBrush(_c("#ffe6a6", 0.7))
-        p.drawEllipse(QPointF(cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
-                      0.55, 0.55)
 
     # round inflated body
     body = QPainterPath()
@@ -1060,8 +1055,14 @@ def _draw_dynamite_stick(p: QPainter, x: float, top: float, bottom: float,
 
 def _draw_dynamite_bundle(p: QPainter, t: float, light: str, dark: str,
                           outline: str, strap: str, fuse_color: str,
-                          fuse_end: tuple[float, float]) -> None:
+                          fuse_end: tuple[float, float],
+                          compact: bool = False) -> None:
     """A voluminous bundle of five dynamite sticks with a cord hanging below."""
+    if compact:
+        p.save()
+        p.translate(12.0, 11.6)
+        p.scale(0.84, 0.84)
+        p.translate(-12.0, -11.4)
     # back row of three (slightly darker) sticks
     for x, top, bottom, w in (
         (4.3, 4.5, 17.6, 4.3),
@@ -1089,12 +1090,15 @@ def _draw_dynamite_bundle(p: QPainter, t: float, light: str, dark: str,
         p.drawRoundedRect(QRectF(10.9, sy - 0.3, 2.2, 2.65), 0.5, 0.5)
         p.setBrush(_c(strap, 0.95))
         p.drawRoundedRect(QRectF(11.45, sy + 0.3, 1.1, 1.45), 0.3, 0.3)
+    if compact:
+        p.restore()
 
-    # cord from the bottom of the bundle
+    # cord from the bottom of the bundle (the compact variant starts a little higher)
     ex, ey = fuse_end
+    start_y = 17.25 if compact else 18.1
     fuse = QPainterPath()
-    fuse.moveTo(12.0, 18.1)
-    fuse.cubicTo(12.0, 20.0, ex, 19.6, ex, ey)
+    fuse.moveTo(12.0, start_y)
+    fuse.cubicTo(10.6, start_y + 1.7, ex + 0.4, 19.8, ex, ey)
     p.setBrush(NO_BRUSH)
     p.setPen(_pen(outline, 2.5, 0.9))
     p.drawPath(fuse)
@@ -1104,31 +1108,62 @@ def _draw_dynamite_bundle(p: QPainter, t: float, light: str, dark: str,
     _spark(p, ex, ey, 2.1 * flick, "#ffe08a", 1.0)
 
 
-def _draw_upbomb(p: QPainter, t: float) -> None:
-    """Хлопушка: объёмная связка динамитных шашек со шнуром снизу, взрывается влево-вправо."""
-    _glow(p, 12.0, 12.0, 12.2, "#ff6b7a", 0.32)
-    # horizontal blast markers
+def _draw_hydrogen_balloon(p: QPainter, t: float) -> None:
+    """Хлопушка: воздушный шарик, наполненный водородом (с надписью H2)."""
+    bob = 0.5 * math.sin(t * 3.0)
+    _glow(p, 12.0, 9.0 + bob, 12.0, "#4fc3ff", 0.26)
+    # horizontal blast markers (explodes left/right)
     p.setPen(NO_PEN)
-    p.setBrush(_c("#ffd0a8", 0.95))
+    p.setBrush(_c("#bfefff", 0.9))
     for pts in (
-        ((0.7, 12.1), (3.8, 9.4), (3.8, 14.8)),
-        ((23.3, 12.1), (20.2, 9.4), (20.2, 14.8)),
+        ((0.8, 12.2), (3.8, 9.6), (3.8, 14.8)),
+        ((23.2, 12.2), (20.2, 9.6), (20.2, 14.8)),
     ):
         p.drawPolygon(QPolygonF([QPointF(*q) for q in pts]))
-    # upward motion chevron above the bundle
+
+    # hydrogen balloon envelope
+    envelope = QPainterPath()
+    envelope.addEllipse(QPointF(12.0, 8.7 + bob), 6.2, 7.3)
+    grad = QRadialGradient(QPointF(9.6, 5.8 + bob), 11.0)
+    grad.setColorAt(0.0, QColor("#e8fcff"))
+    grad.setColorAt(0.38, QColor("#6fd0ff"))
+    grad.setColorAt(1.0, QColor("#1668c4"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#d6f5ff", 1.05, 0.88))
+    p.drawPath(envelope)
+
+    # glossy highlight
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffffff", 0.45))
+    p.drawEllipse(QPointF(9.2, 5.6 + bob), 1.6, 2.3)
+
+    # bold H2 label on the balloon
+    label_rect = QRectF(5.8, 6.1 + bob, 12.4, 8.0)
+    p.setFont(theme.ui_font(9, QFont.Weight.Black))
+    p.setPen(_c("#06243f", 0.92))
+    p.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, "H2")
+    p.setPen(_c("#ffffff", 0.0))
+
+    # knot
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#ffd166"))
+    p.drawPolygon(QPolygonF([
+        QPointF(11.1, 16.0 + bob), QPointF(12.9, 16.0 + bob),
+        QPointF(12.0, 17.5 + bob),
+    ]))
+    # wavy string
+    string = QPainterPath()
+    string.moveTo(12.0, 17.3 + bob)
+    string.cubicTo(14.4, 18.9 + bob, 9.6, 20.6, 12.2, 22.8 + bob)
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#ffe0c2", 1.3, 0.9))
-    p.drawLine(QPointF(10.4, 3.2), QPointF(12.0, 1.2))
-    p.drawLine(QPointF(12.0, 1.2), QPointF(13.6, 3.2))
-    _draw_dynamite_bundle(
-        p, t, "#ff9a8a", "#b82636", "#4d0f1c", "#ffd166", "#ffe6a6",
-        (8.4, 22.5),
-    )
+    p.setPen(_pen("#ffe6a6", 1.0, 0.9))
+    p.drawPath(string)
 
 
-def _draw_rightbomb(p: QPainter, t: float) -> None:
-    """Петарда: объёмная связка динамитных шашек со шнуром снизу, взрывается вверх-вниз."""
-    _glow(p, 12.0, 12.0, 12.2, "#5de8a4", 0.30)
+def _draw_chemical_flask(p: QPainter, t: float) -> None:
+    """Петарда: чуть наклонённая колба с зелёной химической жидкостью."""
+    pulse = 0.5 + 0.5 * math.sin(t * 3.0)
+    _glow(p, 12.0, 12.0, 12.2, "#5de8a4", 0.26 + 0.08 * pulse)
     # vertical blast markers on the left margin
     p.setPen(NO_PEN)
     p.setBrush(_c("#c8ffd9", 0.95))
@@ -1138,10 +1173,65 @@ def _draw_rightbomb(p: QPainter, t: float) -> None:
     p.drawPolygon(QPolygonF([
         QPointF(1.5, 18.4), QPointF(0.35, 15.1), QPointF(2.65, 15.1),
     ]))
-    _draw_dynamite_bundle(
-        p, t, "#8af2c8", "#137a5e", "#073828", "#d8ff9a", "#e8ffb8",
-        (15.6, 22.5),
-    )
+
+    p.save()
+    p.translate(12.0, 13.0)
+    p.rotate(-15.0)
+    p.translate(-12.0, -12.6)
+
+    # glass neck and lip
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#c8ffe0", 0.22))
+    p.drawRoundedRect(QRectF(9.6, 3.8, 4.8, 8.4), 1.4, 1.4)
+    p.setBrush(_c("#e8fff2", 0.55))
+    p.drawRoundedRect(QRectF(8.8, 2.8, 6.4, 2.0), 0.9, 0.9)
+    # rubber stopper
+    p.setBrush(QColor("#3f8f6f"))
+    p.drawRoundedRect(QRectF(10.1, 1.4, 3.8, 2.0), 0.8, 0.8)
+
+    # round glass bulb
+    bulb = QPainterPath()
+    bulb.addEllipse(QPointF(12.0, 14.3), 6.2, 6.0)
+    grad_glass = QRadialGradient(QPointF(9.6, 11.8), 8.5)
+    grad_glass.setColorAt(0.0, _c("#ffffff", 0.34))
+    grad_glass.setColorAt(0.55, _c("#9fe8c8", 0.16))
+    grad_glass.setColorAt(1.0, _c("#1b6b55", 0.40))
+    p.setBrush(QBrush(grad_glass))
+    p.setPen(_pen("#c8ffd9", 1.15, 0.88))
+    p.drawPath(bulb)
+
+    # glowing green chemical liquid, clipped to the bulb
+    p.save()
+    p.setClipPath(bulb)
+    liquid = QLinearGradient(0.0, 13.0, 0.0, 20.4)
+    liquid.setColorAt(0.0, QColor("#8af2c8"))
+    liquid.setColorAt(0.45, QColor("#2fbf8a"))
+    liquid.setColorAt(1.0, QColor("#0d5c46"))
+    p.setPen(NO_PEN)
+    p.setBrush(QBrush(liquid))
+    p.drawRect(QRectF(4.5, 13.5, 15.0, 8.0))
+    # liquid surface
+    p.setBrush(_c("#d8ffe9", 0.65))
+    p.drawEllipse(QPointF(12.0, 13.5), 5.6, 0.75)
+    # bubbles
+    p.setBrush(_c("#e8fff2", 0.75))
+    for bx, by, br in ((9.8, 16.2, 0.55), (12.3, 15.4, 0.45),
+                       (14.2, 17.1, 0.6), (11.2, 18.4, 0.4)):
+        p.drawEllipse(QPointF(bx, by), br, br)
+    p.restore()
+
+    # re-outline the bulb and glass highlights
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#d8ffe9", 1.1, 0.85))
+    p.drawPath(bulb)
+    p.setPen(_pen("#ffffff", 1.0, 0.55))
+    p.drawArc(QRectF(7.4, 9.8, 7.0, 8.8), 115 * 16, 75 * 16)
+    # gradient/measurement ticks on the neck
+    p.setPen(_pen("#e8fff2", 0.8, 0.65))
+    for ty in (6.3, 8.1, 9.9):
+        p.drawLine(QPointF(9.9, ty), QPointF(11.2, ty))
+
+    p.restore()
 
 
 def _draw_fence(p: QPainter, t: float) -> None:
@@ -1638,8 +1728,8 @@ HANDLERS = {
     "A": lambda p, t, active=True, **k: draw_shield(p, 1, active, t),
     "r": lambda p, t, **k: _draw_swift(p, t),
     "u": lambda p, t, **k: _draw_hedgehog_fish(p, t),
-    "h": lambda p, t, **k: _draw_upbomb(p, t),
-    "q": lambda p, t, **k: _draw_rightbomb(p, t),
+    "h": lambda p, t, **k: _draw_hydrogen_balloon(p, t),
+    "q": lambda p, t, **k: _draw_chemical_flask(p, t),
     "f": lambda p, t, **k: _draw_fence(p, t),
     "l": lambda p, t, **k: _draw_glass(p, t),
     "i": lambda p, t, **k: _draw_ram(p, t),

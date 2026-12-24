@@ -352,11 +352,11 @@ class TestLimitsAndValidation(unittest.TestCase):
 class TestExtendedObjects(unittest.TestCase):
     """New objects: swift, balloon, reversed bombs, fences, idol, devices, spikes."""
 
-    def test_swift_flies_right_breaks_fence_and_glass_and_blocks_at_mask(self):
-        # B picks the mask that supports the swift from above, then steps back:
-        # vacating (6, 6) sends the swift flying to the right.
+    def test_hedgehog_flies_right_breaks_fence_and_glass_and_blocks_at_mask(self):
+        # B picks the mask that supports the hedgehog from the right, then
+        # steps back: vacating (6, 6) sends the hedgehog rolling to the right.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 5): "B", (6, 6): "m", (5, 6): "r",
+            (6, 5): "B", (6, 6): "m", (5, 6): "u",
             (8, 6): "f", (9, 6): "l", (10, 6): "m", (2, 12): "A",
         }))
         st.do_move(DOWN)
@@ -366,7 +366,7 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertEqual(st.active_pos(), (6, 5))
         self.assertEqual(st.moves_used, 2)
         # 5->6->7->8 (fence broken) ->9 (glass broken) -> stopped by mask at 10
-        self.assertEqual(st.icon_at(9, 6), SWIFT)
+        self.assertEqual(st.icon_at(9, 6), BALLOON)
         self.assertEqual(st.icon_at(8, 6), SPACE)
         self.assertEqual(st.icon_at(10, 6), MASK)
         self.assertIn(("fence_destroyed", 8, 6), st.events)
@@ -374,9 +374,9 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertEqual(st.masks_collected, 1)
         self.assertEqual(st.status, STATUS_PLAYING)
 
-    def test_swift_flying_into_a_shield_kills_it(self):
+    def test_hedgehog_flying_into_a_shield_kills_it(self):
         st = GameState(room((1, 1, 15, 15), {
-            (6, 5): "B", (6, 6): "m", (5, 6): "r", (2, 12): "A",
+            (6, 5): "B", (6, 6): "m", (5, 6): "u", (2, 12): "A",
         }))
         st.do_move(DOWN)   # onto the supporting mask
         st.do_move(RIGHT)  # stays in the flight path, leaving the mask cell free
@@ -384,45 +384,45 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertEqual(st.cur, 1)
         self.assertEqual(st.active_pos(), (2, 12))
         self.assertEqual(st.status, STATUS_PLAYING)
-        self.assertEqual(st.icon_at(15, 6), SWIFT)
+        self.assertEqual(st.icon_at(15, 6), BALLOON)
         self.assertIn(("death", 0, 7, 6), st.events)
         self.assertEqual(st.moves_used, 2)
 
-    def test_swift_and_chicken_mutually_support_each_other(self):
+    def test_hedgehog_and_chicken_mutually_support_each_other(self):
         st = GameState(room((1, 1, 15, 15), {
-            (5, 6): "r", (6, 6): "c", (2, 12): "B", (4, 12): "A",
+            (5, 6): "u", (6, 6): "c", (2, 12): "B", (4, 12): "A",
         }))
-        # beak to beak: neither can enter the cell occupied by the other
+        # mutually stuck: neither can enter the cell occupied by the other
         st.do_move(RIGHT)
-        self.assertEqual(st.icon_at(5, 6), SWIFT)
+        self.assertEqual(st.icon_at(5, 6), BALLOON)
         self.assertEqual(st.icon_at(6, 6), CHICKEN)
         self.assertEqual([e[0] for e in st.events], ["move"])
         self.assertEqual(st.status, STATUS_PLAYING)
 
-    def test_balloon_rises_through_glass_and_stops_at_mask(self):
+    def test_swift_rises_through_glass_and_stops_at_mask(self):
         st = GameState(room((1, 1, 15, 15), {
-            (6, 6): "B", (5, 6): "m", (5, 7): "u",
+            (6, 6): "B", (5, 6): "m", (5, 7): "r",
             (5, 4): "l", (5, 3): "m", (2, 12): "A",
         }))
-        st.do_move(LEFT)   # pick the mask above the balloon
+        st.do_move(LEFT)   # pick the mask above the swift
         self.assertEqual(st.masks_collected, 1)
         st.do_move(RIGHT)  # step away, vacating (5, 6)
         self.assertEqual(st.active_pos(), (6, 6))
         # 7->6->5->4 (glass broken) -> stopped by mask at 3
-        self.assertEqual(st.icon_at(5, 4), BALLOON)
+        self.assertEqual(st.icon_at(5, 4), SWIFT)
         self.assertEqual(st.icon_at(5, 3), MASK)
         self.assertNotIn("l", "".join(st.to_rows()))
         self.assertIn(("glass_destroyed", 5, 4), st.events)
         self.assertEqual(st.moves_used, 2)
 
-    def test_balloon_and_fish_mutually_support_each_other(self):
+    def test_swift_and_fish_mutually_support_each_other(self):
         st = GameState(room((1, 1, 15, 15), {
-            (5, 5): "s", (5, 6): "u", (2, 12): "B", (4, 12): "A",
+            (5, 5): "s", (5, 6): "r", (2, 12): "B", (4, 12): "A",
         }))
-        # the fish presses down on the balloon, the balloon presses up on the fish
+        # the fish presses down on the swift, the swift rises into the fish
         st.do_move(RIGHT)
         self.assertEqual(st.icon_at(5, 5), FISH)
-        self.assertEqual(st.icon_at(5, 6), BALLOON)
+        self.assertEqual(st.icon_at(5, 6), SWIFT)
         self.assertEqual([e[0] for e in st.events], ["move"])
 
     def test_up_bomb_rises_and_explodes_horizontally(self):
@@ -708,8 +708,8 @@ class TestExtendedObjects(unittest.TestCase):
         # four sides starts moving through it as soon as the lever opens it.
         cases = [
             ("s", (8, 7), (8, 15)),   # fish falls down through the gate
-            ("u", (8, 9), (8, 1)),    # balloon rises up through it
-            ("r", (7, 8), (15, 8)),   # swift flies right through it
+            ("r", (8, 9), (8, 1)),    # swift rises up through it
+            ("u", (7, 8), (15, 8)),   # hedgehog flies right through it
             ("c", (9, 8), (1, 8)),    # chicken runs left through it
         ]
         for mover, start, dest in cases:
@@ -781,15 +781,15 @@ class TestExtendedObjects(unittest.TestCase):
         for y in range(1, 8):
             self.assertNotIn(st.icon_at(5, y), (FISH,))
 
-        # The same works for a horizontal chain of swifts flying right.
+        # The same works for a horizontal chain of hedgehogs flying right.
         st = GameState(room((1, 1, 15, 15), {
             (4, 4): "B", (4, 5): "m",
-            (1, 5): "r", (2, 5): "r", (3, 5): "r", (5, 5): "z",
+            (1, 5): "u", (2, 5): "u", (3, 5): "u", (5, 5): "z",
             (2, 12): "A",
         }))
         st.do_move(DOWN)  # onto the mask
-        st.do_move(UP)    # off it: swifts fly right into the hedgehog
-        self.assertNotIn("r", "".join(st.to_rows()))
+        st.do_move(UP)    # off it: hedgehogs fly right into the black hole
+        self.assertNotIn("u", "".join(st.to_rows()))
         self.assertEqual(st.icon_at(5, 5), SPIKES)
         destroys = [e for e in st.events if e[0] == "spikes_destroy"]
         self.assertEqual(len(destroys), 3)

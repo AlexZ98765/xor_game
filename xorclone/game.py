@@ -69,7 +69,7 @@ MINI_COLORS = {
     "s": "#6fb6ff",
     "c": "#ff9a62",
     "r": "#4fc3ff",   # swift
-    "u": "#ffc04d",   # puffer-fish "Ёжик"
+    "u": "#ffc04d",   # puffer-fish "Ёж"
     "b": "#ff9a4d",
     "p": "#c9a8ff",
     "h": "#ff6bcb",   # up-bomb ("хлопушка")

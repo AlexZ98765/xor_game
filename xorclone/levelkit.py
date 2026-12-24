@@ -51,7 +51,7 @@ TILE_NAMES: dict[str, str] = {
     "s": "Рыба",
     "c": "Курица",
     "r": "Стриж",
-    "u": "Ёжик (рыба-шар)",
+    "u": "Ёж",
     "b": "H-бомба",
     "p": "V-бомба",
     "h": "Хлопушка",
@@ -81,14 +81,14 @@ WALL_CHARS = frozenset("#!")
 # embedded maps from the original game are validated without it by default):
 #   * fish (s) and H-bombs (b) fall down  -> need firm support below;
 #   * chickens (c) and V-bombs (p) run left -> need firm support on their left;
-#   * swifts (r) and right-bombs (q) fly right -> support on their right;
-#   * balloons (u) and up-bombs (h) rise up -> support above.
+#   * hedgehogs (u) and right-bombs (q) fly right -> support on their right;
+#   * swifts (r) and up-bombs (h) rise up -> support above.
 # Fields and destroyable/passable floor tiles that the object would fly
 # through do not count as support in the corresponding direction.
 DOWN_GRAVITY_CHARS = frozenset({"s", "b"})
 LEFT_GRAVITY_CHARS = frozenset({"c", "p"})
-RIGHT_GRAVITY_CHARS = frozenset({"r", "q"})
-UP_GRAVITY_CHARS = frozenset({"u", "h"})
+RIGHT_GRAVITY_CHARS = frozenset({"u", "q"})
+UP_GRAVITY_CHARS = frozenset({"r", "h"})
 
 # Characters that do not support a mover coming from that side.  Turnstiles
 # only pass their own arrow direction; fences and glass are broken by
@@ -143,7 +143,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
     Returns ``(x, y, message)`` tuples in 0-based board coordinates for every
     gravity object that does not rest against a firm surface in the direction
     opposite to its own movement: fish / H-bombs below, chickens / V-bombs on
-    the left, swifts / right-bombs on the right, balloons / up-bombs above.
+    the left, hedgehogs / right-bombs on the right, swifts / up-bombs above.
     """
     row_list = _as_rows(rows)
     if len(row_list) != H or any(len(r) != W for r in row_list):
@@ -170,7 +170,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             elif ch in UP_GRAVITY_CHARS:
                 above = row_list[y - 1][x]
                 if above in _FIELD_PASS_UP:
-                    name = "Ёжик" if ch == "u" else "Хлопушка"
+                    name = "Стриж" if ch == "r" else "Хлопушка"
                     if above == ".":
                         what = "висит в воздухе"
                     elif above == "w":
@@ -200,7 +200,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             elif ch in RIGHT_GRAVITY_CHARS:
                 right = row_list[y][x + 1]
                 if right in _FIELD_PASS_RIGHT:
-                    name = "Стриж" if ch == "r" else "Петарда"
+                    name = "Ёж" if ch == "u" else "Петарда"
                     if right == ".":
                         what = "не упирается справа"
                     elif right == "g":
@@ -225,7 +225,7 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
 
     With ``check_gravity=True`` the editor's world rule is enforced as well:
     fish / H-bombs must rest on a firm surface below, chickens / V-bombs on
-    the left, swifts / right-bombs on the right, balloons / up-bombs above.
+    the left, hedgehogs / right-bombs on the right, swifts / up-bombs above.
     The rule is optional because some maps embedded from the original game
     predate it.
     """
