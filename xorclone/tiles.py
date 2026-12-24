@@ -880,6 +880,506 @@ def draw_shield(p: QPainter, player: int, active: bool = True,
 
 
 # ---------------------------------------------------------------------------
+# Extended objects: swift, balloon, reversed bombs, fences, devices, hazards
+# ---------------------------------------------------------------------------
+def _draw_swift(p: QPainter, t: float) -> None:
+    """The swift flies right (mirror image of the chicken's flight)."""
+    bob = 0.35 * math.sin(t * 5.0)
+    _glow(p, 12.0, 12.0, 12.0, "#4fc3ff", 0.30)
+    p.save()
+    p.translate(0.0, bob)
+
+    # swept swallow wings
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#3f8cff", 0.95))
+    wing_top = QPainterPath()
+    wing_top.moveTo(9.6, 11.2)
+    wing_top.quadTo(7.0, 4.0, 2.2, 2.8)
+    wing_top.quadTo(5.4, 6.6, 6.6, 12.2)
+    wing_top.closeSubpath()
+    p.drawPath(wing_top)
+    p.setBrush(_c("#5aa7ff", 0.95))
+    wing_bot = QPainterPath()
+    wing_bot.moveTo(9.8, 12.8)
+    wing_bot.quadTo(7.2, 19.6, 2.4, 21.2)
+    wing_bot.quadTo(5.6, 17.4, 6.8, 12.0)
+    wing_bot.closeSubpath()
+    p.drawPath(wing_bot)
+
+    # forked tail on the left
+    p.setBrush(QColor("#2f6fe0"))
+    p.drawPolygon(QPolygonF([
+        QPointF(6.6, 12.0), QPointF(1.4, 8.8), QPointF(4.2, 12.0),
+        QPointF(1.4, 15.4),
+    ]))
+
+    # streamlined body
+    grad = QLinearGradient(0.0, 8.5, 0.0, 15.5)
+    grad.setColorAt(0.0, QColor("#b9e7ff"))
+    grad.setColorAt(1.0, QColor("#2d6fd8"))
+    body = QPainterPath()
+    body.addEllipse(QPointF(11.8, 12.0), 6.2, 3.3)
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#dff5ff", 0.85, 0.65))
+    p.drawPath(body)
+
+    # head and beak pointing right
+    head = QPainterPath()
+    head.addEllipse(QPointF(17.2, 11.2), 2.75, 2.75)
+    hg = QLinearGradient(0.0, 8.4, 0.0, 14.0)
+    hg.setColorAt(0.0, QColor("#d8f2ff"))
+    hg.setColorAt(1.0, QColor("#3d82e8"))
+    p.setBrush(QBrush(hg))
+    p.setPen(_pen("#e8f8ff", 0.85, 0.7))
+    p.drawPath(head)
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#ffb020"))
+    p.drawPolygon(QPolygonF([
+        QPointF(19.6, 10.8), QPointF(23.2, 11.7), QPointF(19.6, 12.5),
+    ]))
+    # eye
+    p.setBrush(QColor("#0a1b3a"))
+    p.drawEllipse(QPointF(18.1, 10.7), 0.75, 0.75)
+    p.setBrush(_c("#ffffff", 0.9))
+    p.drawEllipse(QPointF(18.35, 10.45), 0.27, 0.27)
+    # breast hint
+    p.setBrush(_c("#ffd6a0", 0.85))
+    p.drawEllipse(QPointF(15.2, 13.4), 1.9, 1.25)
+    p.restore()
+
+
+def _draw_balloon(p: QPainter, t: float) -> None:
+    bob = 0.55 * math.sin(t * 3.2)
+    _glow(p, 12.0, 9.0 + bob, 11.8, "#ff7fae", 0.28)
+    p.save()
+    # rising motion chevrons (small, translucent)
+    p.setBrush(NO_BRUSH)
+    for k, y0 in enumerate((20.4, 22.6)):
+        a = 0.55 - 0.22 * k
+        p.setPen(_pen("#ffb3d1", 1.1, a))
+        p.drawLine(QPointF(4.6, y0 - 1.2), QPointF(6.2, y0 - 2.6))
+        p.drawLine(QPointF(6.2, y0 - 2.6), QPointF(7.8, y0 - 1.2))
+        p.drawLine(QPointF(16.2, y0 - 1.2), QPointF(17.8, y0 - 2.6))
+        p.drawLine(QPointF(17.8, y0 - 2.6), QPointF(19.4, y0 - 1.2))
+
+    # balloon envelope
+    envelope = QPainterPath()
+    envelope.addEllipse(QPointF(12.0, 8.6 + bob), 6.2, 7.6)
+    grad = QRadialGradient(QPointF(9.6, 5.8 + bob), 11.0)
+    grad.setColorAt(0.0, QColor("#ffe0ec"))
+    grad.setColorAt(0.35, QColor("#ff8fb6"))
+    grad.setColorAt(1.0, QColor("#c93a72"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#ffd0e2", 1.05, 0.85))
+    p.drawPath(envelope)
+
+    # glossy highlight
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffffff", 0.45))
+    p.drawEllipse(QPointF(9.3, 5.6 + bob), 1.7, 2.5)
+
+    # knot
+    p.setBrush(QColor("#ffd166"))
+    p.drawPolygon(QPolygonF([
+        QPointF(11.1, 16.1 + bob), QPointF(12.9, 16.1 + bob),
+        QPointF(12.0, 17.6 + bob),
+    ]))
+    # wavy string
+    string = QPainterPath()
+    string.moveTo(12.0, 17.4 + bob)
+    string.cubicTo(14.4, 19.0 + bob, 9.6, 20.6, 12.2, 22.8 + bob)
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#ffe6a6", 1.0, 0.9))
+    p.drawPath(string)
+    p.restore()
+
+
+def _draw_upbomb(p: QPainter, t: float) -> None:
+    """Хлопушка: rises upward and explodes horizontally."""
+    _glow(p, 12.0, 12.4, 12.2, "#ff6bcb", 0.32)
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffb3ea", 0.95))
+    for pts in (
+        ((1.3, 13.0), (4.2, 10.4), (4.2, 15.6)),
+        ((22.7, 13.0), (19.8, 10.4), (19.8, 15.6)),
+    ):
+        p.drawPolygon(QPolygonF([QPointF(*q) for q in pts]))
+    # upward direction chevrons
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#ffd0f0", 1.35, 0.9))
+    p.drawLine(QPointF(8.4, 3.4), QPointF(10.0, 1.6))
+    p.drawLine(QPointF(10.0, 1.6), QPointF(11.6, 3.4))
+    _draw_bomb_common(p, 12.0, 13.2, 4.9, "#ff9ad6", (16.2, 5.2), t)
+
+
+def _draw_rightbomb(p: QPainter, t: float) -> None:
+    """Петарда: flies right and explodes vertically."""
+    _glow(p, 12.0, 12.2, 12.2, "#9be85a", 0.32)
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#d8ff9a", 0.95))
+    for pts in (
+        ((12.0, 1.2), (9.4, 4.1), (14.6, 4.1)),
+        ((12.0, 22.8), (9.4, 19.9), (14.6, 19.9)),
+    ):
+        p.drawPolygon(QPolygonF([QPointF(*q) for q in pts]))
+    # rightward direction chevrons
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#e6ffb8", 1.35, 0.9))
+    p.drawLine(QPointF(2.2, 8.4), QPointF(4.0, 10.0))
+    p.drawLine(QPointF(4.0, 10.0), QPointF(2.2, 11.6))
+    _draw_bomb_common(p, 12.0, 12.3, 4.9, "#c8f26b", (16.3, 4.5), t + 0.4)
+
+
+def _draw_fence(p: QPainter, t: float) -> None:
+    """Wattle fence: woven sticks that stop only dolls."""
+    _glow(p, 12.0, 12.0, 11.6, "#d9a36a", 0.18)
+    # vertical stakes with dark outline
+    for sx in (5.4, 12.0, 18.6):
+        p.setPen(_pen("#3c2410", 2.5, 0.85))
+        p.drawLine(QPointF(sx, 3.4), QPointF(sx, 21.4))
+        p.setPen(_pen("#d9a36a", 1.35, 0.95))
+        p.drawLine(QPointF(sx, 3.6), QPointF(sx, 21.2))
+    # woven horizontal bands (gentle sine wave over/under stakes)
+    for i, y0 in enumerate((7.4, 12.0, 16.6)):
+        path = QPainterPath()
+        x = 2.4
+        first = True
+        while x <= 21.61:
+            y = y0 + 1.15 * math.sin((x - 2.4) * 0.9 + i * math.pi)
+            if first:
+                path.moveTo(x, y)
+                first = False
+            else:
+                path.lineTo(x, y)
+            x += 0.7
+        p.setBrush(NO_BRUSH)
+        p.setPen(_pen("#4a2c12", 2.6, 0.9))
+        p.drawPath(path)
+        p.setPen(_pen("#efbf82", 1.35, 0.95))
+        p.drawPath(path)
+        # little knots at the stakes
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#ffe0b0", 0.75))
+        for sx in (5.4, 12.0, 18.6):
+            yy = y0 + 1.15 * math.sin((sx - 2.4) * 0.9 + i * math.pi)
+            p.drawEllipse(QPointF(sx, yy), 0.75, 0.75)
+
+
+def _draw_glass(p: QPainter, t: float) -> None:
+    """Glass fence: only self-moving objects shatter it."""
+    pulse = 0.5 + 0.5 * math.sin(t * 2.8)
+    _glow(p, 12.0, 12.0, 12.0, "#8fe8ff", 0.20 + 0.08 * pulse)
+    # side posts
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#3d5a80"))
+    p.drawRoundedRect(QRectF(2.4, 2.6, 2.4, 18.8), 1.0, 1.0)
+    p.drawRoundedRect(QRectF(19.2, 2.6, 2.4, 18.8), 1.0, 1.0)
+    p.setPen(_pen("#b9e8ff", 0.8, 0.6))
+    p.drawLine(QPointF(3.3, 4.0), QPointF(3.3, 20.0))
+    p.drawLine(QPointF(20.1, 4.0), QPointF(20.1, 20.0))
+    # pane
+    pane = QPainterPath()
+    pane.addRoundedRect(QRectF(4.6, 3.8, 14.8, 16.4), 1.6, 1.6)
+    grad = QLinearGradient(0.0, 3.8, 0.0, 20.2)
+    grad.setColorAt(0.0, _c("#e8fcff", 0.62))
+    grad.setColorAt(0.5, _c("#8fdcff", 0.34))
+    grad.setColorAt(1.0, _c("#4da6e0", 0.48))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#d6f7ff", 1.15, 0.9))
+    p.drawPath(pane)
+    # diagonal highlights
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#ffffff", 1.25, 0.55))
+    p.drawLine(QPointF(6.2, 8.4), QPointF(10.8, 4.6))
+    p.drawLine(QPointF(8.6, 8.4), QPointF(11.0, 6.4))
+    p.setPen(_pen("#ffffff", 0.9, 0.32))
+    p.drawLine(QPointF(15.2, 18.4), QPointF(18.2, 15.4))
+    # sparkle
+    sx, sy = 16.6, 7.6
+    p.setPen(_pen("#ffffff", 1.0, 0.75 + 0.2 * pulse))
+    p.drawLine(QPointF(sx - 1.3, sy), QPointF(sx + 1.3, sy))
+    p.drawLine(QPointF(sx, sy - 1.3), QPointF(sx, sy + 1.3))
+
+
+def _draw_ram(p: QPainter, t: float) -> None:
+    """Stone idol (ram): slides and cracks walls."""
+    _glow(p, 12.0, 12.0, 12.4, "#b9c6e0", 0.22)
+    # base block
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#4b556b"))
+    p.drawRoundedRect(QRectF(5.0, 19.4, 14.0, 2.9), 1.0, 1.0)
+    # body/head monolith
+    stone = QPainterPath()
+    stone.moveTo(7.2, 20.0)
+    stone.lineTo(6.8, 9.0)
+    stone.quadTo(7.0, 3.0, 12.0, 2.4)
+    stone.quadTo(17.0, 3.0, 17.2, 9.0)
+    stone.lineTo(16.8, 20.0)
+    stone.closeSubpath()
+    grad = QLinearGradient(6.5, 2.5, 18.0, 20.4)
+    grad.setColorAt(0.0, QColor("#e2e8f3"))
+    grad.setColorAt(0.45, QColor("#a6b2c8"))
+    grad.setColorAt(1.0, QColor("#5d6980"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#f2f6ff", 1.1, 0.75))
+    p.drawPath(stone)
+    # brow shadow
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#3a4358", 0.85))
+    p.drawRoundedRect(QRectF(8.1, 7.6, 7.8, 1.3), 0.65, 0.65)
+    # eye sockets
+    p.setBrush(QColor("#2a3142"))
+    p.drawEllipse(QPointF(9.9, 10.4), 1.25, 1.0)
+    p.drawEllipse(QPointF(14.1, 10.4), 1.25, 1.0)
+    p.setBrush(_c("#8fe8ff", 0.55))
+    p.drawEllipse(QPointF(9.7, 10.2), 0.38, 0.38)
+    p.drawEllipse(QPointF(13.9, 10.2), 0.38, 0.38)
+    # long nose
+    nose = QPainterPath()
+    nose.moveTo(11.2, 9.8)
+    nose.lineTo(12.8, 9.8)
+    nose.lineTo(13.5, 14.8)
+    nose.lineTo(10.5, 14.8)
+    nose.closeSubpath()
+    p.setBrush(QColor("#8a96ad"))
+    p.setPen(_pen("#465066", 0.75, 0.7))
+    p.drawPath(nose)
+    # mouth
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#343d52", 1.25, 0.9))
+    p.drawLine(QPointF(9.4, 17.1), QPointF(14.6, 17.1))
+    p.drawLine(QPointF(10.2, 18.2), QPointF(13.8, 18.2))
+    # crack highlight on the stone
+    p.setPen(_pen("#2d3445", 0.8, 0.5))
+    p.drawLine(QPointF(15.8, 4.6), QPointF(14.9, 6.6))
+    p.drawLine(QPointF(14.9, 6.6), QPointF(15.5, 8.1))
+
+
+def _draw_lever(p: QPainter, t: float, lever_on: bool = False) -> None:
+    """Floor lever: walking onto it toggles the lever-gates."""
+    accent = "#7dffb0" if lever_on else "#ffb86b"
+    _glow(p, 12.0, 14.0, 11.8, accent, 0.20 + (0.08 if lever_on else 0.0))
+    # base plate
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#040812", 0.55))
+    p.drawRoundedRect(QRectF(4.6, 15.4, 14.8, 5.8), 1.8, 1.8)
+    p.setBrush(QColor("#233255"))
+    p.setPen(_pen(accent, 0.9, 0.65))
+    p.drawRoundedRect(QRectF(4.2, 15.0, 15.6, 6.2), 2.0, 2.0)
+    # pivot
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#0d1630"))
+    p.drawEllipse(QPointF(12.0, 17.3), 1.8, 1.8)
+    p.setBrush(_c(accent, 0.95))
+    p.drawEllipse(QPointF(12.0, 17.3), 0.85, 0.85)
+    # handle
+    knob_x = 17.2 if lever_on else 6.8
+    knob_y = 6.6
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#0a1022", 3.3, 0.85))
+    p.drawLine(QPointF(12.0, 16.8), QPointF(knob_x, knob_y))
+    p.setPen(_pen(accent, 2.0, 0.96))
+    p.drawLine(QPointF(12.0, 16.8), QPointF(knob_x, knob_y))
+    # knob
+    p.setPen(_pen("#fff6df", 1.0, 0.9))
+    p.setBrush(QColor(accent))
+    p.drawEllipse(QPointF(knob_x, knob_y), 2.2, 2.2)
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffffff", 0.55))
+    p.drawEllipse(QPointF(knob_x - 0.6, knob_y - 0.6), 0.65, 0.65)
+    # state lamp
+    p.setBrush(QColor("#7dffb0" if lever_on else "#ff7a7a"))
+    p.drawEllipse(QPointF(6.4, 18.1), 0.75, 0.75)
+
+
+def _draw_plate(p: QPainter, t: float) -> None:
+    """Pressure plate: plate-gates stay open while any plate is occupied."""
+    _glow(p, 12.0, 12.0, 11.8, "#ffd166", 0.20)
+    # outer frame
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#040812", 0.5))
+    p.drawRoundedRect(QRectF(3.9, 5.9, 16.2, 13.2), 2.2, 2.2)
+    grad = QLinearGradient(0.0, 5.5, 0.0, 19.0)
+    grad.setColorAt(0.0, QColor("#3d5486"))
+    grad.setColorAt(1.0, QColor("#1b2847"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#ffd166", 1.0, 0.75))
+    p.drawRoundedRect(QRectF(3.6, 5.6, 16.8, 13.0), 2.4, 2.4)
+    # inner plate
+    inner = QLinearGradient(0.0, 7.8, 0.0, 16.4)
+    inner.setColorAt(0.0, QColor("#fff0b8"))
+    inner.setColorAt(1.0, QColor("#d99c2b"))
+    p.setBrush(QBrush(inner))
+    p.setPen(_pen("#fff6d6", 0.9, 0.8))
+    p.drawRoundedRect(QRectF(6.2, 7.8, 11.6, 8.6), 2.0, 2.0)
+    # downward arrow emblem
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#5a3a06", 0.82))
+    p.drawPolygon(QPolygonF([
+        QPointF(12.0, 14.3), QPointF(8.7, 10.4), QPointF(10.5, 10.4),
+        QPointF(10.5, 8.8), QPointF(13.5, 8.8), QPointF(13.5, 10.4),
+        QPointF(15.3, 10.4),
+    ]))
+    # corner bolts
+    p.setBrush(_c("#c7d4f5", 0.75))
+    for bx, by in ((5.2, 7.2), (18.8, 7.2), (5.2, 17.0), (18.8, 17.0)):
+        p.drawEllipse(QPointF(bx, by), 0.55, 0.55)
+
+
+def _draw_gate(p: QPainter, t: float, open_: bool, accent: str, emblem: str) -> None:
+    """Two-post gate; ``emblem`` is 'lever' or 'plate'."""
+    _glow(p, 12.0, 12.0, 11.8, accent, 0.16 if open_ else 0.24)
+    # posts
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#040812", 0.55))
+    p.drawRoundedRect(QRectF(2.2, 2.4, 4.4, 19.8), 1.4, 1.4)
+    p.drawRoundedRect(QRectF(17.4, 2.4, 4.4, 19.8), 1.4, 1.4)
+    for px in (3.0, 18.2):
+        pg = QLinearGradient(0.0, 2.4, 0.0, 22.0)
+        pg.setColorAt(0.0, QColor("#7189c4"))
+        pg.setColorAt(1.0, QColor("#24345c"))
+        p.setBrush(QBrush(pg))
+        p.setPen(_pen(accent, 0.9, 0.75))
+        p.drawRoundedRect(QRectF(px, 2.8, 2.8, 18.8), 1.1, 1.1)
+
+    if open_:
+        # retracted bars hidden in the posts, faint threshold and arrow
+        p.setBrush(NO_BRUSH)
+        pen = _pen(accent, 0.8, 0.45, DASH)
+        pen.setDashPattern([2.2, 2.0])
+        p.setPen(pen)
+        p.drawLine(QPointF(6.6, 4.4), QPointF(6.6, 20.0))
+        p.drawLine(QPointF(17.4, 4.4), QPointF(17.4, 20.0))
+        p.setPen(NO_PEN)
+        p.setBrush(_c(accent, 0.28))
+        p.drawRoundedRect(QRectF(7.4, 20.3, 9.2, 1.5), 0.7, 0.7)
+        return
+
+    # closed gate bars
+    for by in (6.8, 12.0, 17.2):
+        p.setBrush(NO_BRUSH)
+        p.setPen(_pen("#0a1022", 3.0, 0.8))
+        p.drawLine(QPointF(5.2, by), QPointF(18.8, by))
+        p.setPen(_pen(accent, 1.6, 0.95))
+        p.drawLine(QPointF(5.2, by), QPointF(18.8, by))
+    # center lock medallion
+    p.setPen(_pen("#0a1022", 1.3, 0.85))
+    p.setBrush(QColor("#1a2747"))
+    p.drawEllipse(QPointF(12.0, 12.0), 3.2, 3.2)
+    p.setPen(_pen(accent, 1.0, 0.95))
+    p.setBrush(NO_BRUSH)
+    p.drawEllipse(QPointF(12.0, 12.0), 3.2, 3.2)
+    p.setPen(NO_PEN)
+    p.setBrush(QColor(accent))
+    if emblem == "lever":
+        # tiny tilted lever inside the medallion
+        p.setPen(_pen(accent, 1.4, 0.95))
+        p.drawLine(QPointF(10.6, 13.6), QPointF(13.4, 10.4))
+        p.setPen(NO_PEN)
+        p.drawEllipse(QPointF(13.5, 10.3), 1.0, 1.0)
+        p.drawEllipse(QPointF(10.5, 13.7), 0.65, 0.65)
+    else:
+        # tiny pressure plate inside the medallion
+        p.drawRoundedRect(QRectF(9.9, 11.2, 4.2, 2.6), 0.8, 0.8)
+        p.drawPolygon(QPolygonF([
+            QPointF(12.0, 10.4), QPointF(10.3, 8.6), QPointF(13.7, 8.6),
+        ]))
+
+
+def _draw_gate_lever(p: QPainter, t: float, open_: bool = False, **k) -> None:
+    _draw_gate(p, t, open_, "#ffb86b", "lever")
+
+
+def _draw_gate_plate(p: QPainter, t: float, open_: bool = False, **k) -> None:
+    _draw_gate(p, t, open_, "#7fd4ff", "plate")
+
+
+def _draw_turnstile(p: QPainter, t: float, angle: float) -> None:
+    """One-way floor turnstile: rotate the arrow to the allowed direction."""
+    _glow(p, 12.0, 12.0, 11.6, "#3ee6ff", 0.20)
+    # floor pad
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#040812", 0.5))
+    p.drawRoundedRect(QRectF(2.8, 2.8, 18.4, 18.4), 4.0, 4.0)
+    grad = QLinearGradient(0.0, 3.0, 0.0, 21.0)
+    grad.setColorAt(0.0, QColor("#22365f"))
+    grad.setColorAt(1.0, QColor("#0d1730"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#3ee6ff", 1.0, 0.75))
+    p.drawRoundedRect(QRectF(3.2, 3.2, 17.6, 17.6), 3.6, 3.6)
+    # corner studs
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#b9f4ff", 0.7))
+    for bx, by in ((5.2, 5.2), (18.8, 5.2), (5.2, 18.8), (18.8, 18.8)):
+        p.drawEllipse(QPointF(bx, by), 0.65, 0.65)
+    # arrow
+    p.save()
+    p.translate(12.0, 12.0)
+    p.rotate(angle)
+    p.translate(-12.0, -12.0)
+    arrow = QPainterPath()
+    arrow.moveTo(4.8, 10.1)
+    arrow.lineTo(12.4, 10.1)
+    arrow.lineTo(12.4, 6.6)
+    arrow.lineTo(19.4, 12.0)
+    arrow.lineTo(12.4, 17.4)
+    arrow.lineTo(12.4, 13.9)
+    arrow.lineTo(4.8, 13.9)
+    arrow.closeSubpath()
+    ag = QLinearGradient(4.8, 6.6, 19.4, 17.4)
+    ag.setColorAt(0.0, QColor("#d8fbff"))
+    ag.setColorAt(1.0, QColor("#3ee6ff"))
+    p.setBrush(QBrush(ag))
+    p.setPen(_pen("#f0feff", 0.9, 0.85))
+    p.drawPath(arrow)
+    p.restore()
+
+
+def _draw_spikes(p: QPainter, t: float) -> None:
+    """Hedgehog: destroys moving/pushed objects and kills a shield entering."""
+    pulse = 0.5 + 0.5 * math.sin(t * 4.2)
+    _glow(p, 12.0, 12.4, 12.2, "#ff5c7a", 0.30 + 0.10 * pulse)
+    cx, cy = 12.0, 12.5
+    # spines
+    p.setPen(NO_PEN)
+    n = 14
+    for i in range(n):
+        ang = math.tau * i / n + 0.12 * math.sin(t * 2.0 + i)
+        tip_r = 9.4 + (0.5 if i % 2 == 0 else 0.0)
+        left = ang - 0.20
+        right = ang + 0.20
+        p.setBrush(QColor("#ff6b5c" if i % 2 == 0 else "#ffb14d"))
+        p.drawPolygon(QPolygonF([
+            QPointF(cx + 5.2 * math.cos(left), cy + 5.2 * math.sin(left)),
+            QPointF(cx + tip_r * math.cos(ang), cy + tip_r * math.sin(ang)),
+            QPointF(cx + 5.2 * math.cos(right), cy + 5.2 * math.sin(right)),
+        ]))
+    # body
+    body = QPainterPath()
+    body.addEllipse(QPointF(cx, cy), 5.6, 5.2)
+    grad = QRadialGradient(QPointF(cx - 1.4, cy - 1.8), 7.6)
+    grad.setColorAt(0.0, QColor("#ffe6c2"))
+    grad.setColorAt(0.55, QColor("#d99a5c"))
+    grad.setColorAt(1.0, QColor("#7c4a22"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#ffe9cf", 0.95, 0.75))
+    p.drawPath(body)
+    # face
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#23160c"))
+    p.drawEllipse(QPointF(10.2, 11.2), 0.75, 0.85)
+    p.drawEllipse(QPointF(13.8, 11.2), 0.75, 0.85)
+    p.setBrush(QColor("#fff5e6"))
+    p.drawEllipse(QPointF(10.0, 10.9), 0.26, 0.26)
+    p.drawEllipse(QPointF(13.6, 10.9), 0.26, 0.26)
+    p.setBrush(QColor("#ff6b5c"))
+    p.drawEllipse(QPointF(12.0, 13.6), 0.95, 0.75)
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#5a3214", 0.85, 0.85))
+    p.drawArc(QRectF(10.3, 13.6, 3.4, 2.2), 200 * 16, 140 * 16)
+
+
+# ---------------------------------------------------------------------------
 # Public dispatcher
 # ---------------------------------------------------------------------------
 HANDLERS = {
@@ -897,12 +1397,29 @@ HANDLERS = {
     "T": lambda p, t, **k: _draw_teleport(p, t),
     "B": lambda p, t, active=True, **k: draw_shield(p, 0, active, t),
     "A": lambda p, t, active=True, **k: draw_shield(p, 1, active, t),
+    "r": lambda p, t, **k: _draw_swift(p, t),
+    "u": lambda p, t, **k: _draw_balloon(p, t),
+    "h": lambda p, t, **k: _draw_upbomb(p, t),
+    "q": lambda p, t, **k: _draw_rightbomb(p, t),
+    "f": lambda p, t, **k: _draw_fence(p, t),
+    "l": lambda p, t, **k: _draw_glass(p, t),
+    "i": lambda p, t, **k: _draw_ram(p, t),
+    "L": lambda p, t, lever_on=False, **k: _draw_lever(p, t, lever_on),
+    "o": lambda p, t, **k: _draw_plate(p, t),
+    "n": lambda p, t, open_=False, **k: _draw_gate_lever(p, t, open_),
+    "N": lambda p, t, open_=False, **k: _draw_gate_plate(p, t, open_),
+    ">": lambda p, t, **k: _draw_turnstile(p, t, 0.0),
+    "<": lambda p, t, **k: _draw_turnstile(p, t, 180.0),
+    "^": lambda p, t, **k: _draw_turnstile(p, t, -90.0),
+    "v": lambda p, t, **k: _draw_turnstile(p, t, 90.0),
+    "z": lambda p, t, **k: _draw_spikes(p, t),
 }
 
 
 def draw_tile(p: QPainter, x: float, y: float, size: float, ch: str,
               t: float = 0.0, wall_vis: bool = True, exit_open: bool = True,
-              active: bool = True) -> None:
+              active: bool = True, open_: bool = False,
+              lever_on: bool = False) -> None:
     """Draw map character ``ch`` at pixel rect ``(x, y, size, size)``."""
     if ch == "." or ch == "?":
         return
@@ -918,7 +1435,8 @@ def draw_tile(p: QPainter, x: float, y: float, size: float, ch: str,
     if ch in ("#", "!"):
         _draw_wall(p, cracked=(ch == "!"), ghost=not wall_vis)
     else:
-        handler(p, t, exit_open=exit_open, active=active)
+        handler(p, t, exit_open=exit_open, active=active,
+                open_=open_, lever_on=lever_on)
     p.restore()
 
 

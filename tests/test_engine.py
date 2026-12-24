@@ -8,18 +8,39 @@ from pathlib import Path
 
 from tests.helpers import make_rows, room
 from xorclone.engine import (
+    BALLOON,
+    CHICKEN,
+    CRACKED_WALL,
+    DOLL,
     DOWN,
+    FENCE,
+    FISH,
+    GLASS,
     H_BOMB,
+    H_FIELD,
     ICON_TO_CHAR,
+    LEVER,
+    LEVER_GATE,
     LEFT,
+    MASK,
+    PLATE,
+    PLATE_GATE,
     PLAYER0,
     RIGHT,
+    RIGHT_BOMB,
+    RAM,
     SPACE,
+    SPIKES,
     STATUS_DEAD,
     STATUS_OUT_OF_MOVES,
     STATUS_PLAYING,
     STATUS_WON,
+    SWIFT,
     UP,
+    UP_BOMB,
+    V_BOMB,
+    V_FIELD,
+    WALL,
     GameState,
 )
 
@@ -325,6 +346,468 @@ class TestLimitsAndValidation(unittest.TestCase):
         self.assertTrue(st.undo())
         self.assertEqual(copy.moves_used, 2)
         self.assertEqual(st.moves_used, 0)
+
+
+class TestExtendedObjects(unittest.TestCase):
+    """New objects: swift, balloon, reversed bombs, fences, idol, devices, spikes."""
+
+    def test_swift_flies_right_breaks_fence_and_glass_and_blocks_at_mask(self):
+        # B picks the mask that supports the swift from above, then steps back:
+        # vacating (6, 6) sends the swift flying to the right.
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 5): "B", (6, 6): "m", (5, 6): "r",
+            (8, 6): "f", (9, 6): "l", (10, 6): "m", (2, 12): "A",
+        }))
+        st.do_move(DOWN)
+        self.assertEqual(st.masks_collected, 1)
+        self.assertEqual(st.active_pos(), (6, 6))
+        st.do_move(UP)
+        self.assertEqual(st.active_pos(), (6, 5))
+        self.assertEqual(st.moves_used, 2)
+        # 5->6->7->8 (fence broken) ->9 (glass broken) -> stopped by mask at 10
+        self.assertEqual(st.icon_at(9, 6), SWIFT)
+        self.assertEqual(st.icon_at(8, 6), SPACE)
+        self.assertEqual(st.icon_at(10, 6), MASK)
+        self.assertIn(("fence_destroyed", 8, 6), st.events)
+        self.assertIn(("glass_destroyed", 9, 6), st.events)
+        self.assertEqual(st.masks_collected, 1)
+        self.assertEqual(st.status, STATUS_PLAYING)
+
+    def test_swift_flying_into_a_shield_kills_it(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 5): "B", (6, 6): "m", (5, 6): "r", (2, 12): "A",
+        }))
+        st.do_move(DOWN)   # onto the supporting mask
+        st.do_move(RIGHT)  # stays in the flight path, leaving the mask cell free
+        self.assertEqual(st.alive, [False, True])
+        self.assertEqual(st.cur, 1)
+        self.assertEqual(st.active_pos(), (2, 12))
+        self.assertEqual(st.status, STATUS_PLAYING)
+        self.assertEqual(st.icon_at(15, 6), SWIFT)
+        self.assertIn(("death", 0, 7, 6), st.events)
+        self.assertEqual(st.moves_used, 2)
+
+    def test_swift_and_chicken_mutually_support_each_other(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (5, 6): "r", (6, 6): "c", (2, 12): "B", (4, 12): "A",
+        }))
+        # beak to beak: neither can enter the cell occupied by the other
+        st.do_move(RIGHT)
+        self.assertEqual(st.icon_at(5, 6), SWIFT)
+        self.assertEqual(st.icon_at(6, 6), CHICKEN)
+        self.assertEqual([e[0] for e in st.events], ["move"])
+        self.assertEqual(st.status, STATUS_PLAYING)
+
+    def test_balloon_rises_through_glass_and_stops_at_mask(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 6): "B", (5, 6): "m", (5, 7): "u",
+            (5, 4): "l", (5, 3): "m", (2, 12): "A",
+        }))
+        st.do_move(LEFT)   # pick the mask above the balloon
+        self.assertEqual(st.masks_collected, 1)
+        st.do_move(RIGHT)  # step away, vacating (5, 6)
+        self.assertEqual(st.active_pos(), (6, 6))
+        # 7->6->5->4 (glass broken) -> stopped by mask at 3
+        self.assertEqual(st.icon_at(5, 4), BALLOON)
+        self.assertEqual(st.icon_at(5, 3), MASK)
+        self.assertNotIn("l", "".join(st.to_rows()))
+        self.assertIn(("glass_destroyed", 5, 4), st.events)
+        self.assertEqual(st.moves_used, 2)
+
+    def test_balloon_and_fish_mutually_support_each_other(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (5, 5): "s", (5, 6): "u", (2, 12): "B", (4, 12): "A",
+        }))
+        # the fish presses down on the balloon, the balloon presses up on the fish
+        st.do_move(RIGHT)
+        self.assertEqual(st.icon_at(5, 5), FISH)
+        self.assertEqual(st.icon_at(5, 6), BALLOON)
+        self.assertEqual([e[0] for e in st.events], ["move"])
+
+    def test_up_bomb_rises_and_explodes_horizontally(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "h", (5, 4): "m",
+            (6, 2): "b", (5, 2): "z", (7, 2): "n", (4, 2): "m",
+            (2, 12): "A",
+        }))
+        self.assertEqual(st.device_at(7, 2), LEVER_GATE)
+        st.do_move(RIGHT)  # pushes the up-bomb off its support; it rises into b
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.moves_used, 1)
+        self.assertEqual(st.status, STATUS_PLAYING)
+        # up-bomb and H-bomb are gone; the horizontal blast destroyed the spike
+        # at (5, 2) and the lever-gate at (7, 2), but not the mask at (4, 2).
+        self.assertNotIn("h", "".join(st.to_rows()))
+        self.assertNotIn("b", "".join(st.to_rows()))
+        self.assertNotIn("z", "".join(st.to_rows()))
+        self.assertEqual(st.icon_at(5, 2), SPACE)
+        self.assertEqual(st.icon_at(7, 2), SPACE)
+        self.assertEqual(st.device_at(7, 2), SPACE)
+        self.assertEqual(st.icon_at(4, 2), MASK)
+        self.assertEqual(st.icon_at(5, 4), MASK)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(explode[1], H_BOMB)
+        self.assertEqual(explode[5], UP)
+
+    def test_right_bomb_flies_right_and_explodes_vertically(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (5, 6): "B", (5, 5): "q", (6, 5): "m",
+            (8, 4): "p", (8, 5): "m", (8, 6): "m", (2, 12): "A",
+        }))
+        st.do_move(UP)  # pushes the right-bomb up off its support
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.moves_used, 1)
+        self.assertNotIn("q", "".join(st.to_rows()))
+        self.assertNotIn("p", "".join(st.to_rows()))
+        # vertical blast at (8, 4): mask at (8, 5) is destroyed, (8, 6) survives
+        self.assertEqual(st.icon_at(8, 5), SPACE)
+        self.assertEqual(st.icon_at(8, 6), MASK)
+        self.assertEqual(st.grid.count(MASK), 2)
+        self.assertEqual(st.masks_destroyed, 1)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(explode[1], V_BOMB)
+        self.assertEqual(explode[5], RIGHT)
+        self.assertEqual(st.status, STATUS_PLAYING)
+
+    def test_fence_stops_doll_but_breaks_from_shield_and_gravity(self):
+        # Doll slides one cell, then stops at the fence.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "d", (7, 5): "f", (10, 5): "m", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.icon_at(6, 5), DOLL)
+        self.assertEqual(st.icon_at(7, 5), FENCE)
+        self.assertEqual(st.icon_at(8, 5), SPACE)  # the doll did not reach 7
+        self.assertEqual(st.moves_used, 1)
+
+        # Pushing directly into a fence fails as well.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "d", (6, 5): "f", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+        self.assertEqual(st.icon_at(5, 5), DOLL)
+        self.assertEqual(st.icon_at(6, 5), FENCE)
+
+        # The shield breaks a fence by stepping into it.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "f", (6, 5): "m", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((5, 5), 1))
+        self.assertIn(("fence_destroyed", 5, 5), st.events)
+        self.assertNotIn("f", "".join(st.to_rows()))
+
+        # A falling fish breaks the fence and continues to the floor.
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 6): "B", (5, 6): "m", (5, 5): "s", (5, 7): "f", (2, 12): "A",
+        }))
+        st.do_move(LEFT)
+        st.do_move(RIGHT)
+        self.assertEqual(st.icon_at(5, 15), FISH)
+        self.assertIn(("fence_destroyed", 5, 7), st.events)
+        self.assertNotIn("f", "".join(st.to_rows()))
+
+    def test_glass_blocks_shield_doll_and_pushed_fish(self):
+        # Shield is blocked by glass.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "l", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+        self.assertEqual(st.icon_at(5, 5), GLASS)
+
+        # Pushing a doll or a fish against glass fails.
+        for obj in ("d", "s"):
+            with self.subTest(obj=obj):
+                st = GameState(room((1, 1, 15, 15), {
+                    (4, 5): "B", (5, 5): obj, (6, 5): "l", (2, 12): "A",
+                }))
+                st.do_move(RIGHT)
+                self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+                self.assertEqual(char_at(st, 5, 5), obj)
+                self.assertEqual(st.icon_at(6, 5), GLASS)
+
+        # A self-moving fish breaks through glass.
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 6): "B", (5, 6): "m", (5, 5): "s", (5, 7): "l", (2, 12): "A",
+        }))
+        st.do_move(LEFT)
+        st.do_move(RIGHT)
+        self.assertEqual(st.icon_at(5, 15), FISH)
+        self.assertIn(("glass_destroyed", 5, 7), st.events)
+        self.assertNotIn("l", "".join(st.to_rows()))
+
+    def test_stone_idol_cracks_and_breaks_walls(self):
+        # Wall -> cracked wall; the idol vanishes and the shield takes its cell.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "i", (6, 5): "#", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.icon_at(5, 5), PLAYER0)
+        self.assertEqual(st.icon_at(6, 5), CRACKED_WALL)
+        self.assertEqual(char_at(st, 6, 5), "!")
+        self.assertIn(("wall_cracked", 6, 5), st.events)
+        self.assertNotIn("i", "".join(st.to_rows()))
+        self.assertEqual(st.moves_used, 1)
+        # a cracked wall is still solid for the shield
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((5, 5), 1))
+
+        # Cracked wall -> floor; the shield can step through afterwards.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "i", (6, 5): "!", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.icon_at(6, 5), SPACE)
+        self.assertIn(("wall_broken", 6, 5), st.events)
+        self.assertEqual(st.active_pos(), (5, 5))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (6, 5))
+
+    def test_stone_idol_respects_border_fields_glass_fence_spikes_and_gates(self):
+        # The map border never breaks: pushing the idol into it just fails.
+        st = GameState(room((1, 1, 15, 15), {
+            (2, 5): "B", (1, 5): "i", (2, 12): "A",
+        }))
+        st.do_move(LEFT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((2, 5), 0))
+        self.assertEqual(st.icon_at(1, 5), RAM)
+        self.assertEqual(char_at(st, 0, 5), "#")
+
+        # Fields and glass stop the idol.
+        for ch, icon in (("g", H_FIELD), ("w", V_FIELD), ("l", GLASS)):
+            with self.subTest(ch=ch):
+                st = GameState(room((1, 1, 15, 15), {
+                    (4, 5): "B", (5, 5): "i", (6, 5): ch, (2, 12): "A",
+                }))
+                st.do_move(RIGHT)
+                self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+                self.assertEqual(st.icon_at(5, 5), RAM)
+                self.assertEqual(st.icon_at(6, 5), icon)
+
+        # Fence breaks and the idol keeps sliding until the next obstacle.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "i", (6, 5): "f", (7, 5): ".", (8, 5): "m", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.icon_at(6, 5), SPACE)
+        self.assertEqual(st.icon_at(7, 5), RAM)
+        self.assertIn(("fence_destroyed", 6, 5), st.events)
+        self.assertEqual(st.icon_at(8, 5), MASK)
+
+        # Spikes destroy the idol while the shield takes its starting cell.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "i", (6, 5): "z", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.icon_at(5, 5), PLAYER0)
+        self.assertEqual(st.icon_at(6, 5), SPIKES)
+        self.assertIn(("spikes_destroy", RAM, 5, 5, 6, 5), st.events)
+        self.assertNotIn("i", "".join(st.to_rows()))
+
+        # Closed gate blocks the idol; an open lever-gate lets it pass through.
+        st = GameState(room((1, 1, 15, 15), {
+            (3, 5): "B", (4, 5): "i", (5, 5): "n", (7, 5): "m", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((3, 5), 0))
+        self.assertEqual(st.icon_at(4, 5), RAM)
+        self.assertEqual(st.icon_at(5, 5), LEVER_GATE)
+
+        st = GameState(room((1, 1, 15, 15), {
+            (2, 5): "B", (3, 5): "L", (4, 5): "i", (5, 5): "n",
+            (6, 5): ".", (7, 5): "m", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)  # onto the lever, gate opens
+        self.assertTrue(st.lever_on)
+        self.assertEqual(st.active_pos(), (3, 5))
+        st.do_move(RIGHT)  # push the idol through the open gate
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.icon_at(6, 5), RAM)  # slid through 5 to 6
+        self.assertEqual(st.icon_at(5, 5), LEVER_GATE)
+        self.assertTrue(st.gate_open_at(5, 5))
+        self.assertEqual(st.moves_used, 2)
+
+    def test_hedgehog_kills_shield_destroys_pushed_and_falling_objects(self):
+        # Shield steps into the hedgehog and dies; the other shield takes over.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "z", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.alive, [False, True])
+        self.assertEqual(st.cur, 1)
+        self.assertEqual(st.active_pos(), (2, 12))
+        self.assertEqual(st.status, STATUS_PLAYING)
+        self.assertEqual(st.moves_used, 1)
+        self.assertEqual(st.icon_at(5, 5), SPIKES)
+        self.assertIn(("death", 0, 5, 5), st.events)
+        # undo brings the shield and the move back
+        self.assertTrue(st.undo())
+        self.assertEqual(st.alive, [True, True])
+        self.assertEqual(st.cur, 0)
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.moves_used, 0)
+        self.assertEqual(st.status, STATUS_PLAYING)
+
+        # A pushed object disappears; the hedgehog stays.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "s", (6, 5): "z", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.moves_used, 1)
+        self.assertEqual(st.icon_at(6, 5), SPIKES)
+        self.assertNotIn("s", "".join(st.to_rows()))
+        self.assertIn(("spikes_destroy", FISH, 5, 5, 6, 5), st.events)
+        self.assertEqual(st.alive, [True, True])
+
+        # A falling object disappears as well.
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 6): "B", (5, 6): "m", (5, 5): "s", (5, 7): "z", (2, 12): "A",
+        }))
+        st.do_move(LEFT)
+        st.do_move(RIGHT)
+        self.assertEqual(st.icon_at(5, 7), SPIKES)
+        self.assertNotIn("s", "".join(st.to_rows()))
+        self.assertIn(("spikes_destroy", FISH, 5, 6, 5, 7), st.events)
+        self.assertEqual(st.alive, [True, True])
+
+    def test_lever_toggles_lever_gate_and_restores_floor_device(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "L", (6, 5): ".", (7, 5): "n",
+            (9, 5): "m", (2, 12): "A",
+        }))
+        self.assertFalse(st.lever_on)
+        self.assertFalse(st.gate_open_at(7, 5))
+        self.assertEqual(st.device_at(5, 5), LEVER)
+        st.do_move(RIGHT)  # step onto the lever
+        self.assertTrue(st.lever_on)
+        self.assertTrue(st.gate_open_at(7, 5))
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.device_at(5, 5), LEVER)
+        self.assertEqual(char_at(st, 7, 5), "n")  # grid glyph stays a closed gate
+        self.assertIn(("lever", 5, 5, True), st.events)
+        self.assertEqual(st.moves_used, 1)
+
+        # A clone carries the lever state independently.
+        cp = st.clone()
+        self.assertTrue(cp.lever_on)
+        self.assertTrue(cp.gate_open_at(7, 5))
+        cp.do_move(RIGHT)  # leave lever -> floor device restored
+        self.assertEqual(cp.active_pos(), (6, 5))
+        self.assertEqual(char_at(cp, 5, 5), "L")
+        self.assertTrue(cp.lever_on)
+        cp.do_move(RIGHT)  # enter the open gate
+        self.assertEqual(cp.active_pos(), (7, 5))
+        cp.do_move(RIGHT)  # leave it -> gate glyph restored
+        self.assertEqual(cp.active_pos(), (8, 5))
+        self.assertEqual(char_at(cp, 7, 5), "n")
+        self.assertTrue(cp.gate_open_at(7, 5))
+        # original state is untouched
+        self.assertEqual(st.active_pos(), (5, 5))
+
+        # Undo restores the lever state as well.
+        self.assertTrue(st.undo())
+        self.assertFalse(st.lever_on)
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.moves_used, 0)
+        self.assertEqual(st.device_at(5, 5), LEVER)
+
+        # A closed lever-gate blocks a shield.
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 5): "B", (7, 5): "n", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((6, 5), 0))
+
+    def test_pressure_plate_opens_plate_gate_only_while_occupied(self):
+        rows = room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "o", (7, 5): "N", (9, 5): "m",
+        })
+        plain = list(rows)
+        line = list(plain[5])
+        line[6] = "A"  # second shield right next to the plate-gate
+        plain[5] = "".join(line)
+        st = GameState(plain)
+        self.assertEqual(st.player_pos(1), (6, 5))
+        self.assertEqual(st.device_at(5, 5), PLATE)
+        self.assertEqual(st.device_at(7, 5), PLATE_GATE)
+        self.assertFalse(st.gate_open_at(7, 5))
+
+        st.do_move(RIGHT)  # B steps onto the plate
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertTrue(st.gate_open_at(7, 5))
+        self.assertEqual(st.device_at(5, 5), PLATE)  # plate is under B
+
+        self.assertTrue(st.swap())
+        self.assertEqual(st.cur, 1)
+        self.assertEqual(st.active_pos(), (6, 5))
+        st.do_move(RIGHT)  # A enters the open gate
+        self.assertEqual(st.active_pos(), (7, 5))
+        self.assertTrue(st.gate_open_at(7, 5))
+        st.do_move(RIGHT)  # A leaves the gate; the plate is still occupied by B
+        self.assertEqual(st.active_pos(), (8, 5))
+        self.assertEqual(char_at(st, 7, 5), "N")
+        self.assertTrue(st.gate_open_at(7, 5))
+
+        self.assertTrue(st.swap())
+        self.assertEqual(st.cur, 0)
+        st.do_move(LEFT)  # B leaves the plate -> gate closes
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.device_at(5, 5), PLATE)
+        self.assertEqual(char_at(st, 5, 5), "o")
+        self.assertFalse(st.gate_open_at(7, 5))
+        self.assertEqual(st.moves_used, 6)
+
+    def test_turnstiles_pass_only_their_arrow_direction(self):
+        room_rows = (1, 1, 15, 15)
+        cases = [
+            (">", (4, 5), RIGHT, (5, 5), (6, 5)),
+            ("<", (6, 5), LEFT, (5, 5), (4, 5)),
+            ("^", (5, 7), UP, (5, 6), (5, 5)),
+            ("v", (5, 5), DOWN, (5, 6), (5, 7)),
+        ]
+        opposite = {RIGHT: LEFT, LEFT: RIGHT, UP: DOWN, DOWN: UP}
+        sideways = {RIGHT: (UP, DOWN), LEFT: (UP, DOWN),
+                    UP: (LEFT, RIGHT), DOWN: (LEFT, RIGHT)}
+        for ch, start, direction, mid, after in cases:
+            with self.subTest(ch=ch):
+                # cannot enter from the opposite side
+                st = GameState(room(room_rows, {
+                    after: "B", mid: ch, (2, 12): "A",
+                }))
+                st.do_move(opposite[direction])
+                self.assertEqual((st.active_pos(), st.moves_used), (after, 0))
+
+                # enter, then only continuing along the arrow is allowed
+                st = GameState(room(room_rows, {
+                    start: "B", mid: ch, (2, 12): "A",
+                }))
+                st.do_move(direction)
+                self.assertEqual((st.active_pos(), st.moves_used), (mid, 1))
+                for wrong in (opposite[direction],) + sideways[direction]:
+                    st.do_move(wrong)
+                    self.assertEqual((st.active_pos(), st.moves_used), (mid, 1))
+                st.do_move(direction)
+                self.assertEqual((st.active_pos(), st.moves_used), (after, 2))
+                self.assertEqual(char_at(st, *mid), ch)
+                self.assertEqual(st.status, STATUS_PLAYING)
+
+    def test_cracked_wall_is_solid_and_roundtrips(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "!", (2, 12): "A",
+        }))
+        self.assertEqual(st.icon_at(5, 5), CRACKED_WALL)
+        self.assertEqual(char_at(st, 5, 5), "!")
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+        self.assertEqual(st.icon_at(5, 5), CRACKED_WALL)
+        self.assertTrue(any("!" in row for row in st.to_rows()))
 
 
 SOLVABLE_LEVELS = (1, 2, 3, 5, 6, 7, 11, 13)

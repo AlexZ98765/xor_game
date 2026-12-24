@@ -15,8 +15,9 @@ from PySide6.QtWidgets import QWidget
 
 from . import animations, theme, tiles
 from .engine import (
-    CHICKEN, DOLL, EXIT, FISH, H_BOMB, H_FIELD,
-    ICON_TO_CHAR, MASK, PLAYER0, PLAYER1, TELEPORT,
+    BALLOON, CHICKEN, DOLL, EXIT, FISH, H_BOMB, H_FIELD,
+    ICON_TO_CHAR, MASK, PLAYER0, PLAYER1, RAM,
+    RIGHT_BOMB, SWIFT, TELEPORT, UP_BOMB,
     V_BOMB, V_FIELD, GameState, W, H,
 )
 from .fog import (
@@ -85,6 +86,9 @@ class BoardView(QWidget):
         self._prev_wall_vis: bool = True
         self._prev_exit_open: bool = False
         self._prev_cam: tuple[int, int] = (0, 0)
+        # Dynamic state of floor devices (levers / pressure plates) changes
+        # how gates and levers are drawn even when the grid bytes stay equal.
+        self._prev_gate_sig: tuple[bool, bool] = (False, False)
 
         self._anim_cache: QPixmap | None = None
         self._anim_cache_key = None
@@ -257,6 +261,7 @@ class BoardView(QWidget):
         self._prev_wall_vis = True
         self._prev_exit_open = False
         self._prev_cam = (0, 0)
+        self._prev_gate_sig = (False, False)
 
     def set_zoomed(self, on: bool) -> None:
         on = bool(on)
@@ -540,6 +545,25 @@ class BoardView(QWidget):
                 _, x, y, icon = ev
                 color = "#5dffa0" if icon == H_FIELD else "#3ee6ff"
                 self._effects.append({"kind": "burst", "t0": t0, "dur": 0.3, "x": x, "y": y, "color": color, "label": None, "scale": 0.4, "particles": _particles(seed, 4, 0.4, 1.6, 0.7, 1.0, ["#ffffff", color])})
+            elif kind == "fence_destroyed":
+                _, x, y = ev
+                self._effects.append({"kind": "burst", "t0": t0, "dur": 0.4, "x": x, "y": y, "color": "#d9a36a", "label": None, "scale": 0.55, "particles": _particles(seed, 8, 0.5, 2.1, 0.8, 1.5, ["#ffe0b0", "#d9a36a", "#a26b3a"])})
+            elif kind == "glass_destroyed":
+                _, x, y = ev
+                self._effects.append({"kind": "burst", "t0": t0, "dur": 0.45, "x": x, "y": y, "color": "#9fe8ff", "label": None, "scale": 0.6, "particles": _particles(seed, 10, 0.6, 2.4, 0.6, 1.3, ["#ffffff", "#d6f7ff", "#8fe8ff", "#4da6e0"])})
+            elif kind == "spikes_destroy":
+                _, _icon, fx, fy, tx, ty = ev
+                self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": tx, "y": ty, "color": "#ff5c7a", "max_cells": 0.9, "width": 0.11})
+                self._effects.append({"kind": "burst", "t0": t0, "dur": 0.4, "x": tx, "y": ty, "color": "#ff7a5c", "label": None, "scale": 0.5, "particles": _particles(seed, 8, 0.5, 2.0, 0.8, 1.5, ["#ffe0c2", "#ff7a5c", "#ff5c7a"])})
+            elif kind == "wall_cracked":
+                _, x, y = ev
+                self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": x, "y": y, "color": "#ffc078", "max_cells": 0.9, "width": 0.10})
+            elif kind == "wall_broken":
+                _, x, y = ev
+                self._effects.append({"kind": "burst", "t0": t0, "dur": 0.5, "x": x, "y": y, "color": "#9fb3df", "label": None, "scale": 0.75, "particles": _particles(seed, 12, 0.7, 2.6, 0.9, 1.7, ["#e2e8f3", "#9fb3df", "#5d6980"])})
+            elif kind == "lever":
+                _, x, y, on = ev
+                self._effects.append({"kind": "ring", "t0": t0, "dur": 0.4, "x": x, "y": y, "color": "#7dffb0" if on else "#ffb86b", "max_cells": 1.1, "width": 0.10})
             elif kind == "toggle":
                 _, _vis, x, y = ev
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.45, "x": x, "y": y, "color": "#d1c5ff", "max_cells": 1.35, "width": 0.10})
@@ -561,7 +585,8 @@ class BoardView(QWidget):
             if not ev or ev[0] != "move":
                 continue
             _, icon, fx, fy, tx, ty = ev
-            if icon not in (FISH, CHICKEN, H_BOMB, V_BOMB, DOLL):
+            if icon not in (FISH, CHICKEN, H_BOMB, V_BOMB, DOLL,
+                            SWIFT, BALLOON, UP_BOMB, RIGHT_BOMB, RAM):
                 continue
             # One physical object can move many cells in an action, and its
             # moves may be interleaved with moves of other objects (for
@@ -659,8 +684,11 @@ class BoardView(QWidget):
         cam = self._camera_view() if self._zoomed else (0.0, 0.0)
         surface = (round(side, 2), round(dpr, 3), self._zoomed)
         expected_px = max(1, int(round(side * dpr)))
+        gate_sig = ((bool(st.lever_on), bool(st._any_plate_pressed()))
+                    if st is not None else (False, False))
 
-        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open, cam, self._zoomed)
+        key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open,
+               gate_sig, cam, self._zoomed)
         if (self._base is not None and self._base_key == key
                 and self._base.width() == expected_px
                 and self._base.height() == expected_px):
@@ -681,6 +709,7 @@ class BoardView(QWidget):
             self._prev_wall_vis == wall_vis and
             self._prev_exit_open == exit_open and
             self._prev_cam == cam and
+            self._prev_gate_sig == gate_sig and
             len(self._prev_grid_bytes) == len(grid_bytes)):
 
             self._update_dirty_cells(self._prev_grid_bytes, grid_bytes, side, dpr, wall_vis, exit_open)
@@ -689,6 +718,7 @@ class BoardView(QWidget):
             self._prev_wall_vis = wall_vis
             self._prev_exit_open = exit_open
             self._prev_cam = cam
+            self._prev_gate_sig = gate_sig
             return self._base
 
         # Полная перерисовка
@@ -735,7 +765,12 @@ class BoardView(QWidget):
                     if ch in (".", "g", "w", "G", "T", "A", "B", "?"):
                         continue
                     tx, ty = (gx - vx) * cs, (gy - vy) * cs
-                    tiles.draw_tile(p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis, exit_open=exit_open)
+                    tiles.draw_tile(
+                        p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis,
+                        exit_open=exit_open,
+                        open_=(st.gate_open_at(gx, gy) if ch in ("n", "N") else False),
+                        lever_on=(bool(st.lever_on) if ch == "L" else False),
+                    )
         p.end()
         self._base = px
         self._base_key = key
@@ -744,6 +779,7 @@ class BoardView(QWidget):
         self._prev_wall_vis = wall_vis
         self._prev_exit_open = exit_open
         self._prev_cam = cam
+        self._prev_gate_sig = gate_sig
         return px
 
     def _update_dirty_cells(self, old_grid: bytes, new_grid: bytes, side: float, dpr: float, wall_vis: bool, exit_open: bool):
@@ -785,8 +821,16 @@ class BoardView(QWidget):
             tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
 
             ch = ICON_TO_CHAR[new_grid[gy * W + gx]]
+            st = self.state
             if ch not in (".", "g", "w", "G", "T", "A", "B", "?"):
-                tiles.draw_tile(p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis, exit_open=exit_open)
+                tiles.draw_tile(
+                    p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis,
+                    exit_open=exit_open,
+                    open_=(st.gate_open_at(gx, gy)
+                           if st is not None and ch in ("n", "N") else False),
+                    lever_on=(bool(st is not None and st.lever_on
+                                  and ch == "L")),
+                )
 
         p.end()
 

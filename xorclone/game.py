@@ -68,9 +68,25 @@ MINI_COLORS = {
     "m": "#ffd166",
     "s": "#6fb6ff",
     "c": "#ff9a62",
+    "r": "#4fc3ff",   # swift
+    "u": "#ff8fb6",   # balloon
     "b": "#ff9a4d",
     "p": "#c9a8ff",
+    "h": "#ff6bcb",   # up-bomb ("хлопушка")
+    "q": "#a6e85a",   # right-bomb ("петарда")
     "d": "#ff7ad9",   # doll: pink
+    "i": "#c3ccdf",   # stone idol
+    "f": "#c89b6a",   # wattle fence
+    "l": "#9fe8ff",   # glass fence
+    "L": "#ffd166",   # lever
+    "o": "#ffb347",   # pressure plate
+    "n": "#ff8f6b",   # lever gate
+    "N": "#7fd4ff",   # plate gate
+    ">": "#3ee6ff",   # turnstiles
+    "<": "#3ee6ff",
+    "^": "#3ee6ff",
+    "v": "#3ee6ff",
+    "z": "#ff5c7a",   # hedgehog spikes
     "t": "#b18cff",
     "x": "#8f7bff",
     "G": "#5dffa0",
@@ -78,6 +94,8 @@ MINI_COLORS = {
     "A": MINI_SHIELD_INACTIVE,
     "B": MINI_SHIELD_INACTIVE,
 }
+
+MINI_GATE_OPEN = "#5dffa0"
 
 def _c(color: str | QColor, alpha: float = 1.0) -> QColor:
     c = QColor(color)
@@ -159,7 +177,10 @@ def paint_minimap(p: QPainter, rect: QRectF, state: GameState) -> None:
             elif ch == ".":
                 continue
             else:
-                col = _minimap_color(ch, state)
+                if ch in ("n", "N") and state.gate_open_at(gx, gy):
+                    col = MINI_GATE_OPEN
+                else:
+                    col = _minimap_color(ch, state)
                 inset = cell * (0.0 if ch in ("A", "B") else 0.16)
                 p.fillRect(QRectF(x + inset, y + inset, cell - 2 * inset, cell - 2 * inset),
                            QColor(col))
@@ -800,7 +821,7 @@ class GamePage(QWidget):
         if "teleport" in names:
             self.audio.play("teleport")
             return
-        if "toggle" in names:
+        if "toggle" in names or "lever" in names:
             self.audio.play("toggle")
             return
         for e in events:
@@ -810,6 +831,10 @@ class GamePage(QWidget):
 
         if "field_destroyed" in names:
             self.audio.play("sizzle")
+        if any(n in names for n in ("fence_destroyed", "glass_destroyed",
+                                    "spikes_destroy", "wall_cracked",
+                                    "wall_broken")):
+            self.audio.play("impact")
 
         if slides:
             self.audio.play("slide")

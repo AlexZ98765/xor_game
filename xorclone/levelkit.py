@@ -30,17 +30,17 @@ MAP_FORMAT = "xorclone-map-pack"
 MAP_VERSION = 1
 
 # Characters in the order they are shown in the editor palette.
-# The cracked wall ("!") is intentionally hidden from the editor for now: it
-# is still accepted by validation/engine for existing maps, but cannot be
-# painted or chosen as a brush.
 TILE_ORDER: tuple[str, ...] = (
-    ".", "#", "m", "x", "t", "G", "g", "w",
-    "s", "c", "b", "p", "d", "T", "A", "B",
+    ".", "#", "!", "m", "x", "t", "G", "g", "w",
+    "s", "c", "r", "u", "b", "p", "h", "q", "d", "i",
+    "L", "o", "n", "N", ">", "<", "^", "v", "z", "f", "l",
+    "T", "A", "B",
 )
 
 TILE_NAMES: dict[str, str] = {
     ".": "Пол (пусто)",
     "#": "Кирпичная стена",
+    "!": "Сломанная стена",
     "m": "Счастливая маска",
     "x": "Маска-переключатель",
     "t": "Фрагмент карты",
@@ -49,25 +49,55 @@ TILE_NAMES: dict[str, str] = {
     "w": "V-поле (зелёное)",
     "s": "Рыба",
     "c": "Курица",
+    "r": "Стриж",
+    "u": "Воздушный шарик",
     "b": "H-бомба",
     "p": "V-бомба",
+    "h": "Хлопушка",
+    "q": "Петарда",
     "d": "Кукла",
+    "i": "Каменный истукан",
+    "L": "Рычаг",
+    "o": "Нажимная плита",
+    "n": "Ворота рычага",
+    "N": "Ворота плиты",
+    ">": "Турникет вправо",
+    "<": "Турникет влево",
+    "^": "Турникет вверх",
+    "v": "Турникет вниз",
+    "z": "Ёжик (шипы)",
+    "f": "Плетень",
+    "l": "Стеклянный забор",
     "T": "Телепорт",
     "A": "Магус (A)",
     "B": "Квестор (B)",
 }
 
-VALID_CHARS = frozenset(TILE_NAMES) | {"!"}
+VALID_CHARS = frozenset(TILE_NAMES)
 WALL_CHARS = frozenset("#!")
 
 # World rule for resting gravity objects (editor/generator authoring rule;
 # embedded maps from the original game are validated without it by default):
-#   * fish (s) and H-bombs (b) fall down  -> need firm support below,
-#     i.e. the cell below must exist and must not be floor or a V-field;
-#   * chickens (c) and V-bombs (p) slide left -> need firm support on their
-#     left, i.e. the cell to the left must not be floor or an H-field.
+#   * fish (s) and H-bombs (b) fall down  -> need firm support below;
+#   * chickens (c) and V-bombs (p) run left -> need firm support on their left;
+#   * swifts (r) and right-bombs (q) fly right -> support on their right;
+#   * balloons (u) and up-bombs (h) rise up -> support above.
+# Fields and destroyable/passable floor tiles that the object would fly
+# through do not count as support in the corresponding direction.
 DOWN_GRAVITY_CHARS = frozenset({"s", "b"})
 LEFT_GRAVITY_CHARS = frozenset({"c", "p"})
+RIGHT_GRAVITY_CHARS = frozenset({"r", "q"})
+UP_GRAVITY_CHARS = frozenset({"u", "h"})
+
+# Characters that do not support a mover coming from that side.  Turnstiles
+# only pass their own arrow direction; fences and glass are broken by
+# self-moving objects; levers/plates are passable floor devices.
+_FIELD_PASS_DOWN = frozenset({".", "w", "L", "o", "v", "f", "l"})
+_FIELD_PASS_LEFT = frozenset({".", "g", "L", "o", "<", "f", "l"})
+_FIELD_PASS_RIGHT = frozenset({".", "g", "L", "o", ">", "f", "l"})
+_FIELD_PASS_UP = frozenset({".", "w", "L", "o", "^", "f", "l"})
+
+# Backwards-compatible aliases (old names for the original two directions).
 DOWN_UNSUPPORTED = frozenset({".", "w"})
 LEFT_UNSUPPORTED = frozenset({".", "g"})
 
@@ -110,8 +140,9 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
     """Check the resting-support world rule.
 
     Returns ``(x, y, message)`` tuples in 0-based board coordinates for every
-    fish / H-bomb that is not standing on a firm surface, and every chicken /
-    V-bomb that is not resting against a firm surface on its left.
+    gravity object that does not rest against a firm surface in the direction
+    opposite to its own movement: fish / H-bombs below, chickens / V-bombs on
+    the left, swifts / right-bombs on the right, balloons / up-bombs above.
     """
     row_list = _as_rows(rows)
     if len(row_list) != H or any(len(r) != W for r in row_list):
@@ -122,28 +153,62 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             ch = row_list[y][x]
             if ch in DOWN_GRAVITY_CHARS:
                 below = row_list[y + 1][x]
-                if below in DOWN_UNSUPPORTED:
+                if below in _FIELD_PASS_DOWN:
                     name = "Рыба" if ch == "s" else "H-бомба"
                     if below == ".":
                         what = "висит в воздухе"
-                    else:
+                    elif below == "w":
                         what = "висит над V-полем (оно пропускает вниз)"
+                    else:
+                        what = "не стоит на твёрдой опоре снизу"
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора снизу "
                         "(стена, H-поле, кукла, маска, щит…)",
                     ))
+            elif ch in UP_GRAVITY_CHARS:
+                above = row_list[y - 1][x]
+                if above in _FIELD_PASS_UP:
+                    name = "Воздушный шарик" if ch == "u" else "Хлопушка"
+                    if above == ".":
+                        what = "висит в воздухе"
+                    elif above == "w":
+                        what = "висит под V-полем (оно пропускает вверх)"
+                    else:
+                        what = "не имеет твёрдой опоры сверху"
+                    out.append((
+                        x, y,
+                        f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора сверху "
+                        "(стена, H-поле, кукла, маска, щит…)",
+                    ))
             elif ch in LEFT_GRAVITY_CHARS:
                 left = row_list[y][x - 1]
-                if left in LEFT_UNSUPPORTED:
+                if left in _FIELD_PASS_LEFT:
                     name = "Курица" if ch == "c" else "V-бомба"
                     if left == ".":
                         what = "не упирается слева"
-                    else:
+                    elif left == "g":
                         what = "упирается в H-поле (оно пропускает влево)"
+                    else:
+                        what = "не имеет твёрдой опоры слева"
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора слева "
+                        "(стена, V-поле, кукла, маска, щит…)",
+                    ))
+            elif ch in RIGHT_GRAVITY_CHARS:
+                right = row_list[y][x + 1]
+                if right in _FIELD_PASS_RIGHT:
+                    name = "Стриж" if ch == "r" else "Петарда"
+                    if right == ".":
+                        what = "не упирается справа"
+                    elif right == "g":
+                        what = "упирается в H-поле (оно пропускает вправо)"
+                    else:
+                        what = "не имеет твёрдой опоры справа"
+                    out.append((
+                        x, y,
+                        f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора справа "
                         "(стена, V-поле, кукла, маска, щит…)",
                     ))
     return out
@@ -158,9 +223,10 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
     """Check geometry, legend characters, borders and mandatory objects.
 
     With ``check_gravity=True`` the editor's world rule is enforced as well:
-    fish / H-bombs must rest on a firm surface below, chickens / V-bombs must
-    rest against a firm surface on their left.  The rule is optional because
-    some maps embedded from the original game predate it.
+    fish / H-bombs must rest on a firm surface below, chickens / V-bombs on
+    the left, swifts / right-bombs on the right, balloons / up-bombs above.
+    The rule is optional because some maps embedded from the original game
+    predate it.
     """
     row_list = _as_rows(rows)
     v = Validation()

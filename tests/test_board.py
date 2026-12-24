@@ -161,6 +161,67 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertEqual(board._base_surface, (round(board.board_rect().width(), 2),
                                                round(board.devicePixelRatioF(), 3), True))
 
+    def test_new_movers_emit_slide_effects(self):
+        from xorclone.engine import BALLOON, RAM, RIGHT_BOMB, SWIFT, UP_BOMB
+
+        board = self.make_board(room((1, 1, 15, 15), {(4, 5): "B", (4, 7): "A"}))
+        board.clear_effects()
+        slides = board.notify_events([
+            ("move", SWIFT, 2, 2, 6, 2),
+            ("move", BALLOON, 8, 2, 8, 5),
+            ("move", UP_BOMB, 10, 2, 10, 5),
+            ("move", RIGHT_BOMB, 2, 8, 6, 8),
+            ("move", RAM, 8, 8, 11, 8),
+        ])
+        self.assertEqual({s["icon"] for s in slides},
+                         {SWIFT, BALLOON, UP_BOMB, RIGHT_BOMB, RAM})
+        slide_effects = [e for e in board._effects if e["kind"] == "slide"]
+        self.assertEqual(len(slide_effects), 5)
+        ram = next(s for s in slides if s["icon"] == RAM)
+        self.assertEqual((ram["fx"], ram["fy"], ram["tx"], ram["ty"]),
+                         (8, 8, 11, 8))
+        self.assertFalse(board.grab().isNull())
+
+    def test_extended_tiles_render_on_the_board(self):
+        symbols = "!ruhqfilLoNn><^vz"
+        placements = {(2, 2): "B", (29, 29): "A", (28, 28): "G"}
+        for i, ch in enumerate(symbols):
+            placements[(3 + i, 5)] = ch
+        board = self.make_board(room((1, 1, 30, 30), placements))
+        self.assertFalse(board.grab().isNull())
+        self.assertIsNotNone(board._base)
+        # a lever-on state with a lever-gate on the map also renders in its
+        # open/active appearance without touching the grid
+        board.state.lever_on = True
+        board.refresh()
+        self.assertFalse(board.grab().isNull())
+
+    def test_gate_state_change_forces_full_base_redraw(self):
+        rows = room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "o", (7, 5): "N", (9, 5): "m", (2, 12): "A",
+        })
+        board = self.make_board(rows)
+        board.grab()
+        self.assertEqual(board._prev_gate_sig, (False, False))
+        self.assertTrue(board.state.do_move(RIGHT))  # B steps onto the plate
+        self.assertTrue(board.state.gate_open_at(7, 5))
+        board.notify_events(list(board.state.events))
+
+        calls: list[tuple] = []
+        original = BoardView._update_dirty_cells
+
+        def spy(bview, *args, **kwargs):
+            calls.append(args)
+            return original(bview, *args, **kwargs)
+
+        with mock.patch.object(BoardView, "_update_dirty_cells", spy):
+            board.grab()
+        # Gate state changed, so the base must be fully redrawn instead of
+        # patched only where the grid bytes differ.
+        self.assertEqual(calls, [])
+        self.assertEqual(board._prev_gate_sig, (False, True))
+        self.assertFalse(board.grab().isNull())
+
     def test_refresh_and_state_reset_keep_rendering_consistent(self):
         board = self.make_board(MICRO_ROWS)
         board.grab()

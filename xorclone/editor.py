@@ -107,9 +107,9 @@ class TilePalette(QWidget):
 
     tile_changed = Signal(str)
 
-    COLS = 3
-    CELL = 50
-    GAP = 6
+    COLS = 5
+    CELL = 38
+    GAP = 4
 
     def __init__(self, tile: str = "m", parent=None):
         super().__init__(parent)
@@ -821,8 +821,9 @@ class EditorPage(QWidget):
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
         tip = _label("ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
-                     "Рыба и H-бомба — на опоре снизу;\n"
-                     "курица и V-бомба — с упором слева.",
+                     "Опора: рыба и H-бомба — снизу,\n"
+                     "курица и V-бомба — слева, стриж и петарда — справа,\n"
+                     "шарик и хлопушка — сверху.",
                      theme.DIM, 11, 500)
         tip.setWordWrap(True)
         left.addWidget(tip)

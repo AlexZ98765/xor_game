@@ -37,13 +37,31 @@ EXIT = 12
 TELEPORT = 13
 PLAYER0 = 14
 PLAYER1 = 15
+# Extended tile set (new objects).
+CRACKED_WALL = 16   # "!" — damaged wall, one more ram hit breaks it
+SWIFT = 17          # "r" — right-flying bird (reverse chicken)
+BALLOON = 18        # "u" — rising balloon (reverse fish)
+UP_BOMB = 19        # "h" — "хлопушка": rises up, explodes horizontally
+RIGHT_BOMB = 20     # "q" — "петарда": flies right, explodes vertically
+FENCE = 21          # "f" — wattle fence: stops only dolls, breaks from anything else
+GLASS = 22          # "l" — glass fence: breaks only from self-moving objects/explosion
+RAM = 23            # "i" — stone idol: slides like a doll, breaks walls
+LEVER = 24          # "L" — floor lever toggling lever-gates
+PLATE = 25          # "o" — pressure plate holding plate-gates open
+LEVER_GATE = 26     # "n" — gate controlled by levers
+PLATE_GATE = 27     # "N" — gate controlled by pressure plates
+TURN_R = 28         # ">" — one-way turnstile allowing rightward entry
+TURN_L = 29         # "<" — leftward
+TURN_U = 30         # "^" — upward
+TURN_D = 31         # "v" — downward
+SPIKES = 32         # "z" — hedgehog: destroys pushed/moving objects, kills shield
 
 PLAYER_NAMES = {0: "Questor", 1: "Magus"}
 
 CHAR_TO_ICON = {
     ".": SPACE,
     "#": WALL,
-    "!": WALL,
+    "!": CRACKED_WALL,
     "g": H_FIELD,
     "w": V_FIELD,
     "m": MASK,
@@ -58,6 +76,22 @@ CHAR_TO_ICON = {
     "T": TELEPORT,
     "B": PLAYER0,
     "A": PLAYER1,
+    "r": SWIFT,
+    "u": BALLOON,
+    "h": UP_BOMB,
+    "q": RIGHT_BOMB,
+    "f": FENCE,
+    "l": GLASS,
+    "i": RAM,
+    "L": LEVER,
+    "o": PLATE,
+    "n": LEVER_GATE,
+    "N": PLATE_GATE,
+    ">": TURN_R,
+    "<": TURN_L,
+    "^": TURN_U,
+    "v": TURN_D,
+    "z": SPIKES,
 }
 
 ICON_TO_CHAR = {
@@ -77,6 +111,23 @@ ICON_TO_CHAR = {
     TELEPORT: "T",
     PLAYER0: "B",
     PLAYER1: "A",
+    CRACKED_WALL: "!",
+    SWIFT: "r",
+    BALLOON: "u",
+    UP_BOMB: "h",
+    RIGHT_BOMB: "q",
+    FENCE: "f",
+    GLASS: "l",
+    RAM: "i",
+    LEVER: "L",
+    PLATE: "o",
+    LEVER_GATE: "n",
+    PLATE_GATE: "N",
+    TURN_R: ">",
+    TURN_L: "<",
+    TURN_U: "^",
+    TURN_D: "v",
+    SPIKES: "z",
 }
 
 # ---------------------------------------------------------------------------
@@ -94,6 +145,18 @@ DELTA = {LEFT: (-1, 0), RIGHT: (1, 0), UP: (0, -1), DOWN: (0, 1)}
 DELTA_X = {LEFT: -1, RIGHT: 1, UP: 0, DOWN: 0}
 DELTA_Y = {LEFT: 0, RIGHT: 0, UP: -1, DOWN: 1}
 DIR_NAMES = {LEFT: "L", RIGHT: "R", UP: "U", DOWN: "D"}
+
+TURN_DIR = {TURN_L: LEFT, TURN_R: RIGHT, TURN_U: UP, TURN_D: DOWN}
+DEVICE_ICONS = frozenset({
+    LEVER, PLATE, LEVER_GATE, PLATE_GATE, TURN_L, TURN_R, TURN_U, TURN_D,
+})
+BOMB_ICONS = frozenset({H_BOMB, V_BOMB, UP_BOMB, RIGHT_BOMB})
+HORIZONTAL_BOMBS = frozenset({H_BOMB, UP_BOMB})
+VERTICAL_BOMBS = frozenset({V_BOMB, RIGHT_BOMB})
+# Gravity movers that fly on their own (break glass, are destroyed by spikes).
+GRAVITY_MOVERS = frozenset({
+    FISH, CHICKEN, H_BOMB, V_BOMB, SWIFT, BALLOON, UP_BOMB, RIGHT_BOMB,
+})
 
 # ---------------------------------------------------------------------------
 # Contact / movement flags
@@ -113,6 +176,7 @@ CT_TELEPORT = 0x040
 CT_PDEATH = 0x080
 CT_EXIT = 0x100
 CT_ERROR = 0x400
+CT_DESTROY = 0x800   # moving/pushed object is destroyed by a hazard (spikes)
 
 ACTIONS = {
     SPACE: (MVI_NONE, CT_PASS, 0, 0),
@@ -131,6 +195,23 @@ ACTIONS = {
     TELEPORT: (MVI_NONE, CT_TELEPORT, 0, 0),
     PLAYER0: (MVI_PLAYER, CT_BLOCK, 0, 0),
     PLAYER1: (MVI_PLAYER, CT_BLOCK, 0, 0),
+    CRACKED_WALL: (MVI_NONE, CT_BLOCK, 0, 0),
+    SWIFT: (MVI_GRAVITY, CT_PUSH | CT_PDEATH, RIGHT, VERT),
+    BALLOON: (MVI_GRAVITY, CT_PUSH | CT_PDEATH, UP, HORIZ),
+    UP_BOMB: (MVI_GRAVITY, CT_PUSH | CT_EXPLODE | CT_PDEATH, UP, HORIZ),
+    RIGHT_BOMB: (MVI_GRAVITY, CT_PUSH | CT_EXPLODE | CT_PDEATH, RIGHT, VERT),
+    FENCE: (MVI_NONE, CT_PASS, 0, 0),
+    GLASS: (MVI_NONE, CT_BLOCK, 0, 0),
+    RAM: (MVI_NONE, CT_HARDPUSH, 0, ANY),
+    LEVER: (MVI_NONE, CT_PASS, 0, 0),
+    PLATE: (MVI_NONE, CT_PASS, 0, 0),
+    LEVER_GATE: (MVI_NONE, CT_BLOCK, 0, 0),
+    PLATE_GATE: (MVI_NONE, CT_BLOCK, 0, 0),
+    TURN_R: (MVI_NONE, CT_BLOCK, 0, 0),
+    TURN_L: (MVI_NONE, CT_BLOCK, 0, 0),
+    TURN_U: (MVI_NONE, CT_BLOCK, 0, 0),
+    TURN_D: (MVI_NONE, CT_BLOCK, 0, 0),
+    SPIKES: (MVI_NONE, CT_BLOCK, 0, 0),
 }
 
 STATUS_PLAYING = "playing"
@@ -142,7 +223,7 @@ STATUS_OUT_OF_MOVES = "out_of_moves"
 class Move:
     __slots__ = (
         "from_x", "from_y", "from_obj", "dir",
-        "to_x", "to_y", "to_obj", "moves_count", "chain",
+        "to_x", "to_y", "to_obj", "moves_count", "chain", "gravity",
     )
 
     def __init__(self, from_x=0, from_y=0, from_obj=0, direction=0):
@@ -155,6 +236,7 @@ class Move:
         self.to_obj = 0
         self.moves_count = 0
         self.chain: Optional["Move"] = None
+        self.gravity = False
 
     def __repr__(self) -> str:
         return (
@@ -230,23 +312,12 @@ class _MoveList:
         self.current = self.first
         found = False
         while self.current is not None and self.current is not stop_at:
-            xmv = self.current.xmv
-            if xmv.dir == LEFT:
-                if xmv.from_y == y and xmv.from_x <= x:
-                    node: Optional[Move] = xmv
-                    while node is not None:
-                        if node.from_x == x:
-                            found = True
-                            break
-                        node = node.chain
-            elif xmv.dir == DOWN:
-                if xmv.from_x == x and xmv.from_y <= y:
-                    node = xmv
-                    while node is not None:
-                        if node.from_y == y:
-                            found = True
-                            break
-                        node = node.chain
+            node: Optional[Move] = self.current.xmv
+            while node is not None:
+                if node.from_x == x and node.from_y == y:
+                    found = True
+                    break
+                node = node.chain
             if found or self.current.next is None:
                 break
             self.current = self.current.next
@@ -290,6 +361,8 @@ class GameState:
         self.players: list[Optional[tuple[int, int]]] = [None, None]
         self.teleports: list[tuple[int, int]] = []
         self.map_pieces: list[tuple[int, int]] = []
+        self._underlay: dict[int, int] = {}
+        self.lever_on = False
         for idx, icon in enumerate(grid):
             x = idx % W
             y = idx // W
@@ -301,6 +374,8 @@ class GameState:
                 self.teleports.append((x, y))
             elif icon == MAP_PIECE:
                 self.map_pieces.append((x, y))
+            elif icon in DEVICE_ICONS:
+                self._underlay[idx] = icon
         if self.players[0] is None or self.players[1] is None:
             raise ValueError("map must contain both shields (A and B)")
 
@@ -333,6 +408,8 @@ class GameState:
         other = GameState.__new__(GameState)
         other.initial_rows = self.initial_rows
         other.grid = bytearray(self.grid)
+        other._underlay = dict(self._underlay)
+        other.lever_on = self.lever_on
         other.max_moves = self.max_moves
         other.mask_total = self.mask_total
         other.mask_count = self.mask_count
@@ -416,6 +493,8 @@ class GameState:
             self.wall_vis,
             self.have_map,
             self.status,
+            dict(self._underlay),
+            self.lever_on,
         )
 
     def _restore(self, snap: tuple) -> None:
@@ -429,8 +508,12 @@ class GameState:
             self.wall_vis,
             self.have_map,
             self.status,
+            underlay,
+            lever_on,
         ) = snap
         self.grid = bytearray(grid_bytes)
+        self._underlay = dict(underlay)
+        self.lever_on = lever_on
         self.alive = [alive0, alive1]
         self.events = []
         self._mvlist = None
@@ -451,6 +534,50 @@ class GameState:
         return True
 
     # ------------------------------------------------------------------
+    # Static floor devices (levers, plates, gates, turnstiles)
+    # ------------------------------------------------------------------
+    def _vacate_cell(self, x: int, y: int) -> None:
+        """Clear an occupied cell, restoring a floor device underneath it."""
+        idx = y * W + x
+        self.grid[idx] = self._underlay.get(idx, SPACE)
+
+    def _enter_cell(self, x: int, y: int) -> None:
+        """React to any actor/object entering a cell (lever toggle)."""
+        idx = y * W + x
+        if self._underlay.get(idx) == LEVER:
+            self.lever_on = not self.lever_on
+            self.events.append(("lever", x, y, self.lever_on))
+
+    def _any_plate_pressed(self) -> bool:
+        for idx, icon in self._underlay.items():
+            if icon == PLATE and self.grid[idx] != PLATE:
+                return True
+        return False
+
+    def _gate_open(self, icon: int) -> bool:
+        if icon == LEVER_GATE:
+            return bool(self.lever_on)
+        if icon == PLATE_GATE:
+            return self._any_plate_pressed()
+        return False
+
+    def _destroy_device(self, idx: int) -> None:
+        self._underlay.pop(idx, None)
+
+    def device_at(self, x: int, y: int) -> int:
+        """Static floor device under cell ``(x, y)`` or ``SPACE``."""
+        return self._underlay.get(y * W + x, SPACE)
+
+    def gate_open_at(self, x: int, y: int) -> bool:
+        """True when a lever-gate or plate-gate at ``(x, y)`` is open."""
+        if not (0 <= x < W and 0 <= y < H):
+            return False
+        dev = self._underlay.get(y * W + x, SPACE)
+        if dev in (LEVER_GATE, PLATE_GATE):
+            return self._gate_open(dev)
+        return False
+
+    # ------------------------------------------------------------------
     def _move_object_init(self, mv: Move) -> int:
         grid = self.grid
         mv.to_x = mv.from_x + DELTA_X[mv.dir]
@@ -459,15 +586,42 @@ class GameState:
         fi = mv.from_y * W + mv.from_x
         mv.from_obj = grid[fi]
         mv.to_obj = grid[ti]
-        _, cont, _, cont_dir = ACTIONS[mv.to_obj]
+        from_obj = mv.from_obj
+        to = mv.to_obj
 
+        # A turnstile is a one-way cell: once on it, you can only continue
+        # in the direction of its arrow and cannot turn back.
+        under_from = self._underlay.get(fi)
+        if under_from in TURN_DIR and mv.dir != TURN_DIR[under_from]:
+            return CT_BLOCK
+
+        # Extended solid barriers / destructible fences / hazards.
+        if to in (WALL, CRACKED_WALL):
+            return CT_BLOCK
+        if to == FENCE:
+            return CT_BLOCK if from_obj == DOLL else CT_PASS
+        if to == GLASS:
+            return CT_PASS if (mv.gravity and from_obj in GRAVITY_MOVERS) else CT_BLOCK
+        if to == SPIKES:
+            return CT_DESTROY
+        if to in TURN_DIR:
+            return CT_PASS if TURN_DIR[to] == mv.dir else CT_BLOCK
+        if to in (LEVER, PLATE):
+            return CT_PASS
+        if to in (LEVER_GATE, PLATE_GATE):
+            return CT_PASS if self._gate_open(to) else CT_BLOCK
+        # The stone idol never enters force fields, in either direction.
+        if from_obj == RAM and to in (H_FIELD, V_FIELD):
+            return CT_BLOCK
+
+        _, cont, _, cont_dir = ACTIONS[to]
         if cont == CT_BLOCK or cont == CT_PASS:
             return cont
-        if mv.from_obj == DOLL:
+        if from_obj == DOLL:
             return CT_BLOCK
         if cont == CT_FILTER:
             return CT_PASS if (cont_dir & mv.dir) else CT_BLOCK
-        if ACTIONS[mv.from_obj][0] == MVI_PLAYER:
+        if ACTIONS[from_obj][0] == MVI_PLAYER:
             if cont in (CT_EXIT, CT_PICKUP, CT_HARDPUSH, CT_TELEPORT):
                 return cont
             if cont & CT_PUSH:
@@ -485,6 +639,7 @@ class GameState:
             if mvini != MVI_GRAVITY or mvi_dir != direction:
                 return head
             node = Move(x, y, icon, direction)
+            node.gravity = True
             if head is None:
                 head = node
             if tail is not None:
@@ -492,8 +647,12 @@ class GameState:
             tail = node
             if direction == DOWN:
                 y -= 1
-            else:
+            elif direction == UP:
+                y += 1
+            elif direction == LEFT:
                 x += 1
+            else:
+                x -= 1
 
     def _create_gravity_chain(self, x: int, y: int, direction: int) -> Optional[Move]:
         return self._create_gravity_chain_xydir(x, y, direction)
@@ -502,9 +661,8 @@ class GameState:
         xmv: Optional[Move] = lnk.xmv
         if xmv.moves_count == 0:
             return None
-        bomb_type = H_BOMB if xmv.dir == DOWN else V_BOMB
         while xmv is not None:
-            if xmv.from_obj == bomb_type:
+            if xmv.from_obj in BOMB_ICONS:
                 nxt = xmv.chain
                 if nxt is not None:
                     xmv.chain = None
@@ -515,6 +673,28 @@ class GameState:
         return None
 
     # ------------------------------------------------------------------
+    def _spawn_chains_after_vacated(self, ml: _MoveList, x: int, y: int,
+                                     moved_dir: int) -> None:
+        """Wake gravity chains that can move into the freshly vacated cell.
+
+        All four directions are checked: besides perpendicular movers an
+        opposite-direction mover (e.g. a swift flying right into a cell just
+        vacated by a chicken running left) can enter the hole as well.
+        """
+        specs = (
+            (x, y - 1, DOWN),
+            (x, y + 1, UP),
+            (x + 1, y, LEFT),
+            (x - 1, y, RIGHT),
+        )
+        for nx, ny, gdir in specs:
+            if 0 <= nx < W and 0 <= ny < H:
+                if ml.contains_coord(nx, ny, None):
+                    continue
+                new_chain = self._create_gravity_chain_xydir(nx, ny, gdir)
+                if new_chain is not None:
+                    ml.append(new_chain)
+
     def _move_gravity_process(self, head: Move) -> None:
         ml = _MoveList()
         self._mvlist = ml
@@ -533,18 +713,37 @@ class GameState:
                     self._player_death(cmv.to_obj, cmv.to_x, cmv.to_y)
                     cont = CT_PASS
 
-                if cont == CT_EXPLODE:
+                if cont == CT_DESTROY:
+                    # Spikes destroy the moving object without letting it enter.
+                    events.append(("spikes_destroy", cmv.from_obj,
+                                   cmv.from_x, cmv.from_y, cmv.to_x, cmv.to_y))
+                    self._vacate_cell(cmv.from_x, cmv.from_y)
+                    self._spawn_chains_after_vacated(ml, cmv.from_x, cmv.from_y,
+                                                     cmv.dir)
+                    tmplnk = ml.current
+                    nxt = ml.cycle_next()
+                    if nxt is not None and nxt is not tmplnk:
+                        cmv = xmv = ml.current.xmv
+                    else:
+                        cmv = xmv = None
+                    ml.unlink(tmplnk)
+                elif cont == CT_EXPLODE:
                     self._explode_process_detonator(ml.current)
                     cmv = cmv_next
                 elif cont == CT_PASS:
                     tmpx, tmpy = cmv.from_x, cmv.from_y
                     icon = cmv.from_obj
                     destroyed = cmv.to_obj
-                    grid[tmpy * W + tmpx] = SPACE
+                    self._vacate_cell(tmpx, tmpy)
                     grid[cmv.to_y * W + cmv.to_x] = icon
                     events.append(("move", icon, tmpx, tmpy, cmv.to_x, cmv.to_y))
                     if destroyed in (H_FIELD, V_FIELD):
                         events.append(("field_destroyed", cmv.to_x, cmv.to_y, destroyed))
+                    elif destroyed == FENCE:
+                        events.append(("fence_destroyed", cmv.to_x, cmv.to_y))
+                    elif destroyed == GLASS:
+                        events.append(("glass_destroyed", cmv.to_x, cmv.to_y))
+                    self._enter_cell(cmv.to_x, cmv.to_y)
                     cmv.from_x = cmv.to_x
                     cmv.from_y = cmv.to_y
                     cmv.moves_count += 1
@@ -552,12 +751,7 @@ class GameState:
                     if cmv_next is not None:
                         cmv = cmv_next
                     else:
-                        if cmv.dir == DOWN:
-                            new_chain = self._create_gravity_chain_xydir(tmpx + 1, tmpy, LEFT)
-                        else:
-                            new_chain = self._create_gravity_chain_xydir(tmpx, tmpy - 1, DOWN)
-                        if new_chain is not None:
-                            ml.append(new_chain)
+                        self._spawn_chains_after_vacated(ml, tmpx, tmpy, cmv.dir)
                         ml.cycle_next()
                         if ml.current is not None:
                             cmv = ml.current.xmv
@@ -602,7 +796,7 @@ class GameState:
         exp = [True, True, True, True]
         detdir = detmv.dir
 
-        if bomb == H_BOMB:
+        if bomb in HORIZONTAL_BOMBS:
             exp_x[2] = bombx - 1
             exp_y[2] = bomby
             if detdir == LEFT:
@@ -610,7 +804,7 @@ class GameState:
             else:
                 exp_x[3] = bombx + 1
                 exp_y[3] = bomby
-        elif bomb == V_BOMB:
+        elif bomb in VERTICAL_BOMBS:
             if detdir == DOWN:
                 exp[2] = False
             else:
@@ -622,6 +816,7 @@ class GameState:
             return
 
         cells: list[tuple[int, int, int]] = []
+        cleared: list[tuple[int, int]] = []
         dead: list[int] = []
         for i in range(4):
             if not exp[i]:
@@ -631,8 +826,10 @@ class GameState:
                 continue
             idx = y * W + x
             icon = self.grid[idx]
+            self._destroy_device(idx)
             self.grid[idx] = SPACE
             cells.append((x, y, icon))
+            cleared.append((x, y))
             if ACTIONS[icon][0] == MVI_PLAYER:
                 dead.append(icon)
             elif icon == SWITCH:
@@ -654,10 +851,17 @@ class GameState:
         else:
             self._mvlist.unlink(detlnk)
 
-        if bomb == H_BOMB:
-            self._explode_process_h_blast(bombx, bomby, detdir)
-        else:
-            self._explode_process_v_blast(bombx, bomby, detdir)
+        # Every cleared cell may now be entered by any gravity object from any
+        # of its four sides (falling, rising, running left or flying right).
+        specs: list[tuple[int, int, int]] = []
+        for cx, cy in cleared:
+            specs.extend((
+                (cx, cy - 1, DOWN),
+                (cx, cy + 1, UP),
+                (cx - 1, cy, RIGHT),
+                (cx + 1, cy, LEFT),
+            ))
+        self._spawn_blast_chains(specs)
 
     def _spawn_blast_chains(self, specs: Iterable[tuple[int, int, int]]) -> None:
         ml = self._mvlist
@@ -670,71 +874,167 @@ class GameState:
                     if chain is not None:
                         ml.append(chain)
 
-    def _explode_process_h_blast(self, bombx: int, bomby: int, detdir: int) -> None:
-        specs = [
-            (bombx + 1, bomby - 1, DOWN),
-            (bombx + 1, bomby - 1, LEFT),
-        ]
-        if detdir == DOWN:
-            specs.append((bombx + 2, bomby, LEFT))
-        else:
-            specs.append((bombx, bomby - 1, DOWN))
-        specs.append((bombx - 1, bomby - 1, DOWN))
-        self._spawn_blast_chains(specs)
-
-    def _explode_process_v_blast(self, bombx: int, bomby: int, detdir: int) -> None:
-        specs = [
-            (bombx + 1, bomby - 1, LEFT),
-            (bombx + 1, bomby - 1, DOWN),
-        ]
-        if detdir == LEFT:
-            specs.append((bombx, bomby - 2, DOWN))
-        else:
-            specs.append((bombx + 1, bomby, LEFT))
-        specs.append((bombx + 1, bomby + 1, LEFT))
-        self._spawn_blast_chains(specs)
+    def _wake_perpendicular_movers(self, x: int, y: int, moved_dir: int) -> None:
+        """Wake gravity chains that can move into a vacated cell after an
+        object disappears (spikes, wall break, doll sliding away)."""
+        specs = (
+            (x, y - 1, DOWN),
+            (x, y + 1, UP),
+            (x + 1, y, LEFT),
+            (x - 1, y, RIGHT),
+        )
+        for nx, ny, gdir in specs:
+            if 0 <= nx < W and 0 <= ny < H:
+                chain = self._create_gravity_chain_xydir(nx, ny, gdir)
+                if chain is not None:
+                    self._move_gravity_process(chain)
 
     # ------------------------------------------------------------------
-    def _move_hard_push_doll(self, omv: Move) -> None:
+    def _slide_doll(self, omv: Move) -> None:
+        """Continue sliding a pushed doll until blocked (or destroyed by spikes)."""
         grid = self.grid
         while True:
-            nx = omv.from_x + DELTA_X[omv.dir]
-            ny = omv.from_y + DELTA_Y[omv.dir]
-            if grid[ny * W + nx] != SPACE:
+            res = self._move_object_init(omv)
+            if res == CT_PASS:
+                nx, ny = omv.to_x, omv.to_y
+                destroyed = omv.to_obj
+                self._vacate_cell(omv.from_x, omv.from_y)
+                grid[ny * W + nx] = DOLL
+                self.events.append(("move", DOLL, omv.from_x, omv.from_y, nx, ny))
+                if destroyed == FENCE:
+                    self.events.append(("fence_destroyed", nx, ny))
+                self._enter_cell(nx, ny)
+                omv.from_x, omv.from_y = nx, ny
+            elif res == CT_DESTROY:
+                self.events.append(("spikes_destroy", DOLL, omv.from_x, omv.from_y,
+                                    omv.to_x, omv.to_y))
+                self._vacate_cell(omv.from_x, omv.from_y)
+                self._wake_perpendicular_movers(omv.from_x, omv.from_y, omv.dir)
                 return
-            grid[omv.from_y * W + omv.from_x] = SPACE
-            grid[ny * W + nx] = DOLL
-            self.events.append(("move", DOLL, omv.from_x, omv.from_y, nx, ny))
-            omv.from_x, omv.from_y = nx, ny
+            else:
+                return
+
+    def _is_border_cell(self, x: int, y: int) -> bool:
+        return x <= 0 or y <= 0 or x >= W - 1 or y >= H - 1
+
+    def _move_hard_push_ram(self, pmv: Move) -> bool:
+        """Push the stone idol; it slides and shatters walls, then vanishes."""
+        grid = self.grid
+        ram_x0, ram_y0 = pmv.to_x, pmv.to_y
+        omv = Move(ram_x0, ram_y0, 0, pmv.dir)
+        moved = False
+        while True:
+            res = self._move_object_init(omv)
+            if res == CT_PASS:
+                nx, ny = omv.to_x, omv.to_y
+                destroyed = omv.to_obj
+                self._vacate_cell(omv.from_x, omv.from_y)
+                grid[ny * W + nx] = RAM
+                self.events.append(("move", RAM, omv.from_x, omv.from_y, nx, ny))
+                if destroyed == FENCE:
+                    self.events.append(("fence_destroyed", nx, ny))
+                self._enter_cell(nx, ny)
+                omv.from_x, omv.from_y = nx, ny
+                moved = True
+                continue
+            if res == CT_DESTROY:
+                self.events.append(("spikes_destroy", RAM, omv.from_x, omv.from_y,
+                                    omv.to_x, omv.to_y))
+                self._vacate_cell(omv.from_x, omv.from_y)
+                self._wake_perpendicular_movers(omv.from_x, omv.from_y, pmv.dir)
+                moved = True
+                break
+            tx, ty = omv.to_x, omv.to_y
+            target = omv.to_obj
+            if target in (WALL, CRACKED_WALL) and not self._is_border_cell(tx, ty):
+                ti = ty * W + tx
+                if target == WALL:
+                    grid[ti] = CRACKED_WALL
+                    self.events.append(("wall_cracked", tx, ty))
+                else:
+                    grid[ti] = SPACE
+                    self.events.append(("wall_broken", tx, ty))
+                self._vacate_cell(omv.from_x, omv.from_y)
+                self._wake_perpendicular_movers(omv.from_x, omv.from_y, pmv.dir)
+                moved = True
+                break
+            # Anything else (border, glass, another object, closed gate...)
+            # stops the idol.  A push that cannot move it even one step fails.
+            if not moved:
+                return False
+            break
+
+        # The shield moves into the idol's original cell.
+        self._vacate_cell(pmv.from_x, pmv.from_y)
+        grid[ram_y0 * W + ram_x0] = pmv.from_obj
+        self.events.append(("move", pmv.from_obj, pmv.from_x, pmv.from_y,
+                            ram_x0, ram_y0))
+        self._enter_cell(ram_x0, ram_y0)
+        self._process_old_pos(pmv)
+        self.players[self.cur] = (ram_x0, ram_y0)
+        pmv.from_obj = pmv.to_obj
+        pmv.from_x, pmv.from_y = ram_x0, ram_y0
+        return True
 
     def _pushed_process_new_pos(self, omv: Move) -> None:
         if omv.from_obj != DOLL:
             omv.dir = ACTIONS[omv.from_obj][2]
         omv.from_x, omv.from_y = omv.to_x, omv.to_y
-        if self._move_object_init(omv) == CT_PASS:
-            if omv.from_obj == DOLL:
-                self._move_hard_push_doll(omv)
-            else:
-                chain = self._create_gravity_chain(omv.from_x, omv.from_y, omv.dir)
-                if chain is not None:
-                    self._move_gravity_process(chain)
+        if omv.from_obj == DOLL:
+            self._slide_doll(omv)
+            return
+        if omv.from_obj == RAM:
+            return
+        omv.gravity = True
+        res = self._move_object_init(omv)
+        if res == CT_PASS:
+            chain = self._create_gravity_chain(omv.from_x, omv.from_y, omv.dir)
+            if chain is not None:
+                self._move_gravity_process(chain)
+        elif res == CT_DESTROY:
+            self.events.append(("spikes_destroy", omv.from_obj,
+                                omv.from_x, omv.from_y, omv.to_x, omv.to_y))
+            self._vacate_cell(omv.from_x, omv.from_y)
 
     def _process_push(self, pmv: Move) -> bool:
         omv = Move(pmv.to_x, pmv.to_y, 0, pmv.dir)
-        if self._move_object_init(omv) != CT_PASS:
-            return False
+        res = self._move_object_init(omv)
+        obj = omv.from_obj
+        if obj == RAM:
+            return self._move_hard_push_ram(pmv)
 
         grid = self.grid
-        obj = omv.from_obj
+        if res == CT_DESTROY:
+            # Pushed object is destroyed by spikes; the shield steps into its cell.
+            self.events.append(("spikes_destroy", obj, omv.from_x, omv.from_y,
+                                omv.to_x, omv.to_y))
+            self._vacate_cell(omv.from_x, omv.from_y)
+            self._vacate_cell(pmv.from_x, pmv.from_y)
+            grid[pmv.to_y * W + pmv.to_x] = pmv.from_obj
+            self.events.append(("move", pmv.from_obj, pmv.from_x, pmv.from_y,
+                                pmv.to_x, pmv.to_y))
+            self._enter_cell(pmv.to_x, pmv.to_y)
+            self._process_old_pos(pmv)
+            self.players[self.cur] = (pmv.to_x, pmv.to_y)
+            pmv.from_obj = pmv.to_obj
+            pmv.from_x, pmv.from_y = pmv.to_x, pmv.to_y
+            return True
+        if res != CT_PASS:
+            return False
+
         destroyed = omv.to_obj
+        self._vacate_cell(omv.from_x, omv.from_y)
         grid[omv.to_y * W + omv.to_x] = obj
-        grid[omv.from_y * W + omv.from_x] = SPACE
         self.events.append(("move", obj, omv.from_x, omv.from_y, omv.to_x, omv.to_y))
         if destroyed in (H_FIELD, V_FIELD):
             self.events.append(("field_destroyed", omv.to_x, omv.to_y, destroyed))
+        elif destroyed == FENCE:
+            self.events.append(("fence_destroyed", omv.to_x, omv.to_y))
+        self._enter_cell(omv.to_x, omv.to_y)
+        self._vacate_cell(pmv.from_x, pmv.from_y)
         grid[pmv.to_y * W + pmv.to_x] = pmv.from_obj
-        grid[pmv.from_y * W + pmv.from_x] = SPACE
         self.events.append(("move", pmv.from_obj, pmv.from_x, pmv.from_y, pmv.to_x, pmv.to_y))
+        self._enter_cell(pmv.to_x, pmv.to_y)
 
         omv.from_x, omv.from_y = omv.to_x, omv.to_y
         self._pushed_process_new_pos(omv)
@@ -745,24 +1045,26 @@ class GameState:
         return True
 
     def _process_old_pos(self, pmv: Move) -> None:
+        # A vacated cell lets any adjacent gravity object move into it.
         if pmv.dir & HORIZ:
-            check1, check2 = UP, RIGHT
+            specs = (
+                (pmv.from_x, pmv.from_y - 1, DOWN),
+                (pmv.from_x + 1, pmv.from_y, LEFT),
+                (pmv.from_x, pmv.from_y + 1, UP),
+                (pmv.from_x - 1, pmv.from_y, RIGHT),
+            )
         else:
-            check1, check2 = RIGHT, UP
-        gdir1 = DOWN if check1 == UP else LEFT
-        gdir2 = DOWN if check2 == UP else LEFT
-
-        x = pmv.from_x + (1 if check1 == RIGHT else 0)
-        y = pmv.from_y - (1 if check1 == UP else 0)
-        chain = self._create_gravity_chain_xydir(x, y, gdir1)
-        if chain is not None:
-            self._move_gravity_process(chain)
-
-        x = pmv.from_x + (1 if check2 == RIGHT else 0)
-        y = pmv.from_y - (1 if check2 == UP else 0)
-        chain = self._create_gravity_chain_xydir(x, y, gdir2)
-        if chain is not None:
-            self._move_gravity_process(chain)
+            specs = (
+                (pmv.from_x + 1, pmv.from_y, LEFT),
+                (pmv.from_x, pmv.from_y - 1, DOWN),
+                (pmv.from_x, pmv.from_y + 1, UP),
+                (pmv.from_x - 1, pmv.from_y, RIGHT),
+            )
+        for x, y, gdir in specs:
+            if 0 <= x < W and 0 <= y < H:
+                chain = self._create_gravity_chain_xydir(x, y, gdir)
+                if chain is not None:
+                    self._move_gravity_process(chain)
 
     # ------------------------------------------------------------------
     def _process_collect(self, pmv: Move) -> None:
@@ -796,7 +1098,7 @@ class GameState:
             return False
         grid = self.grid
         ox, oy = pmv.from_x, pmv.from_y
-        grid[oy * W + ox] = SPACE
+        self._vacate_cell(ox, oy)
 
         tx, ty = self.teleports[t]
         if grid[ty * W + tx] == TELEPORT:
@@ -837,6 +1139,15 @@ class GameState:
         if cont == CT_BLOCK or cont == CT_ERROR:
             return self.status
 
+        if cont == CT_DESTROY:
+            # Shield entered the hedgehog: it dies, the spike tile stays.
+            self._vacate_cell(pmv.from_x, pmv.from_y)
+            self._player_death(pmv.from_obj, pmv.to_x, pmv.to_y)
+            self.undo_stack_push(snap)
+            self.moves_remaining -= 1
+            self._finish_action()
+            return self.status
+
         if cont == CT_EXIT:
             if self.masks_collected == self.mask_total:
                 self.moves_remaining -= 1
@@ -858,12 +1169,15 @@ class GameState:
                 grid = self.grid
                 destroyed = pmv.to_obj
                 grid[pmv.to_y * W + pmv.to_x] = pmv.from_obj
-                grid[pmv.from_y * W + pmv.from_x] = SPACE
+                self._vacate_cell(pmv.from_x, pmv.from_y)
                 self.events.append(
                     ("move", pmv.from_obj, pmv.from_x, pmv.from_y, pmv.to_x, pmv.to_y)
                 )
                 if destroyed in (H_FIELD, V_FIELD):
                     self.events.append(("field_destroyed", pmv.to_x, pmv.to_y, destroyed))
+                elif destroyed == FENCE:
+                    self.events.append(("fence_destroyed", pmv.to_x, pmv.to_y))
+                self._enter_cell(pmv.to_x, pmv.to_y)
                 self._process_old_pos(pmv)
                 self.players[p] = (pmv.to_x, pmv.to_y)
                 pmv.from_obj = pmv.to_obj

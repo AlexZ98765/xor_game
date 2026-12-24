@@ -598,7 +598,7 @@ class TestEditorPage(QtCase):
         self.assertFalse(shot.isNull())
         self.assertGreater(shot.width(), 1000)
 
-    def test_default_map_is_open_and_palette_hides_the_cracked_wall(self):
+    def test_default_map_is_open_and_palette_offers_all_new_tiles(self):
         editor = self.make_editor()
         rows = editor.board.rows()
         # only the outer one-cell frame is made of walls; everything inside
@@ -611,11 +611,36 @@ class TestEditorPage(QtCase):
             self.assertNotIn("#", rows[y][1:31])
             self.assertNotIn("!", rows[y])
         self.assertTrue(editor.validation_of(0).ok)
-        # the cracked wall is not offered as a brush anymore
+        # the cracked wall and every extended object are offered as brushes
         editor.palette.set_tile("m")
-        editor.palette.set_tile("!")
+        for ch in "!ruhqfiloLnN><^vz":
+            editor.palette.set_tile(ch)
+            self.assertEqual(editor.palette.tile, ch)
+        editor.palette.set_tile("m")
         self.assertEqual(editor.palette.tile, "m")
         self.assertFalse(hasattr(editor, "btn_cracked"))
+
+    def test_extended_tiles_can_be_painted_and_stay_valid(self):
+        editor = self.make_editor()
+        placements = [
+            ("i", 12, 12), ("f", 14, 12), ("l", 16, 12), ("z", 18, 12),
+            ("L", 12, 14), ("o", 14, 14), ("n", 16, 14), ("N", 18, 14),
+            (">", 12, 16), ("<", 14, 16), ("^", 16, 16), ("v", 18, 16),
+            ("!", 12, 18),
+        ]
+        for ch, x, y in placements:
+            with self.subTest(ch=ch):
+                editor.palette.set_tile(ch)
+                editor._on_tile_changed(ch)
+                self.assertEqual(editor.palette.tile, ch)
+                self.assertIn("Кисть", editor.lbl_tile.text())
+                self.assertTrue(editor.board.apply_cell(x, y, ch))
+                _pump(10)
+                self.assertEqual(editor.current_level().rows[y][x], ch)
+        _pump(20)
+        validation = editor.validation_of(0)
+        self.assertTrue(validation.ok, validation.errors)
+        self.assertTrue(editor.btn_play.isEnabled())
 
     def test_editor_creates_and_keeps_locked_border(self):
         editor = self.make_editor()

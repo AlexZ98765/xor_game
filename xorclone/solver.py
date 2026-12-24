@@ -17,12 +17,17 @@ from typing import Iterable
 
 from .engine import (
     ACTIONS,
+    CT_BLOCK,
+    CT_ERROR,
+    CT_EXIT,
     DOLL,
     DOWN,
     EXIT,
     H_FIELD,
     HORIZ,
     LEFT,
+    Move,
+    PLAYER0,
     RIGHT,
     SPACE,
     STATUS_PLAYING,
@@ -78,9 +83,18 @@ class SolveResult:
 
 def _state_key(st: GameState) -> bytes:
     # masks_collected and the active shield are the only non-grid bits that
-    # influence future moves.  have_map/wall_vis/moves_remaining are either
-    # cosmetic or bounded by the 2000-move limit far above any shortest path.
-    return bytes(st.grid) + bytes((st.cur, min(255, st.masks_collected)))
+    # influence future moves.  Static floor devices (levers, plates, gates,
+    # turnstiles) can be destroyed by explosions, so their surviving set and
+    # the lever toggle are part of the state as well.  have_map/wall_vis/
+    # moves_remaining are cosmetic or bounded far above any shortest path.
+    data = bytearray(st.grid)
+    data.append(st.cur)
+    data.append(min(255, st.masks_collected))
+    data.append(1 if st.lever_on else 0)
+    for idx, icon in sorted(st._underlay.items()):
+        data += idx.to_bytes(2, "little")
+        data.append(icon)
+    return bytes(data)
 
 
 def _clone_light(st: GameState) -> GameState:
@@ -89,41 +103,21 @@ def _clone_light(st: GameState) -> GameState:
 
 
 def _move_possible(st: GameState, p: int, action: int) -> bool:
-    """Cheap legality pre-check for one shield's step (skips clone on walls)."""
+    """Cheap legality pre-check for one shield's step (no clone).
+
+    Delegates to the real engine's first-step check, so it automatically
+    understands destructible fences, spikes, RAM, gates and turnstiles.
+    """
     pos = st.player_pos(p)
-    if pos is None:
+    if pos is None or action not in DIRECTION_ACTIONS:
         return False
-    dx, dy = _DELTA[action]
-    tx, ty = pos[0] + dx, pos[1] + dy
-    if not (0 <= tx < 32 and 0 <= ty < 32):
+    mv = Move(pos[0], pos[1], PLAYER0 + p, action)
+    cont = st._move_object_init(mv)
+    if cont in (CT_BLOCK, CT_ERROR):
         return False
-    target = st.grid[ty * 32 + tx]
-    if target == WALL:
+    if cont == CT_EXIT and st.masks_collected < st.mask_total:
         return False
-    if target == EXIT and st.masks_collected < st.mask_total:
-        return False
-    if target in (H_FIELD, V_FIELD):
-        allowed = HORIZ if target == H_FIELD else VERT
-        return bool(allowed & action)
-    if target == SPACE:
-        return True
-    if ACTIONS[target][0] == 0 and target != DOLL:  # pickup / exit / teleport
-        return True
-    # Pushable object: only along its push axis and with a receiver cell behind.
-    cont_dir = ACTIONS[target][3]
-    if not (cont_dir & action):
-        return False
-    bx, by = tx + dx, ty + dy
-    if not (0 <= bx < 32 and 0 <= by < 32):
-        return False
-    beyond = st.grid[by * 32 + bx]
-    if target == DOLL:
-        return beyond == SPACE
-    if beyond == SPACE:
-        return True
-    if beyond in (H_FIELD, V_FIELD):
-        return bool((HORIZ if beyond == H_FIELD else VERT) & action)
-    return False
+    return True
 
 
 def _action_possible(st: GameState, action: int) -> bool:
@@ -148,11 +142,14 @@ def visit_action(state: GameState, action: int) -> GameState | None:
     if not _action_possible(state, action):
         return None
     nxt = _clone_light(state)
+    before = nxt.moves_used
     if action == SWAP:
         if not nxt.swap():
             return None
     else:
         nxt.do_move(action)
+        if nxt.moves_used == before:
+            return None
     nxt._undo_stack.clear()
     return nxt
 

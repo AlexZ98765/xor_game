@@ -210,17 +210,77 @@ class TestValidate(unittest.TestCase):
             self.assertTrue(validate_rows(lv.rows).ok)
 
     def test_palette_covers_every_editor_character(self):
-        # The cracked wall is hidden from the editor palette for now, but is
-        # still a valid map character for existing / embedded maps.
-        self.assertEqual(len(TILE_ORDER), 16)
+        # Every tile (including the cracked wall and all extended objects) is
+        # available as an editor brush, in palette order.
+        self.assertEqual(len(TILE_ORDER), 33)
         self.assertEqual(set(TILE_ORDER), set(TILE_NAMES))
-        self.assertEqual(set(TILE_ORDER), set(".mscgwbpdxtGTAB") | {"#"})
-        self.assertNotIn("!", TILE_ORDER)
-        self.assertNotIn("!", TILE_NAMES)
-        self.assertIn("!", levelkit.VALID_CHARS)
+        expected = set(".mscgwbpdxtGTAB#!ruhqfilLoNn><^vz")
+        self.assertEqual(set(TILE_ORDER), expected)
+        self.assertIn("!", TILE_ORDER)
+        self.assertIn("!", TILE_NAMES)
+        self.assertEqual(levelkit.VALID_CHARS, expected)
         rows = [list(r) for r in template_level().rows]
         rows[15][12] = "!"
         self.assertTrue(validate_rows(["".join(r) for r in rows]).ok)
+
+    def test_extended_objects_validate_and_obey_support_rules(self):
+        from tests.helpers import make_rows
+
+        def rows_with(placements):
+            base = {(2, 2): "B", (29, 29): "A", (28, 28): "G"}
+            base.update(placements)
+            return make_rows(((1, 1, 30, 30),), base)
+
+        # Every new symbol is accepted by validation and the engine.
+        symbols = "!ruhqfilLoNn><^vz"
+        placements = {}
+        x = 3
+        for ch in symbols:
+            placements[(x, 8)] = ch
+            x += 1
+        rows = rows_with(placements)
+        v = validate_rows(rows)
+        self.assertTrue(v.ok, v.errors)
+        st = GameState(rows)
+        for ch in symbols:
+            self.assertIn(ch, "".join(st.to_rows()))
+
+        # Firm supports on the corresponding side are valid.
+        valid = rows_with({
+            (5, 5): "r", (6, 5): "#",
+            (8, 5): "q", (9, 5): "#",
+            (11, 5): "u", (11, 4): "#",
+            (14, 5): "h", (14, 4): "#",
+        })
+        v = validate_rows(valid, check_gravity=True)
+        self.assertTrue(v.ok, v.errors)
+
+        # Empty floor, fields that pass the mover and breakable floors do not
+        # count as support for the four new directions.
+        cases = [
+            ("r", "r", "опора справа"),
+            ("q", "q", "опора справа"),
+            ("u", "u", "опора сверху"),
+            ("h", "h", "опора сверху"),
+            ("r", "f", "опора справа"),
+            ("r", "l", "опора справа"),
+            ("q", ">", "опора справа"),
+            ("u", "f", "опора сверху"),
+            ("u", "l", "опора сверху"),
+            ("u", "w", "опора сверху"),
+        ]
+        names = {"r": "Стриж", "q": "Петарда",
+                 "u": "Воздушный шарик", "h": "Хлопушка"}
+        for ch, support, needle in cases:
+            with self.subTest(ch=ch, support=support):
+                if ch in ("u", "h"):
+                    rows = rows_with({(5, 5): ch, (5, 4): support})
+                else:
+                    rows = rows_with({(5, 5): ch, (6, 5): support})
+                problems = gravity_support_problems(rows)
+                self.assertTrue(any(names[ch] in msg and needle in msg
+                                    for _x, _y, msg in problems), problems)
+                self.assertFalse(validate_rows(rows, check_gravity=True).ok)
 
     def test_template_has_only_the_outer_frame_as_walls(self):
         rows = template_level().rows

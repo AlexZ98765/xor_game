@@ -671,6 +671,39 @@ class TestFieldTileVisuals(UITestCase):
                     a += al
         return r / a, g / a, b / a
 
+    def test_minimap_colors_for_extended_objects_and_open_gates(self):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from xorclone.engine import GameState
+        from xorclone.game import MINI_COLORS, MINI_GATE_OPEN, paint_minimap
+
+        for ch in "ruhqfilLoNn><^vz":
+            self.assertIn(ch, MINI_COLORS)
+        rows = room((1, 1, 30, 30), {
+            (2, 2): "B", (29, 29): "A",
+            (5, 5): "n", (6, 5): "L", (7, 5): "f", (8, 5): "l",
+            (9, 5): "i", (10, 5): "z", (11, 5): ">",
+        })
+        state = GameState(rows)
+        state.have_map = 0b1111
+
+        def paint_pixel() -> tuple[int, int, int]:
+            img = QImage(128, 128, QImage.Format.Format_ARGB32)
+            img.fill(QColor(0, 0, 0, 255))
+            p = QPainter(img)
+            paint_minimap(p, QRectF(0.0, 0.0, 128.0, 128.0), state)
+            p.end()
+            c = img.pixelColor(5 * 4 + 2, 5 * 4 + 2)
+            return c.red(), c.green(), c.blue()
+
+        def rgb(hex_color: str) -> tuple[int, int, int]:
+            c = QColor(hex_color)
+            return c.red(), c.green(), c.blue()
+
+        self.assertEqual(paint_pixel(), rgb(MINI_COLORS["n"]))
+        state.lever_on = True
+        self.assertEqual(paint_pixel(), rgb(MINI_GATE_OPEN))
+
     def test_h_field_is_cyan_waves_v_field_green_diamonds(self):
         from xorclone import help as help_page
         from xorclone.levelkit import TILE_NAMES
@@ -686,6 +719,45 @@ class TestFieldTileVisuals(UITestCase):
         legend = {char: name for char, name, *_ in help_page.LEGEND}
         self.assertIn("голубое", legend["g"])
         self.assertIn("зелёное", legend["w"])
+
+    def test_extended_tiles_render_and_legend_has_separate_new_block(self):
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from PySide6.QtWidgets import QLabel
+        from xorclone import help as help_page
+        from xorclone.help import HelpPage, LEGEND, LEGEND_NEW, TileSwatch
+        from xorclone import tiles
+
+        new_chars = [char for char, *_ in LEGEND_NEW]
+        self.assertEqual(set(new_chars), set("!ruhqfilLoNn><^vz"))
+        self.assertEqual(len(new_chars), len(set(new_chars)))
+        old_chars = {char for char, *_ in LEGEND}
+        self.assertFalse(old_chars & set(new_chars))
+
+        # Every extended tile draws non-empty art, including the stateful
+        # open-gate and switched-on lever variants.
+        for ch in new_chars:
+            for kwargs in ({}, {"open_": True, "lever_on": True}):
+                img = QImage(72, 72, QImage.Format.Format_ARGB32)
+                img.fill(QColor(0, 0, 0, 0))
+                p = QPainter(img)
+                try:
+                    tiles.draw_tile(p, 8, 8, 56, ch, t=0.0, **kwargs)
+                finally:
+                    p.end()
+                lit = sum(1 for y in range(72) for x in range(72)
+                          if img.pixelColor(x, y).alpha() > 40)
+                self.assertGreater(lit, 50, f"{ch} {kwargs}")
+
+        page = HelpPage(self.audio)
+        self.addCleanup(page.deleteLater)
+        page.resize(1000, 800)
+        page.show()
+        _pump(40)
+        labels = [lbl.text() for lbl in page.findChildren(QLabel)]
+        self.assertIn("Новые объекты", labels)
+        swatches = page.findChildren(TileSwatch)
+        self.assertEqual(len(swatches), len(LEGEND) + len(LEGEND_NEW))
+        self.assertFalse(page.grab().isNull())
 
 
 class TestLevelCard(UITestCase):

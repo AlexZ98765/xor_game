@@ -88,6 +88,43 @@ class TestSolver(unittest.TestCase):
         self.assertFalse(res.solved)
         self.assertTrue(res.exhausted)
 
+    def test_solver_uses_lever_and_lever_gate(self):
+        # A sits behind B in the one-cell corridor; B must toggle the lever and
+        # pass through the gate to collect the mask and reach the exit.
+        rows = room((2, 5, 8, 5), {
+            (2, 5): "A", (3, 5): "B", (4, 5): "L", (6, 5): "n",
+            (7, 5): "m", (8, 5): "G",
+        })
+        res = solve(rows)
+        self.assertTrue(res.solved)
+        self.assertEqual(res.min_moves, 5)
+        final = apply_solution(rows, res.solution)
+        self.assertEqual(final.status, STATUS_WON)
+        self.assertTrue(final.lever_on)
+        # The lever bit belongs to the BFS state key.
+        from xorclone.solver import _state_key
+
+        st = GameState(rows)
+        before = _state_key(st)
+        st.do_move(RIGHT)
+        self.assertNotEqual(_state_key(st), before)
+
+    def test_solver_uses_pressure_plate_and_both_shields(self):
+        rows = room((4, 5, 8, 5), {
+            (4, 5): "B", (5, 5): "o", (6, 5): "A", (7, 5): "N", (8, 5): "G",
+        })
+        res = solve(rows)
+        self.assertTrue(res.solved)
+        self.assertEqual(res.min_moves, 4)
+        self.assertIn(SWAP, res.solution)
+        final = apply_solution(rows, res.solution)
+        self.assertEqual(final.status, STATUS_WON)
+        # Without the plate the gate stays closed: the exit is unreachable.
+        closed_rows = room((3, 5, 8, 5), {
+            (3, 5): "B", (4, 5): "A", (7, 5): "N", (8, 5): "G",
+        })
+        self.assertFalse(solve(closed_rows).solved)
+
 
 if __name__ == "__main__":
     unittest.main()
