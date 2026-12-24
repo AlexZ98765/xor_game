@@ -76,6 +76,118 @@ def _cell_data(gx: int, gy: int):
     return data
 
 # ---------------------------------------------------------------------------
+# Fractional-camera view (zoom pan): renders an 8x8-cell viewport whose
+# top-left corner may sit between cells, using full-board revealed bytes.
+# ---------------------------------------------------------------------------
+def render_fog_view(side: float, dpr: float, revealed: bytes,
+                    view_x: float, view_y: float, view_cells: float,
+                    width: int = W, height: int = H) -> QPixmap:
+    """Fog clouds and drop shadows for a fractional viewport over the board.
+
+    Unlike :func:`render_fog_main` (which draws a local slice filling the whole
+    pixmap), this keeps the cell size fixed at ``side / view_cells`` and shifts
+    all cells by ``view_x``/``view_y``, so the fog pans together with the
+    zoomed board.
+    """
+    px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
+    px.setDevicePixelRatio(dpr)
+    px.fill(Qt.GlobalColor.transparent)
+
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+    cs = side / float(view_cells)
+    vx, vy = float(view_x), float(view_y)
+    x0 = max(0, int(math.floor(vx)))
+    y0 = max(0, int(math.floor(vy)))
+    x1 = min(width, int(math.ceil(vx + view_cells)))
+    y1 = min(height, int(math.ceil(vy + view_cells)))
+
+    # ---- Cloud cells ----
+    for gy in range(y0, y1):
+        for gx in range(x0, x1):
+            if revealed[gy * width + gx]:
+                continue
+            tint = _cloud_tint(gx, gy)
+            c = QColor(int(3 + tint * 10), int(6 + tint * 14),
+                       int(15 + tint * 25))
+            p.fillRect(QRectF((gx - vx) * cs, (gy - vy) * cs,
+                              cs + 0.5, cs + 0.5), c)
+
+    # ---- Drop shadow on revealed cells adjacent to fog ----
+    dirs = ((1, 0), (-1, 0), (0, 1), (0, -1),
+            (1, 1), (1, -1), (-1, 1), (-1, -1))
+    for gy in range(y0, y1):
+        for gx in range(x0, x1):
+            if not revealed[gy * width + gx]:
+                continue
+            x = (gx - vx) * cs
+            y = (gy - vy) * cs
+            for ddx, ddy in dirs:
+                nx, ny = gx + ddx, gy + ddy
+                if not (0 <= nx < width and 0 <= ny < height):
+                    continue
+                if revealed[ny * width + nx]:
+                    continue
+                edge_x = x + cs * 0.5 + ddx * cs * 0.5
+                edge_y = y + cs * 0.5 + ddy * cs * 0.5
+                gr = cs * 0.6
+                grad = QRadialGradient(QPointF(edge_x, edge_y), gr)
+                grad.setColorAt(0.0, QColor(0, 1, 5, 200))
+                grad.setColorAt(0.35, QColor(0, 1, 5, 120))
+                grad.setColorAt(0.70, QColor(0, 1, 5, 40))
+                grad.setColorAt(1.0, QColor(0, 1, 5, 0))
+                p.setBrush(QBrush(grad))
+                p.save()
+                p.setClipRect(QRectF(x, y, cs, cs))
+                p.drawEllipse(QPointF(edge_x, edge_y), gr, gr)
+                p.restore()
+
+    p.end()
+    return px
+
+
+def render_fog_stars_view(side: float, dpr: float, revealed: bytes,
+                          view_x: float, view_y: float, view_cells: float,
+                          t: float = 0.0, width: int = W,
+                          height: int = H) -> QPixmap:
+    """Static stars in fog cells for a fractional viewport (see render_fog_view)."""
+    px = QPixmap(int(round(side * dpr)), int(round(side * dpr)))
+    px.setDevicePixelRatio(dpr)
+    px.fill(Qt.GlobalColor.transparent)
+
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+    cs = side / float(view_cells)
+    vx, vy = float(view_x), float(view_y)
+    x0 = max(0, int(math.floor(vx)))
+    y0 = max(0, int(math.floor(vy)))
+    x1 = min(width, int(math.ceil(vx + view_cells)))
+    y1 = min(height, int(math.ceil(vy + view_cells)))
+
+    for gy in range(y0, y1):
+        for gx in range(x0, x1):
+            if revealed[gy * width + gx]:
+                continue
+            x = (gx - vx) * cs
+            y = (gy - vy) * cs
+            tint = _cloud_tint(gx, gy)
+            _, stars = _cell_data(gx, gy)
+            star_dim = 0.4 + 0.6 * tint
+            for sx_rel, sy_rel, bright, sr, sg, sb, freq, phase, amp in stars:
+                sx = x + sx_rel * cs
+                sy = y + sy_rel * cs
+                rad = max(0.5, cs * 0.03)
+                alpha = int(max(0.0, min(1.0, bright * star_dim)) * 255)
+                p.setBrush(QColor(sr, sg, sb, alpha))
+                p.drawEllipse(QPointF(sx, sy), rad, rad)
+
+    p.end()
+    return px
+
+
+# ---------------------------------------------------------------------------
 # Cloud texture + shadows (cached by reveal only)
 # ---------------------------------------------------------------------------
 def _cloud_tint(gx: int, gy: int) -> float:

@@ -19,7 +19,10 @@ from .engine import (
     ICON_TO_CHAR, MASK, PLAYER0, PLAYER1, TELEPORT,
     V_BOMB, V_FIELD, GameState, W, H,
 )
-from .fog import FogOfWar, render_fog_main, render_fog_stars
+from .fog import (
+    FogOfWar, render_fog_main, render_fog_stars,
+    render_fog_stars_view, render_fog_view,
+)
 
 AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
@@ -59,6 +62,8 @@ class BoardView(QWidget):
     SLIDE_MIN_DUR = 0.05
     ZOOM_CELLS = 8
     ZOOM_MARGIN = 1
+    ZOOM_PAN_PER_CELL = 0.16
+    ZOOM_PAN_MAX = 0.28
     ANIM_CACHE_INTERVAL = 0.3
 
     def __init__(self, parent=None):
@@ -105,6 +110,11 @@ class BoardView(QWidget):
         self._zoomed = False
         self._cam_x = 0
         self._cam_y = 0
+        # Плавный переезд окна 8×8: целевые координаты — _cam_x/_cam_y,
+        # отображаемые дробные — _view_x/_view_y, текущий переезд — _cam_anim.
+        self._view_x = 0.0
+        self._view_y = 0.0
+        self._cam_anim: tuple[float, float, float, float, float, float] | None = None
 
         self._shield_cache: QPixmap | None = None
         self._shield_cache_key = None
@@ -198,7 +208,8 @@ class BoardView(QWidget):
         """Run the 60 FPS clock only when something on screen can animate."""
         if not self.isVisible():
             return
-        need = self._ambient_clock_needed() or bool(self._effects)
+        need = (self._ambient_clock_needed() or bool(self._effects)
+                or self._cam_anim is not None)
         if need:
             if not self._timer.isActive():
                 self._last_wall = time.monotonic()
@@ -218,6 +229,10 @@ class BoardView(QWidget):
         if enabled == self._animations_enabled:
             return
         self._animations_enabled = enabled
+        if not self._animation_on("board_camera") and self._cam_anim is not None:
+            # Finish the pan immediately instead of leaving the camera between cells.
+            self._view_x, self._view_y = float(self._cam_x), float(self._cam_y)
+            self._cam_anim = None
         removed_slides = sum(
             1 for e in self._effects
             if e["kind"] == "slide" and not self._effect_animation_on("slide")
@@ -252,13 +267,14 @@ class BoardView(QWidget):
         self._fog_stars_pixmap = self._fog_stars_key = None
         self._shield_cache = self._shield_cache_key = None
         self._center_camera_on_active()
+        self._sync_timer()
         self.update()
 
-    def _center_camera_on_active(self) -> None:
+    def _camera_target(self) -> tuple[int, int]:
+        """Integer camera cell that should be at the top-left of the 8x8 view."""
         st = self.state
         if st is None or not self._zoomed:
-            self._cam_x = self._cam_y = 0
-            return
+            return 0, 0
         pos = st.player_pos(st.cur)
         if pos is None:
             for p in (0, 1):
@@ -266,8 +282,7 @@ class BoardView(QWidget):
                     pos = st.player_pos(p)
                     if pos is not None: break
         if pos is None:
-            self._cam_x = self._cam_y = 0
-            return
+            return 0, 0
         px, py = pos
         win, m = self.ZOOM_CELLS, self.ZOOM_MARGIN
         cx = max(0, min(W - win, px - win // 2))
@@ -276,22 +291,96 @@ class BoardView(QWidget):
         if px - cx > win - 1 - m: cx = min(W - win, px - (win - 1 - m))
         if py - cy < m: cy = max(0, py - m)
         if py - cy > win - 1 - m: cy = min(H - win, py - (win - 1 - m))
-        self._cam_x = max(0, min(W - win, cx))
-        self._cam_y = max(0, min(H - win, cy))
+        return max(0, min(W - win, cx)), max(0, min(H - win, cy))
+
+    def _center_camera_on_active(self) -> None:
+        """Snap the camera (and displayed view) onto the active shield."""
+        self._cam_x, self._cam_y = self._camera_target()
+        self._view_x = float(self._cam_x)
+        self._view_y = float(self._cam_y)
+        self._cam_anim = None
+
+    def _camera_view(self) -> tuple[float, float]:
+        """Fractional top-left camera position used for rendering and caches."""
+        if not self._zoomed:
+            return 0.0, 0.0
+        return round(self._view_x, 4), round(self._view_y, 4)
+
+    def _camera_pin_active(self) -> bool:
+        """True while a zoom pan is in progress (active shield is pinned)."""
+        return (self._zoomed and self._cam_anim is not None
+                and self._animation_on("board_camera"))
+
+    def _pinned_shield_pos(self, pos: tuple[int, int]) -> tuple[float, float]:
+        """World cell of the active shield that keeps it fixed on screen.
+
+        The logical position is already the destination cell, while the view
+        is still travelling towards the camera target.  Subtracting the
+        remaining camera travel cancels the pan for the active shield, so the
+        board slides underneath while the shield stays in place.  At map edges
+        the camera does not move and the offset is zero.
+        """
+        vx, vy = self._camera_view()
+        return (pos[0] - (self._cam_x - vx),
+                pos[1] - (self._cam_y - vy))
+
+    def _shield_visual_pos(self, idx: int, pos: tuple[int, int]) -> tuple[float, float]:
+        if (self.state is not None and idx == self.state.cur
+                and self._camera_pin_active()):
+            return self._pinned_shield_pos(pos)
+        return float(pos[0]), float(pos[1])
+
+    def _advance_camera(self, now: float | None = None) -> bool:
+        """Advance the smooth zoom pan; returns True while still moving."""
+        anim = self._cam_anim
+        if anim is None:
+            return False
+        fx, fy, tx, ty, t0, dur = anim
+        now = time.monotonic() if now is None else now
+        k = 1.0 if dur <= 0.0 else max(0.0, min(1.0, (now - t0) / dur))
+        e = _ease_out(k)
+        self._view_x = fx + (tx - fx) * e
+        self._view_y = fy + (ty - fy) * e
+        if k >= 1.0:
+            self._view_x = float(tx)
+            self._view_y = float(ty)
+            self._cam_anim = None
+            return False
+        return True
 
     def _update_camera(self) -> bool:
+        now = time.monotonic()
+        self._advance_camera(now)
         if not self._zoomed:
-            if self._cam_x or self._cam_y:
-                self._cam_x = self._cam_y = 0
-                return True
-            return False
+            changed = bool(self._cam_x or self._cam_y or self._view_x
+                           or self._view_y or self._cam_anim is not None)
+            self._cam_x = self._cam_y = 0
+            self._view_x = self._view_y = 0.0
+            self._cam_anim = None
+            return changed
+        tx, ty = self._camera_target()
         old = (self._cam_x, self._cam_y)
-        self._center_camera_on_active()
-        return (self._cam_x, self._cam_y) != old
+        if (tx, ty) == old:
+            return False
+        self._cam_x, self._cam_y = tx, ty
+        if self._animation_on("board_camera"):
+            fx, fy = self._view_x, self._view_y
+            dist = max(abs(tx - fx), abs(ty - fy))
+            dur = min(self.ZOOM_PAN_MAX,
+                      self.ZOOM_PAN_PER_CELL * max(1.0, dist))
+            self._cam_anim = (fx, fy, float(tx), float(ty), now, dur)
+            self._sync_timer()
+        else:
+            # Camera pan animation is disabled: snap to the target cell.
+            self._view_x, self._view_y = float(tx), float(ty)
+            self._cam_anim = None
+        return True
 
     def _in_view(self, gx: int, gy: int) -> bool:
         if not self._zoomed: return True
-        return self._cam_x <= gx < self._cam_x + self.ZOOM_CELLS and self._cam_y <= gy < self._cam_y + self.ZOOM_CELLS
+        vx, vy = self._camera_view()
+        return (gx + 1 > vx and gx < vx + self.ZOOM_CELLS
+                and gy + 1 > vy and gy < vy + self.ZOOM_CELLS)
 
     def _cell_size(self, side: float) -> float:
         return side / self.ZOOM_CELLS if self._zoomed else side / W
@@ -372,6 +461,7 @@ class BoardView(QWidget):
         dt = min(0.1, now - self._last_wall)
         self._last_wall = now
         self._time += dt
+        self._advance_camera(now)
         if self._effects:
             before = len(self._effects)
             slides_before = sum(1 for e in self._effects if e["kind"] == "slide")
@@ -386,7 +476,8 @@ class BoardView(QWidget):
                 for _ in range(slides_before - slides_after):
                     self.slide_ended.emit()
         self.update()
-        if not self._effects and not self._ambient_clock_needed():
+        if (not self._effects and not self._ambient_clock_needed()
+                and self._cam_anim is None):
             self._timer.stop()
 
     def _rebuild_animating_cells(self) -> None:
@@ -556,7 +647,7 @@ class BoardView(QWidget):
         grid_bytes = bytes(st.grid) if st is not None else b""
         wall_vis = st.wall_vis if st is not None else True
         exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
-        cam = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
+        cam = self._camera_view() if self._zoomed else (0.0, 0.0)
         surface = (round(side, 2), round(dpr, 3), self._zoomed)
         expected_px = max(1, int(round(side * dpr)))
 
@@ -607,13 +698,21 @@ class BoardView(QWidget):
         p.fillRect(QRectF(0, 0, side, side), QBrush(bg))
 
         cs = self._cell_size(side)
-        x0, y0 = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
-        x1 = min(W, x0 + self.ZOOM_CELLS) if self._zoomed else W
-        y1 = min(H, y0 + self.ZOOM_CELLS) if self._zoomed else H
+        if self._zoomed:
+            vx, vy = cam
+            # A fractional camera shows a 9th (or 9x9) partially visible cell.
+            x0 = max(0, int(math.floor(vx)))
+            y0 = max(0, int(math.floor(vy)))
+            x1 = min(W, int(math.ceil(vx + self.ZOOM_CELLS)))
+            y1 = min(H, int(math.ceil(vy + self.ZOOM_CELLS)))
+        else:
+            vx = vy = 0.0
+            x0 = y0 = 0
+            x1, y1 = W, H
 
         for gy in range(y0, y1):
             for gx in range(x0, x1):
-                tx, ty = (gx - x0) * cs, (gy - y0) * cs
+                tx, ty = (gx - vx) * cs, (gy - vy) * cs
                 tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
 
         if st is not None:
@@ -626,7 +725,7 @@ class BoardView(QWidget):
                     ch = ICON_TO_CHAR[st.grid[base + gx]]
                     if ch in (".", "g", "w", "G", "T", "A", "B", "?"):
                         continue
-                    tx, ty = (gx - x0) * cs, (gy - y0) * cs
+                    tx, ty = (gx - vx) * cs, (gy - vy) * cs
                     tiles.draw_tile(p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis, exit_open=exit_open)
         p.end()
         self._base = px
@@ -644,9 +743,16 @@ class BoardView(QWidget):
             return
 
         cs = self._cell_size(side)
-        x0, y0 = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
-        x1 = min(W, x0 + self.ZOOM_CELLS) if self._zoomed else W
-        y1 = min(H, y0 + self.ZOOM_CELLS) if self._zoomed else H
+        if self._zoomed:
+            vx, vy = self._camera_view()
+            x0 = max(0, int(math.floor(vx)))
+            y0 = max(0, int(math.floor(vy)))
+            x1 = min(W, int(math.ceil(vx + self.ZOOM_CELLS)))
+            y1 = min(H, int(math.ceil(vy + self.ZOOM_CELLS)))
+        else:
+            vx = vy = 0.0
+            x0 = y0 = 0
+            x1, y1 = W, H
 
         dirty_cells = []
         for gy in range(y0, y1):
@@ -664,8 +770,8 @@ class BoardView(QWidget):
 
         # Рисуем все dirty cells без setClipRect — клетки сетки не перекрываются
         for gx, gy in dirty_cells:
-            tx = (gx - x0) * cs
-            ty = (gy - y0) * cs
+            tx = (gx - vx) * cs
+            ty = (gy - vy) * cs
 
             tiles.draw_floor_cell(p, tx, ty, cs, gx, gy)
 
@@ -675,7 +781,7 @@ class BoardView(QWidget):
 
         p.end()
 
-    def _render_anim_cache(self, side: float, dpr: float, cs: float, cam_x: int, cam_y: int, t: float, exit_open: bool) -> QPixmap:
+    def _render_anim_cache(self, side: float, dpr: float, cs: float, cam_x: float, cam_y: float, t: float, exit_open: bool) -> QPixmap:
         """Рендерит анимированные объекты в pixmap — кэшируется по времени."""
         t_bucket = int(t / self.ANIM_CACHE_INTERVAL)
         key = (round(side, 2), round(dpr, 3), t_bucket, cam_x, cam_y, self._zoomed, exit_open,
@@ -717,23 +823,20 @@ class BoardView(QWidget):
         if all(revealed): return None, None
 
         if self._zoomed:
-            cam_x, cam_y, w, h = self._cam_x, self._cam_y, self.ZOOM_CELLS, self.ZOOM_CELLS
-            slice_bytes = bytearray()
-            for gy in range(cam_y, cam_y + h):
-                slice_bytes.extend(revealed[gy * W + cam_x : gy * W + cam_x + w])
-            slice_revealed = bytes(slice_bytes)
-            main_key = (round(side, 2), round(dpr, 3), slice_revealed, "zoom", cam_x, cam_y)
+            cam_x, cam_y = self._camera_view()
+            w = float(self.ZOOM_CELLS)
+            main_key = (round(side, 2), round(dpr, 3), revealed,
+                        "zoom-view", cam_x, cam_y)
             if self._fog_main_pixmap is None or self._fog_main_key != main_key:
-                self._fog_main_pixmap = render_fog_main(
-                    side, dpr, slice_revealed, width=w, height=h,
-                    offset_x=cam_x, offset_y=cam_y,
+                self._fog_main_pixmap = render_fog_view(
+                    side, dpr, revealed, cam_x, cam_y, w,
                 )
                 self._fog_main_key = main_key
-            stars_key = (round(side, 2), round(dpr, 3), slice_revealed, 0, "zoom", cam_x, cam_y)
+            stars_key = (round(side, 2), round(dpr, 3), revealed, 0,
+                         "zoom-view", cam_x, cam_y)
             if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
-                self._fog_stars_pixmap = render_fog_stars(
-                    side, dpr, slice_revealed, t=self._time, width=w, height=h,
-                    offset_x=cam_x, offset_y=cam_y,
+                self._fog_stars_pixmap = render_fog_stars_view(
+                    side, dpr, revealed, cam_x, cam_y, w, t=self._time,
                 )
                 self._fog_stars_key = stars_key
         else:
@@ -747,19 +850,23 @@ class BoardView(QWidget):
                 self._fog_stars_key = stars_key
         return self._fog_main_pixmap, self._fog_stars_pixmap
 
-    def _render_shield_cache(self, side: float, dpr: float, cs: float, cam_x: int, cam_y: int, t: float) -> QPixmap:
+    def _render_shield_cache(self, side: float, dpr: float, cs: float, cam_x: float, cam_y: float, t: float) -> QPixmap:
         st = self.state
         if st is None: return QPixmap()
         positions = [st.player_pos(0), st.player_pos(1)]
         active_pos = positions[st.cur] if st.cur in (0, 1) else None
 
-        # Проверяем, есть ли slide-эффект для активного щита
+        # Проверяем, есть ли slide-эффект для щита
         has_shield_slide = any(
             eff["kind"] == "slide" and eff["icon"] in (PLAYER0, PLAYER1)
             for eff in self._effects
         )
+        pin_active = self._camera_pin_active()
+        cam_target = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
 
-        key = (round(side, 2), round(dpr, 3), cs, cam_x, cam_y, self._zoomed, positions[0], positions[1], st.cur, tuple(st.alive), has_shield_slide)
+        key = (round(side, 2), round(dpr, 3), cs, cam_x, cam_y, self._zoomed,
+               positions[0], positions[1], st.cur, tuple(st.alive),
+               has_shield_slide, pin_active, cam_target)
         if self._shield_cache is not None and self._shield_cache_key == key:
             if self.ENABLE_PERFORMANCE_LOGGING:
                 self._shield_hits += 1
@@ -777,8 +884,10 @@ class BoardView(QWidget):
         for idx in (0, 1):
             pos = positions[idx]
             if pos is None: continue
-            if idx == st.cur:
-                if has_shield_slide: continue  # Активный щит рисуется через slide-эффект
+            if idx == st.cur and (has_shield_slide or pin_active):
+                # Active shield is drawn below: pinned in place during a zoom
+                # pan, or through its slide effect when no pan is active.
+                continue
             if self._zoomed and not self._in_view(*pos): continue
             x, y = (pos[0] - cam_x) * cs, (pos[1] - cam_y) * cs
             p.save()
@@ -788,9 +897,10 @@ class BoardView(QWidget):
             tiles.draw_shield(p, idx, active=False, t=t)
             p.restore()
 
-        if active_pos is not None and (not self._zoomed or self._in_view(*active_pos)):
-            if not has_shield_slide:  # Рисуем активного щита только если нет slide-эффекта
-                x, y = (active_pos[0] - cam_x) * cs, (active_pos[1] - cam_y) * cs
+        if active_pos is not None and (pin_active or not has_shield_slide):
+            apos = self._shield_visual_pos(st.cur, active_pos)
+            if not self._zoomed or self._in_view(*apos):
+                x, y = (apos[0] - cam_x) * cs, (apos[1] - cam_y) * cs
                 p.save()
                 p.translate(x + cs / 2.0, y + cs / 2.0)
                 p.scale(cs / 24.0, cs / 24.0)
@@ -814,6 +924,7 @@ class BoardView(QWidget):
         if st is None:
             p.end()
             return
+        self._advance_camera()
         rect = self.board_rect()
         side = rect.width()
         dpr = self.devicePixelRatioF()
@@ -855,8 +966,7 @@ class BoardView(QWidget):
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["base"] += time.perf_counter() - t0
 
         exit_open = st.masks_collected >= st.mask_total
-        cam_x = self._cam_x if self._zoomed else 0
-        cam_y = self._cam_y if self._zoomed else 0
+        cam_x, cam_y = self._camera_view()
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
         p.drawPixmap(QPointF(bx, by), self._render_anim_cache(side, dpr, cs, cam_x, cam_y, t_tiles, exit_open))
@@ -1040,6 +1150,11 @@ class BoardView(QWidget):
             if icon in (PLAYER0, PLAYER1):
                 # Рисуем щит
                 idx = 0 if icon == PLAYER0 else 1
+                if (self._camera_pin_active() and self.state is not None
+                        and idx == self.state.cur):
+                    # The shield layer already draws the active shield pinned
+                    # to its screen cell during a zoom pan.
+                    return
                 p.save()
                 p.translate(cx + cs / 2.0, cy + cs / 2.0)
                 p.scale(cs / 24.0, cs / 24.0)

@@ -44,6 +44,14 @@ ANIMATIONS: dict[str, dict[str, Any]] = {
         ),
         "always_on": False,
     },
+    "board_camera": {
+        "title": "Переезд зума",
+        "description": (
+            "Плавное перемещение окна 8×8 за активным щитом на соседнюю клетку "
+            "вместо рывка."
+        ),
+        "always_on": False,
+    },
     "board_explosion": {
         "title": "Взрывы",
         "description": "Ударная волна, пламя и искры при взрыве бомбы.",

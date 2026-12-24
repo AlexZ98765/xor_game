@@ -19,6 +19,7 @@ from PySide6.QtTest import QSignalSpy, QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from tests.helpers import room  # noqa: E402
+from xorclone import animations  # noqa: E402
 from xorclone.app import MainWindow  # noqa: E402
 from xorclone.audio import SoundEngine  # noqa: E402
 from xorclone.maps import LEVEL_COUNT, Level, extract_levels  # noqa: E402
@@ -300,14 +301,23 @@ class TestGameplayScreen(UITestCase):
         self.assertTrue(self.save.settings["sound"])
         self.assertIn("вкл", g.btn_sound.text())
 
-    def test_disable_animations_keeps_state_and_skips_effects(self):
+    def test_disable_animations_keeps_state_and_skips_disabled_ones(self):
         win, g = self._game()
-        self.assertTrue(g.board.animations_enabled())
-        self.assertTrue(g.board._timer.isActive())
+        b = g.board
+        self.assertTrue(b.animations_enabled())
+        self.assertTrue(b._timer.isActive())
         self.save.set_animations(False)
         g._apply_animation_settings()
-        self.assertFalse(g.board.animations_enabled())
-        self.assertFalse(g.board._timer.isActive())
+        self.assertFalse(b.animations_enabled())
+        # The registry decides which animations survive the setting.
+        self.assertFalse(b._animation_on("board_tiles"))
+        self.assertEqual(b._animation_on("board_slide"),
+                         animations.ANIMATIONS["board_slide"]["always_on"])
+        self.assertEqual(b._animation_on("board_shield"),
+                         animations.ANIMATIONS["board_shield"]["always_on"])
+        self.assertEqual(b._animation_on("board_camera"),
+                         animations.ANIMATIONS["board_camera"]["always_on"])
+        self.assertEqual(b._timer.isActive(), b._ambient_clock_needed())
 
         # The move and mask pickup still happen exactly as usual.
         _key(g, Qt.Key.Key_Right)
@@ -315,9 +325,13 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.moves_used, 1)
         self.assertEqual(g.state.active_pos(), (5, 5))
         self.assertTrue(g.btn_undo.isEnabled())
-        self.assertEqual(g.board._effects, [])
-        self.assertFalse(g.board._timer.isActive())
-        self.assertFalse(g.board.grab().isNull())
+        if not animations.ANIMATIONS["board_slide"]["always_on"]:
+            self.assertFalse(any(e["kind"] == "slide" for e in b._effects))
+        if animations.ANIMATIONS["board_effects"]["always_on"]:
+            self.assertTrue(any(e["kind"] == "burst" for e in b._effects))
+        else:
+            self.assertFalse(any(e["kind"] == "burst" for e in b._effects))
+        self.assertFalse(b.grab().isNull())
 
         # Undo history and the board state are untouched by the mode.
         _key(g, Qt.Key.Key_Z)
@@ -326,18 +340,20 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.active_pos(), (4, 5))
         self.assertFalse(g.btn_undo.isEnabled())
 
-        # Long-slide sounds resolve immediately when there is no slide anim.
-        g._play_action_sounds([], [{"dist": 3}], True)
-        self.assertEqual(g._long_slides_pending, 0)
+        # Without slide animation long-slide sounds resolve immediately.
+        if not animations.ANIMATIONS["board_slide"]["always_on"]:
+            g._long_slides_pending = 0
+            g._play_action_sounds([], [{"dist": 3}], True)
+            self.assertEqual(g._long_slides_pending, 0)
 
-        # Turning animations back on resumes the clock and visual effects.
+        # Turning animations back on resumes all visual effects.
         self.save.set_animations(True)
         g._apply_animation_settings()
-        self.assertTrue(g.board._timer.isActive())
+        self.assertTrue(b._timer.isActive())
         _key(g, Qt.Key.Key_Right)
-        self.assertGreater(len(g.board._effects), 0)
+        self.assertGreater(len(b._effects), 0)
 
-    def test_disable_animations_shows_win_overlay_immediately(self):
+    def test_disable_animations_win_overlay_follows_policy(self):
         win, g = self._game()
         self.save.set_animations(False)
         g._apply_animation_settings()
@@ -346,9 +362,38 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.status, "won")
         self.assertEqual(g.state.moves_used, 2)
         self.assertTrue(self.save.is_completed(1))
+        if animations.ANIMATIONS["win_overlay_delay"]["always_on"]:
+            self.assertFalse(g.overlay.isVisible())
+            _pump(850)
         self.assertTrue(g.overlay.isVisible())
         self.assertEqual(g.overlay.mode, "win")
         self.assertIn("Ходов сделано: 2", g.overlay.body.text())
+
+    def test_zoom_camera_pan_follows_animation_policy(self):
+        win, g = self._game()
+        _key(g, Qt.Key.Key_X)  # zoom on: camera centres around B (4, 5)
+        self.assertTrue(g.board.zoomed())
+        self.assertEqual((g.board._cam_x, g.board._cam_y), (0, 1))
+        _key(g, Qt.Key.Key_Right)  # move to (5, 5): target camera (1, 1)
+        self.assertEqual((g.board._cam_x, g.board._cam_y), (1, 1))
+        if animations.enabled("board_camera", True):
+            self.assertIsNotNone(g.board._cam_anim)
+        _pump(400)
+        self.assertEqual((g.board._view_x, g.board._view_y), (1.0, 1.0))
+        self.assertIsNone(g.board._cam_anim)
+
+        # Disabling animations snaps the camera immediately on the next step.
+        self.save.set_animations(False)
+        g._apply_animation_settings()
+        _key(g, Qt.Key.Key_Up)  # B (5, 5) -> (5, 4), target camera (1, 0)
+        self.assertEqual(g.state.active_pos(), (5, 4))
+        if animations.enabled("board_camera", False):
+            self.assertIsNotNone(g.board._cam_anim)
+        else:
+            self.assertIsNone(g.board._cam_anim)
+            self.assertEqual((g.board._view_x, g.board._view_y), (1.0, 0.0))
+        _pump(400)
+        self.assertEqual((g.board._view_x, g.board._view_y), (1.0, 0.0))
 
     def test_win_flow_records_progress_and_advances(self):
         win, g = self._game()
@@ -486,7 +531,7 @@ class TestGameplayScreen(UITestCase):
 
 
 class TestAnimationSettingsAndMinimap(UITestCase):
-    def test_menu_backdrop_animation_toggle(self):
+    def test_menu_backdrop_follows_registry_policy(self):
         win = self.make_window(_micro_levels())
         _pump(60)
         self.assertTrue(win.menu._backdrop_anim_on)
@@ -494,18 +539,21 @@ class TestAnimationSettingsAndMinimap(UITestCase):
         self.save.set_animations(False)
         win.menu.refresh()
         _pump(40)
-        self.assertFalse(win.menu._backdrop_anim_on)
-        self.assertFalse(win.menu._timer.isActive())
+        expected = animations.ANIMATIONS["menu_backdrop"]["always_on"]
+        self.assertEqual(win.menu._backdrop_anim_on, expected)
+        self.assertEqual(win.menu._timer.isActive(), expected)
         self.assertFalse(win.menu.grab().isNull())
 
         # The preference also applies when entering the game afterwards.
         win._start_level(1)
         _pump(60)
         self.assertFalse(win.game.board.animations_enabled())
-        self.assertFalse(win.game.board._timer.isActive())
+        self.assertFalse(win.game.board._animation_on("board_tiles"))
+        self.assertEqual(win.game.board._animation_on("board_camera"),
+                         animations.ANIMATIONS["board_camera"]["always_on"])
         win._show_menu()
         _pump(40)
-        self.assertFalse(win.menu._timer.isActive())
+        self.assertEqual(win.menu._timer.isActive(), expected)
 
         self.save.set_animations(True)
         win.menu.refresh()

@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from tests.helpers import room  # noqa: E402
+from xorclone import animations  # noqa: E402
 from xorclone.board import BoardView  # noqa: E402
 from xorclone.engine import DOWN, RIGHT, GameState  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
@@ -170,7 +171,7 @@ class BoardResizeTestCase(unittest.TestCase):
         board.grab()
         self.assertEqual((board._base.width(), board._base.height()), self.expected_px(board))
 
-    def test_disabling_animations_clears_effects_without_touching_state(self):
+    def test_disabling_animations_keeps_always_on_effects_and_state(self):
         from xorclone.engine import FISH
 
         board = self.make_board(MICRO_ROWS)
@@ -188,27 +189,200 @@ class BoardResizeTestCase(unittest.TestCase):
         ended: list[bool] = []
         board.slide_ended.connect(lambda: ended.append(True))
 
+        slide_always = animations.ANIMATIONS["board_slide"]["always_on"]
+        effects_always = animations.ANIMATIONS["board_effects"]["always_on"]
         board.set_animations_enabled(False)
-        self.assertEqual(board._effects, [])
-        self.assertEqual(ended, [True])  # pending long-slide audio resolves
+        self.assertEqual(any(e["kind"] == "slide" for e in board._effects),
+                         slide_always)
+        self.assertEqual(any(e["kind"] == "burst" for e in board._effects),
+                         effects_always)
+        self.assertEqual(ended, [] if slide_always else [True])
         self.assertEqual(board.state.to_rows(), before_rows)
         self.assertEqual(board.state.moves_used, before_moves)
-        self.assertFalse(board._timer.isActive())
+        self.assertEqual(board._timer.isActive(),
+                         board._ambient_clock_needed() or bool(board._effects))
         board.grab()
 
-        # While disabled, events still report physical slides for sound logic
-        # but create no visual effects and do not restart the clock.
+        # While disabled, events still report physical slides for sound logic,
+        # but no disabled animation may create visual effects.
         slides = board.notify_events([
             ("move", FISH, 4, 5, 4, 7),
             ("collect", "mask", 5, 5),
         ])
         self.assertEqual(len(slides), 1)
-        self.assertEqual(board._effects, [])
-        self.assertFalse(board._timer.isActive())
+        self.assertEqual(any(e["kind"] == "slide" for e in board._effects),
+                         slide_always)
+        self.assertEqual(board.state.to_rows(), before_rows)
+        self.assertEqual(board.state.moves_used, before_moves)
 
-        # Re-enabling restores the ambient clock.
+        # Re-enabling restores the ambient clock and slide effects.
         board.set_animations_enabled(True)
         self.assertTrue(board._timer.isActive())
+        board.clear_effects()
+        board.notify_events([("move", FISH, 4, 5, 4, 7)])
+        self.assertTrue(any(e["kind"] == "slide" for e in board._effects))
+
+    def test_zoom_camera_pan_is_smooth(self):
+        board = self.make_board(MICRO_ROWS)
+        board.set_zoomed(True)
+        self.app.processEvents()
+        self.assertEqual((board._cam_x, board._cam_y), (0, 1))
+        self.assertEqual((board._view_x, board._view_y), (0.0, 1.0))
+        board.grab()
+        self.assertIsNone(board._cam_anim)
+
+        # One step right moves the 8x8 window to the next camera cell.
+        self.assertTrue(board.state.do_move(RIGHT))
+        with mock.patch("xorclone.board.time.monotonic", return_value=100.0):
+            board.notify_events(list(board.state.events))
+        self.assertEqual((board._cam_x, board._cam_y), (1, 1))
+        self.assertIsNotNone(board._cam_anim)
+        fx, fy, tx, ty, t0, dur = board._cam_anim
+        self.assertEqual((fx, fy, tx, ty), (0.0, 1.0, 1.0, 1.0))
+        self.assertEqual(t0, 100.0)
+        self.assertGreater(dur, 0.0)
+
+        # Midway the displayed camera is strictly between the two cells and
+        # the board still renders (a 9th partially visible cell is included).
+        with mock.patch("xorclone.board.time.monotonic",
+                        return_value=100.0 + dur * 0.5):
+            self.assertTrue(board._advance_camera())
+            self.assertGreater(board._view_x, 0.0)
+            self.assertLess(board._view_x, 1.0)
+            self.assertEqual(board._view_y, 1.0)
+            self.assertFalse(board.grab().isNull())
+            mid_x = board._base_key[-2][0]
+            self.assertGreater(mid_x, 0.0)
+            self.assertLess(mid_x, 1.0)
+
+        # At the end it lands exactly on the target cell.
+        with mock.patch("xorclone.board.time.monotonic",
+                        return_value=100.0 + dur + 0.01):
+            self.assertFalse(board._advance_camera())
+            self.assertEqual((board._view_x, board._view_y), (1.0, 1.0))
+            self.assertIsNone(board._cam_anim)
+            self.assertFalse(board.grab().isNull())
+
+    def test_zoom_camera_pins_active_shield_on_screen(self):
+        board = self.make_board(MICRO_ROWS)
+        board.set_zoomed(True)
+        self.app.processEvents()
+
+        def active_screen() -> tuple[float, float]:
+            vx, vy = board._camera_view()
+            st = board.state
+            vis = board._shield_visual_pos(st.cur, st.active_pos())
+            return round(vis[0] - vx, 4), round(vis[1] - vy, 4)
+
+        # Before the step: B at (4, 5), camera (0, 1) -> screen cell (4, 4).
+        self.assertFalse(board._camera_pin_active())
+        self.assertEqual(active_screen(), (4.0, 4.0))
+
+        self.assertTrue(board.state.do_move(RIGHT))
+        with mock.patch("xorclone.board.time.monotonic", return_value=100.0):
+            board.notify_events(list(board.state.events))
+        self.assertTrue(board._camera_pin_active())
+        self.assertEqual(board.state.active_pos(), (5, 5))
+        # The logical cell advanced, but on screen the shield stays at (4, 4).
+        self.assertEqual(active_screen(), (4.0, 4.0))
+        dur = board._cam_anim[5]
+
+        with mock.patch("xorclone.board.time.monotonic",
+                        return_value=100.0 + dur * 0.5):
+            board._advance_camera()
+            self.assertGreater(board._view_x, 0.0)
+            self.assertLess(board._view_x, 1.0)
+            self.assertEqual(active_screen(), (4.0, 4.0))
+            # Its drawing position (in board cells) moves with the camera.
+            vis = board._shield_visual_pos(0, board.state.active_pos())
+            self.assertGreater(vis[0], 4.0)
+            self.assertLess(vis[0], 5.0)
+            self.assertFalse(board.grab().isNull())
+
+        with mock.patch("xorclone.board.time.monotonic",
+                        return_value=100.0 + dur + 0.01):
+            board._advance_camera()
+            self.assertFalse(board._camera_pin_active())
+            self.assertEqual(active_screen(), (4.0, 4.0))
+            self.assertFalse(board.grab().isNull())
+
+        # At the map edge the camera target does not change, so there is no
+        # pan/pin: the shield moves on screen normally.
+        edge_board = self.make_board(
+            room((0, 0, 12, 12), {(0, 1): "B", (2, 2): "A"}))
+        edge_board.set_zoomed(True)
+        self.app.processEvents()
+        self.assertEqual((edge_board._cam_x, edge_board._cam_y), (0, 0))
+        self.assertTrue(edge_board.state.do_move(DOWN))
+        with mock.patch("xorclone.board.time.monotonic", return_value=100.0):
+            edge_board.notify_events(list(edge_board.state.events))
+        self.assertIsNone(edge_board._cam_anim)
+        self.assertFalse(edge_board._camera_pin_active())
+
+    def test_pinned_active_shield_replaces_its_slide_effect(self):
+        import xorclone.board as board_mod
+        from xorclone.engine import FISH
+
+        board = self.make_board(MICRO_ROWS)
+        board.set_zoomed(True)
+        self.app.processEvents()
+        self.assertTrue(board.state.do_move(RIGHT))
+        # Add a pushed-fish move so a shield slide effect exists as well.
+        events = list(board.state.events) + [("move", FISH, 4, 6, 4, 8)]
+        with mock.patch("xorclone.board.time.monotonic", return_value=100.0):
+            board.notify_events(events)
+        self.assertTrue(board._camera_pin_active())
+        self.assertTrue(any(e["kind"] == "slide"
+                            and e["icon"] in (14, 15)
+                            for e in board._effects))
+
+        calls: list[tuple[int, bool]] = []
+        draw_shield = board_mod.tiles.draw_shield
+
+        def spy(painter, idx, active=False, t=0.0):
+            calls.append((idx, bool(active)))
+            return draw_shield(painter, idx, active=active, t=t)
+
+        board._shield_cache = board._shield_cache_key = None
+        with mock.patch("xorclone.board.time.monotonic", return_value=100.02), \
+                mock.patch.object(board_mod.tiles, "draw_shield", side_effect=spy):
+            self.assertFalse(board.grab().isNull())
+        # Active B is drawn once by the pinned shield layer, not by the slide.
+        self.assertEqual(sum(1 for c in calls if c == (0, True)), 1)
+
+    def test_disabling_animations_finishes_zoom_pan_immediately(self):
+        board = self.make_board(MICRO_ROWS)
+        board.set_zoomed(True)
+        self.app.processEvents()
+        self.assertTrue(board.state.do_move(RIGHT))
+        with mock.patch("xorclone.board.time.monotonic", return_value=100.0):
+            board.notify_events(list(board.state.events))
+        anim = board._cam_anim
+        self.assertIsNotNone(anim)
+        dur = anim[5]
+        with mock.patch("xorclone.board.time.monotonic",
+                        return_value=100.0 + dur * 0.4):
+            board._advance_camera()
+        self.assertGreater(board._view_x, 0.0)
+        self.assertLess(board._view_x, 1.0)
+        rows_before = board.state.to_rows()
+        moves_before = board.state.moves_used
+
+        if not animations.ANIMATIONS["board_camera"]["always_on"]:
+            board.set_animations_enabled(False)
+            self.assertEqual((board._view_x, board._view_y), (1.0, 1.0))
+            self.assertIsNone(board._cam_anim)
+            self.assertEqual(board.state.to_rows(), rows_before)
+            self.assertEqual(board.state.moves_used, moves_before)
+            self.assertFalse(board.grab().isNull())
+
+            # Subsequent steps snap too, while keeping game state intact.
+            self.assertTrue(board.state.do_move(DOWN))
+            board.notify_events(list(board.state.events))
+            self.assertEqual((board._cam_x, board._cam_y), (1, 2))
+            self.assertEqual((board._view_x, board._view_y), (1.0, 2.0))
+            self.assertIsNone(board._cam_anim)
+            self.assertEqual(board.state.moves_used, moves_before + 1)
 
 
 if __name__ == "__main__":

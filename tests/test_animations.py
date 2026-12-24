@@ -14,6 +14,7 @@ class TestAnimationRegistry(unittest.TestCase):
         "board_tiles",
         "board_shield",
         "board_slide",
+        "board_camera",
         "board_explosion",
         "board_effects",
         "win_overlay_delay",
@@ -30,12 +31,20 @@ class TestAnimationRegistry(unittest.TestCase):
                 self.assertEqual(animations.enabled(name, False),
                                  spec["always_on"])
 
-    def test_always_on_true_is_not_disabled_by_setting(self):
-        with mock.patch.dict(animations.ANIMATIONS["win_overlay_delay"],
-                             {"always_on": True}):
-            self.assertTrue(animations.enabled("win_overlay_delay", False))
-        # Outside the patch the registry keeps its own value again.
-        self.assertFalse(animations.enabled("win_overlay_delay", False))
+    def test_always_on_flag_controls_the_disable_setting(self):
+        for name in animations.ANIMATIONS:
+            with self.subTest(name=name):
+                with mock.patch.dict(animations.ANIMATIONS[name],
+                                     {"always_on": True}):
+                    self.assertTrue(animations.enabled(name, False))
+                with mock.patch.dict(animations.ANIMATIONS[name],
+                                     {"always_on": False}):
+                    self.assertFalse(animations.enabled(name, False))
+                # With animations enabled the always_on value is irrelevant.
+                self.assertTrue(animations.enabled(name, True))
+                # The live registry follows its own flag when disabled.
+                self.assertEqual(animations.enabled(name, False),
+                                 animations.ANIMATIONS[name]["always_on"])
 
     def test_unknown_animation_raises(self):
         with self.assertRaises(KeyError):

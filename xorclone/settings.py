@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QLabel, QSlider, QGridLayout, QPushButton, QScrollArea,
 )
 
-from . import theme
+from . import animations, theme
 from .audio import VOLUMES, SoundEngine
 from .storage import SaveData
 
@@ -213,11 +213,16 @@ class SettingsDialog(QDialog):
         )
         layout.addWidget(self.chk_disable_animations)
 
+        disabled_titles = [
+            spec["title"].lower()
+            for spec in animations.ANIMATIONS.values()
+            if not spec.get("always_on")
+        ]
+        names = ", ".join(disabled_titles) if disabled_titles else "нет"
         hint = QLabel(
-            "Отключает необязательные анимации: движение фона меню, фоновую "
-            "анимацию тайлов и щита, скольжение объектов, взрывы и эффекты, "
-            "а также задержку окна победы. Игровое состояние, ходы и история "
-            "отмены не меняются. Анимации с флагом «всегда включено» остаются."
+            "Отключает только анимации с флагом «всегда включено» = false "
+            f"(сейчас: {names}). Анимации с флагом true продолжают работать. "
+            "Игровое состояние, ходы и история отмены не меняются."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {theme.MUTED}; font-size: 13px;")
