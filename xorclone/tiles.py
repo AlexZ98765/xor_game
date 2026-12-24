@@ -962,19 +962,19 @@ def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
     """Ёж: надувающаяся фиолетовая рыба-шар с колючками, которая летит вправо."""
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
     puff = 0.30 + 0.70 * pulse          # how inflated the fish currently is
-    _glow(p, 12.0, 12.2, 12.2, "#9b7bff", 0.24 + 0.10 * pulse)
+    _glow(p, 12.0, 12.2, 12.2, "#a98cff", 0.26 + 0.10 * pulse)
     cx, cy = 11.8, 12.2
     body_r = 5.2 + 0.9 * puff
 
     # fan tail on the left
     p.setPen(NO_PEN)
-    p.setBrush(QColor("#5a32c4"))
+    p.setBrush(QColor("#8a5cff"))
     p.drawPolygon(QPolygonF([
         QPointF(6.8, 12.2), QPointF(1.6, 8.6), QPointF(3.9, 12.2),
         QPointF(1.6, 15.8),
     ]))
     # small dorsal fin peeking behind the body
-    p.setBrush(_c("#b99aff", 0.95))
+    p.setBrush(_c("#cdb8ff", 0.95))
     p.drawPolygon(QPolygonF([
         QPointF(9.6, 7.0), QPointF(12.4, 4.6), QPointF(14.0, 7.4),
     ]))
@@ -986,7 +986,7 @@ def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
         half = 0.105
         r0 = body_r - 0.4
         r1 = body_r + 2.1 + 1.3 * puff + (0.55 if i % 2 == 0 else 0.0)
-        p.setBrush(QColor("#33206e" if i % 2 == 0 else "#7550e0"))
+        p.setBrush(QColor("#6b45e8" if i % 2 == 0 else "#a57dff"))
         p.drawPolygon(QPolygonF([
             QPointF(cx + r0 * math.cos(ang - half), cy + r0 * math.sin(ang - half)),
             QPointF(cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
@@ -1175,12 +1175,12 @@ def _draw_hydrogen_balloon(p: QPainter, t: float) -> None:
 
 
 def _draw_chemical_flask(p: QPainter, t: float) -> None:
-    """Петарда: чуть наклонённая колба с зелёной химической жидкостью."""
+    """Петарда: чуть наклонённая колба с ядовитой жёлто-зелёной жидкостью."""
     pulse = 0.5 + 0.5 * math.sin(t * 3.0)
-    _glow(p, 12.0, 12.0, 12.2, "#5de8a4", 0.26 + 0.08 * pulse)
+    _glow(p, 12.0, 12.0, 12.2, "#c8f23a", 0.24 + 0.08 * pulse)
     # vertical blast markers on the left margin
     p.setPen(NO_PEN)
-    p.setBrush(_c("#c8ffd9", 0.95))
+    p.setBrush(_c("#e8ff9a", 0.95))
     p.drawPolygon(QPolygonF([
         QPointF(1.5, 5.6), QPointF(0.35, 8.9), QPointF(2.65, 8.9),
     ]))
@@ -1214,21 +1214,21 @@ def _draw_chemical_flask(p: QPainter, t: float) -> None:
     p.setPen(_pen("#c8ffd9", 1.15, 0.88))
     p.drawPath(bulb)
 
-    # glowing green chemical liquid, clipped to the bulb
+    # glowing poisonous yellow-green liquid, clipped to the bulb
     p.save()
     p.setClipPath(bulb)
     liquid = QLinearGradient(0.0, 13.0, 0.0, 20.4)
-    liquid.setColorAt(0.0, QColor("#8af2c8"))
-    liquid.setColorAt(0.45, QColor("#2fbf8a"))
-    liquid.setColorAt(1.0, QColor("#0d5c46"))
+    liquid.setColorAt(0.0, QColor("#f2ff6a"))
+    liquid.setColorAt(0.42, QColor("#b8ea24"))
+    liquid.setColorAt(1.0, QColor("#4f8c0c"))
     p.setPen(NO_PEN)
     p.setBrush(QBrush(liquid))
     p.drawRect(QRectF(4.5, 13.5, 15.0, 8.0))
     # liquid surface
-    p.setBrush(_c("#d8ffe9", 0.65))
+    p.setBrush(_c("#fbffc4", 0.72))
     p.drawEllipse(QPointF(12.0, 13.5), 5.6, 0.75)
     # bubbles
-    p.setBrush(_c("#e8fff2", 0.75))
+    p.setBrush(_c("#ffffd6", 0.78))
     for bx, by, br in ((9.8, 16.2, 0.55), (12.3, 15.4, 0.45),
                        (14.2, 17.1, 0.6), (11.2, 18.4, 0.4)):
         p.drawEllipse(QPointF(bx, by), br, br)
