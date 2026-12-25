@@ -598,7 +598,7 @@ class LevelSelectPage(QWidget):
         title.setStyleSheet(
             f"color: {theme.TEXT}; font-size: 27px; font-weight: 800; letter-spacing: 0.2px;"
         )
-        self.lbl_sub = QLabel("15 карт из XOR.png  ·  прогресс и рекорды сохраняются автоматически")
+        self.lbl_sub = QLabel("15 карт из оригинальной игры XOR  ·  прогресс и рекорды сохраняются автоматически")
         self.lbl_sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 13px; font-weight: 500;")
         tcol.addWidget(title)
         tcol.addWidget(self.lbl_sub)
@@ -650,7 +650,7 @@ class LevelSelectPage(QWidget):
             )
         else:
             self.lbl_sub.setText(
-                "15 карт из XOR.png  ·  прогресс и рекорды сохраняются автоматически"
+                "15 карт из оригинальной игры XOR  ·  прогресс и рекорды сохраняются автоматически"
             )
         self.refresh()
 
