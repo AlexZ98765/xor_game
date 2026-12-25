@@ -82,6 +82,13 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Navigation
     # ------------------------------------------------------------------
+    def closeEvent(self, event):
+        # Editor undo/redo history is session-only and never survives closing
+        # the application (nor is it written into the encrypted save file).
+        self.editor.clear_undo_history()
+        self.game._stop_autorepeat()
+        super().closeEvent(event)
+
     def _show_menu(self) -> None:
         self.menu.refresh()
         self.stack.setCurrentWidget(self.menu)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -11,11 +13,55 @@ from pathlib import Path
 from .maps import LEVEL_COUNT, is_unlocked
 
 SAVE_VERSION = 1
+SAVE_FILENAME = "save.bin"
+LEGACY_SAVE_FILENAME = "save.json"
 
-def default_data_dir() -> Path:
-    override = os.environ.get("XORCLONE_DATA_DIR")
-    if override:
-        return Path(override)
+# Encrypted save-file format: magic | nonce(16) | ciphertext | MAC(32).
+# Encryption is a SHA-256 HMAC counter-mode keystream XOR plus an HMAC-SHA256
+# integrity tag; no external crypto packages are required.
+SAVE_MAGIC = b"XORSAVE1"
+_SAVE_SECRET = b"XOR-CLONE::save-file::v1::7f9a3c2e1b6d4088"
+_SAVE_KEY = hashlib.sha256(_SAVE_SECRET + b":enc").digest()
+_SAVE_MAC_KEY = hashlib.sha256(_SAVE_SECRET + b":mac").digest()
+
+
+def _save_keystream(nonce: bytes, length: int) -> bytes:
+    out = bytearray()
+    counter = 0
+    while len(out) < length:
+        out.extend(hmac.new(_SAVE_KEY, nonce + counter.to_bytes(8, "little"),
+                            hashlib.sha256).digest())
+        counter += 1
+    return bytes(out[:length])
+
+
+def encrypt_save_bytes(plain: bytes) -> bytes:
+    nonce = os.urandom(16)
+    stream = _save_keystream(nonce, len(plain))
+    cipher = bytes(b ^ k for b, k in zip(plain, stream))
+    mac = hmac.new(_SAVE_MAC_KEY, SAVE_MAGIC + nonce + cipher,
+                   hashlib.sha256).digest()
+    return SAVE_MAGIC + nonce + cipher + mac
+
+
+def decrypt_save_bytes(blob: bytes) -> bytes:
+    if not blob.startswith(SAVE_MAGIC):
+        raise ValueError("not an encrypted XOR save")
+    payload = blob[len(SAVE_MAGIC):]
+    if len(payload) < 16 + 32:
+        raise ValueError("truncated encrypted save")
+    nonce = payload[:16]
+    cipher = payload[16:-32]
+    tag = payload[-32:]
+    expected = hmac.new(_SAVE_MAC_KEY, SAVE_MAGIC + nonce + cipher,
+                        hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, expected):
+        raise ValueError("bad save MAC")
+    stream = _save_keystream(nonce, len(cipher))
+    return bytes(b ^ k for b, k in zip(cipher, stream))
+
+
+def _platform_data_dir() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
     elif sys.platform == "darwin":
@@ -24,12 +70,37 @@ def default_data_dir() -> Path:
         base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
     return base / "XORClone"
 
+
+def default_cache_dir() -> Path:
+    """Legacy app-data directory for generated cache files (sounds, etc.)."""
+    override = os.environ.get("XORCLONE_DATA_DIR")
+    if override:
+        return Path(override)
+    return _platform_data_dir()
+
+
+def default_data_dir() -> Path:
+    override = os.environ.get("XORCLONE_DATA_DIR")
+    if override:
+        return Path(override)
+    if getattr(sys, "frozen", False):
+        # Packaged EXE: keep the encrypted save next to xor.exe.
+        return Path(sys.executable).resolve().parent
+    return _platform_data_dir()
+
 def default_save_path() -> Path:
-    return default_data_dir() / "save.json"
+    return default_data_dir() / SAVE_FILENAME
 
 class SaveData:
     def __init__(self, path: str | os.PathLike | None = None):
-        self.path = Path(path) if path is not None else default_save_path()
+        explicit = path is not None
+        self.path = Path(path) if explicit else default_save_path()
+        self._legacy_paths: list[Path] = []
+        if not explicit:
+            candidates = [self.path.parent / LEGACY_SAVE_FILENAME]
+            if getattr(sys, "frozen", False):
+                candidates.append(_platform_data_dir() / LEGACY_SAVE_FILENAME)
+            self._legacy_paths = candidates
         self.completed: dict[int, dict[str, int]] = {}
         self.settings: dict[str, any] = {"sound": True, "volumes": {}, "animations": True}
         self.load_error = False
@@ -39,10 +110,23 @@ class SaveData:
         self.completed = {}
         self.settings = {"sound": True, "volumes": {}, "animations": True}
         self.load_error = False
-        if not self.path.is_file():
+        source = None
+        if self.path.is_file():
+            source = self.path
+        else:
+            for legacy in self._legacy_paths:
+                if legacy.is_file():
+                    source = legacy
+                    break
+        if source is None:
             return
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            raw_bytes = source.read_bytes()
+            if raw_bytes.startswith(SAVE_MAGIC):
+                raw_bytes = decrypt_save_bytes(raw_bytes)
+            # Non-magic files are legacy plain-JSON saves; they are still
+            # readable once and get encrypted on the next save.
+            raw = json.loads(raw_bytes.decode("utf-8"))
             if not isinstance(raw, dict):
                 raise ValueError("save root is not an object")
             for key, entry in dict(raw.get("completed") or {}).items():
@@ -57,6 +141,14 @@ class SaveData:
             self.settings["sound"] = bool(settings.get("sound", True))
             self.settings["volumes"] = dict(settings.get("volumes", {}))
             self.settings["animations"] = bool(settings.get("animations", True))
+            if source != self.path:
+                # Old save.json / legacy location: write the encrypted
+                # save.bin in the current location and drop the old file.
+                if self.save():
+                    try:
+                        source.unlink()
+                    except OSError:
+                        pass
         except Exception:
             self.completed = {}
             self.settings = {"sound": True, "volumes": {}, "animations": True}
@@ -77,10 +169,13 @@ class SaveData:
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(prefix=".save-", suffix=".json", dir=str(self.path.parent))
+            blob = encrypt_save_bytes(
+                json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+            )
+            fd, tmp_name = tempfile.mkstemp(prefix=".save-", suffix=".tmp", dir=str(self.path.parent))
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump(payload, fh, ensure_ascii=False, indent=2)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(blob)
                 os.replace(tmp_name, self.path)
             except Exception:
                 try:

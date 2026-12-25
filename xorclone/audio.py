@@ -13,7 +13,7 @@ import numpy as np
 
 from PySide6.QtCore import QIODevice
 
-from .storage import default_data_dir
+from .storage import default_cache_dir
 
 SR = 44100
 CACHE_TAG = "v3"
@@ -272,7 +272,7 @@ def _write_wav(path: Path, samples: np.ndarray) -> None:
     tmp.replace(path)
 
 def ensure_sounds(directory: str | Path | None = None) -> dict[str, Path]:
-    out_dir = Path(directory) if directory is not None else default_data_dir() / "sounds"
+    out_dir = Path(directory) if directory is not None else default_cache_dir() / "sounds"
     out_dir.mkdir(parents=True, exist_ok=True)
     out: dict[str, Path] = {}
     for name, fn in GENERATORS.items():

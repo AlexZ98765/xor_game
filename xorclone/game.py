@@ -45,6 +45,8 @@ from .engine import (
     STATUS_WON,
     UP,
     V_BOMB,
+    W,
+    H,
     GameState,
 )
 from .maps import FINAL_WORD, LEVEL_COUNT, Level
@@ -350,14 +352,34 @@ class ShieldCard(QWidget):
         p.end()
 
 class RadarCard(QWidget):
+    minimap_clicked = Signal(float, float)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(164)
         self.state: GameState | None = None
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def set_state(self, state: GameState | None) -> None:
         self.state = state
         self.update()
+
+    def _mini_rect(self) -> QRectF:
+        mini = 128.0
+        return QRectF(self.width() - 16.0 - mini, 16.0, mini, mini)
+
+    def mousePressEvent(self, event):
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self.state is not None):
+            rect = self._mini_rect()
+            pos = QPointF(event.position())
+            if rect.contains(pos):
+                gx = (pos.x() - rect.x()) / rect.width() * W
+                gy = (pos.y() - rect.y()) / rect.height() * H
+                self.minimap_clicked.emit(gx, gy)
+                event.accept()
+                return
+        super().mousePressEvent(event)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -365,8 +387,8 @@ class RadarCard(QWidget):
         _paint_card(p, w, h)
         st = self.state
         if st is not None:
-            mini = 128.0
-            mini_rect = QRectF(w - 16.0 - mini, 16.0, mini, mini)
+            mini_rect = self._mini_rect()
+            mini = mini_rect.width()
             paint_minimap(p, mini_rect, st)
             left_x = 16.0
             left_w = w - 32.0 - mini - 14.0
@@ -613,6 +635,7 @@ class GamePage(QWidget):
         self.shield_card = ShieldCard()
         self.shield_card.swap_requested.connect(self._try_swap)
         self.radar_card = RadarCard()
+        self.radar_card.minimap_clicked.connect(self._on_minimap_clicked)
         self.moves_card = MovesCard()
         side.addWidget(self.shield_card)
         side.addWidget(self.radar_card)
@@ -680,6 +703,7 @@ class GamePage(QWidget):
         self._sync_zoom_button()
 
         self._held_keys: list[int] = []
+        self._swallowed_key: int | None = None
         self._hold_dir: int | None = None
         self._hold_timer = QTimer(self)
         self._hold_timer.setSingleShot(True)
@@ -829,6 +853,10 @@ class GamePage(QWidget):
         prefix = "КАРТА" if qs[1] else "УР."
         self.lbl_save.setText(f"● СОХРАНЕНО · {prefix} {lvl_num:02d} · F9")
         self.lbl_save.setVisible(True)
+
+    def _on_minimap_clicked(self, gx: float, gy: float) -> None:
+        if self.board.zoomed():
+            self.board.pan_to_map_cell(int(gx), int(gy))
 
     def _try_move(self, direction: int) -> bool:
         st = self.state
@@ -991,7 +1019,8 @@ class GamePage(QWidget):
         if st is None or lvl is None or st.status != STATUS_PLAYING:
             self.audio.play("blocked")
             return
-        self._quicksave = (lvl, self.custom, st.clone(), self.from_editor)
+        self._quicksave = (lvl, self.custom, st.clone(), self.from_editor,
+                            self.board.fog_snapshot())
         self.audio.play("click")
         self._sync_save_badge()
 
@@ -1002,7 +1031,8 @@ class GamePage(QWidget):
         if self._quicksave is None:
             self.audio.play("blocked")
             return
-        saved_level, saved_custom, saved_state, saved_from_editor = self._quicksave
+        (saved_level, saved_custom, saved_state, saved_from_editor,
+         saved_fog) = self._quicksave
         if self.level is not saved_level or self.custom != saved_custom:
             if saved_level not in self.levels:
                 self.levels = list(self.levels)
@@ -1020,6 +1050,8 @@ class GamePage(QWidget):
         self.overlay.hide()
         self.state = saved_state.clone()
         self.board.set_state(self.state, reset=True)
+        self.board.restore_fog_snapshot(saved_fog)
+        self.board.refresh()
         self.audio.play("click")
         self.update_hud()
         self._sync_save_badge()
@@ -1037,8 +1069,13 @@ class GamePage(QWidget):
         self._overlay_token += 1
         token = self._overlay_token
         state_ref = st
-        if self._animation_on("win_overlay_delay"):
-            QTimer.singleShot(700, lambda: self._show_win_overlay(token, state_ref))
+        delay_ms = 700 if self._animation_on("win_overlay_delay") else 0
+        if self.board._effect_animation_on("burst"):
+            # Always let the shield enter the exit door before the window.
+            delay_ms = max(delay_ms,
+                           int(self.board.EXIT_ENTRY_DUR * 1000) + 60)
+        if delay_ms > 0:
+            QTimer.singleShot(delay_ms, lambda: self._show_win_overlay(token, state_ref))
         else:
             self._show_win_overlay(token, state_ref)
 
@@ -1136,6 +1173,7 @@ class GamePage(QWidget):
         self._overlay_token += 1
         self.overlay.hide()
         st.undo()
+        self.board.pop_fog_undo()
         self.board.clear_effects()
         self.board.refresh()
         self.audio.play("undo")
@@ -1274,6 +1312,20 @@ class GamePage(QWidget):
             super().keyPressEvent(event)
             return
         key = event.key()
+        if self._swallowed_key is not None:
+            if key == self._swallowed_key:
+                event.accept()
+                return
+            self._swallowed_key = None
+        if self.board.zoomed() and self.board.manual_camera():
+            # After navigating the zoom via minimap clicks, the first key only
+            # returns the camera to the active shield and does nothing else
+            # (including its auto-repeats until released).
+            self.board.recenter_on_active()
+            self._sync_zoom_button()
+            self._swallowed_key = key
+            event.accept()
+            return
         if self.overlay.isVisible():
             if key == Qt.Key.Key_Escape:
                 self._escape()
@@ -1337,6 +1389,10 @@ class GamePage(QWidget):
             event.accept()
             return
         key = event.key()
+        if self._swallowed_key is not None and key == self._swallowed_key:
+            self._swallowed_key = None
+            event.accept()
+            return
         if key in self.KEY_DIRS:
             if key not in self._held_keys:
                 event.accept()

@@ -795,7 +795,7 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertEqual(len(destroys), 3)
         self.assertEqual(st.active_pos(), (4, 4))
 
-    def test_little_sun_lifts_fog_forever(self):
+    def test_little_sun_and_undo_lifts_and_restores_fog(self):
         st = GameState(room((1, 1, 15, 15), {
             (4, 5): "B", (5, 5): "*", (2, 12): "A",
         }))
@@ -809,11 +809,12 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertIn(("collect", "sun", 5, 5), st.events)
         self.assertEqual(st.moves_used, 1)
 
-        # A clone keeps the sunlight, and undo cannot switch it off again.
+        # A clone keeps the sunlight, while undo returns the sun tile and
+        # switches the sunlight off again (the board restores its fog too).
         cp = st.clone()
         self.assertTrue(cp.sun_found)
         self.assertTrue(st.undo())
-        self.assertTrue(st.sun_found)
+        self.assertFalse(st.sun_found)
         self.assertEqual(char_at(st, 5, 5), "*")
         self.assertEqual(st.active_pos(), (4, 5))
         self.assertEqual(st.moves_used, 0)

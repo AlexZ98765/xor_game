@@ -206,9 +206,18 @@ def extract_levels(image_path: str | Path = DEFAULT_IMAGE) -> list[Level]:
     return levels
 
 
+def next_available_level(completed: Iterable[int]) -> int | None:
+    """First level that has not been completed yet (the only next open one)."""
+    done = set(completed)
+    for number in range(1, LEVEL_COUNT + 1):
+        if number not in done:
+            return number
+    return None
+
+
 def is_unlocked(level_number: int, completed: Iterable[int]) -> bool:
-    """Original unlock rule: 11/13/15 need 10/12/14, everything else is open."""
-    req = UNLOCK_RULES.get(level_number)
-    if req is None:
+    """Completed levels stay open; of the rest only the next one is available."""
+    done = set(completed)
+    if level_number in done:
         return True
-    return req in set(completed)
+    return level_number == next_available_level(done)

@@ -181,23 +181,29 @@ class TestLettersAndUnlockRules(unittest.TestCase):
         self.assertEqual(sorted(revealed), sorted(FINAL_WORD))
         self.assertEqual(FINAL_WORD, "DECEITFUL")
 
-    def test_levels_one_to_ten_are_always_open(self):
-        for n in range(1, 11):
-            self.assertTrue(is_unlocked(n, ()))
-            self.assertNotIn(n, UNLOCK_RULES)
-
-    def test_gated_levels(self):
-        self.assertEqual(UNLOCK_RULES, {11: 10, 13: 12, 15: 14})
-        self.assertFalse(is_unlocked(11, range(1, 10)))
-        self.assertTrue(is_unlocked(11, (10,)))
-        self.assertFalse(is_unlocked(13, (10, 11)))
-        self.assertTrue(is_unlocked(13, (12,)))
-        self.assertFalse(is_unlocked(15, (12, 13)))
-        self.assertTrue(is_unlocked(15, (14,)))
+    def test_only_next_uncompleted_level_is_open(self):
+        # Nothing completed: only level 1 is available, all others are locked.
+        self.assertTrue(is_unlocked(1, ()))
+        for n in range(2, 16):
+            self.assertFalse(is_unlocked(n, ()))
+        # Completed levels stay open; among the rest only the next one opens.
+        done = set()
+        for n in range(1, 16):
+            self.assertTrue(is_unlocked(n, done))
+            if n < 15:
+                self.assertFalse(is_unlocked(n + 1, done))
+            done.add(n)
+        for n in range(1, 16):
+            self.assertTrue(is_unlocked(n, done))  # all completed: all open
+        # Out-of-order saves: completed levels remain open, the first missing
+        # level is the only extra open one.
+        self.assertTrue(is_unlocked(1, (2,)))
+        self.assertTrue(is_unlocked(2, (2,)))
+        self.assertFalse(is_unlocked(3, (2,)))
 
     def test_unlock_accepts_any_iterable(self):
-        self.assertTrue(is_unlocked(11, iter([10])))
-        self.assertFalse(is_unlocked(11, iter([])))
+        self.assertTrue(is_unlocked(2, iter([1])))
+        self.assertFalse(is_unlocked(2, iter([])))
 
     def test_constants(self):
         self.assertEqual(maps.GRID, 32)

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from tests.helpers import room  # noqa: E402
 from xorclone import animations  # noqa: E402
 from xorclone.board import BoardView  # noqa: E402
-from xorclone.engine import DOWN, RIGHT, GameState  # noqa: E402
+from xorclone.engine import DOWN, LEFT, RIGHT, UP, GameState  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
 
 MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 7): "A"})
@@ -196,7 +196,7 @@ class BoardResizeTestCase(unittest.TestCase):
         board.refresh()
         self.assertFalse(board.grab().isNull())
 
-    def test_little_sun_removes_all_fog_permanently(self):
+    def test_little_sun_and_undo_remove_and_restore_fog(self):
         rows = room((1, 1, 30, 30), {
             (4, 5): "B", (5, 5): "*", (28, 28): "A", (27, 27): "G",
         })
@@ -216,11 +216,16 @@ class BoardResizeTestCase(unittest.TestCase):
                             for e in board._effects))
         self.assertFalse(board.grab().isNull())
 
-        # Undo restores the tile, but the sunlight stays (fog never returns).
+        # Undo returns both the sun tile and the veil of darkness (refresh
+        # aligns the fog history with the engine undo stack automatically).
         self.assertTrue(board.state.undo())
-        self.assertTrue(board.state.sun_found)
+        self.assertFalse(board.state.sun_found)
+        board.clear_effects()
         board.refresh()
-        self.assertTrue(all(board._fog.revealed_bytes()))
+        self.assertEqual(board.state.to_rows()[5][5], "*")
+        self.assertEqual(board._fog.revealed_bytes(), before)
+        self.assertNotEqual(board._render_fog(board.board_rect().width(),
+                                             board.devicePixelRatioF()), (None, None))
         self.assertFalse(board.grab().isNull())
 
     def test_idol_wall_effect_appears_only_after_impact(self):
@@ -453,6 +458,95 @@ class BoardResizeTestCase(unittest.TestCase):
             edge_board.notify_events(list(edge_board.state.events))
         self.assertIsNone(edge_board._cam_anim)
         self.assertFalse(edge_board._camera_pin_active())
+
+    def test_zoom_camera_leads_three_cells_towards_movement(self):
+        rows = room((1, 1, 30, 30), {
+            (15, 15): "B", (28, 28): "A", (2, 29): "G",
+        })
+        board = self.make_board(rows)
+        board.set_zoomed(True)
+        self.app.processEvents()
+        st = board.state
+        # Default (no movement yet): centred at cell index 4 in both axes.
+        self.assertEqual((board._cam_x, board._cam_y), (11, 11))
+        self.assertEqual(st.active_pos()[0] - board._cam_x, 4)
+        self.assertEqual(st.active_pos()[1] - board._cam_y, 4)
+
+        # Moving left puts the shield 3 cells from the left edge; the camera
+        # stays put for the first step, then leads the next one.
+        self.assertTrue(st.do_move(LEFT))
+        board.notify_events(list(st.events))
+        self.assertEqual(st.active_pos(), (14, 15))
+        self.assertEqual(st.active_pos()[0] - board._cam_x, 3)
+        self.assertTrue(st.do_move(LEFT))
+        board.notify_events(list(st.events))
+        self.assertEqual(st.active_pos(), (13, 15))
+        self.assertEqual((board._cam_x, board._cam_y), (10, 11))
+        self.assertEqual(st.active_pos()[0] - board._cam_x, 3)
+
+        # Moving right keeps 3 cells between the shield and the right edge.
+        self.assertTrue(st.do_move(RIGHT))
+        self.assertTrue(st.do_move(RIGHT))
+        board.notify_events(list(st.events))
+        self.assertEqual(st.active_pos(), (15, 15))
+        self.assertEqual((board._cam_x, board._cam_y), (11, 11))
+        self.assertEqual(board._cam_x + board.ZOOM_CELLS - 1
+                         - st.active_pos()[0], 3)
+
+        # Moving up: 3 cells from the top edge, then camera follows.
+        self.assertTrue(st.do_move(UP))
+        board.notify_events(list(st.events))
+        self.assertEqual(st.active_pos(), (15, 14))
+        self.assertEqual(st.active_pos()[1] - board._cam_y, 3)
+        self.assertTrue(st.do_move(UP))
+        board.notify_events(list(st.events))
+        self.assertEqual(st.active_pos(), (15, 13))
+        self.assertEqual((board._cam_x, board._cam_y), (11, 10))
+        self.assertEqual(st.active_pos()[1] - board._cam_y, 3)
+
+        # Moving down: 3 cells from the bottom edge.
+        self.assertTrue(st.do_move(DOWN))
+        self.assertTrue(st.do_move(DOWN))
+        board.notify_events(list(st.events))
+        self.assertEqual(st.active_pos(), (15, 15))
+        self.assertEqual((board._cam_x, board._cam_y), (11, 11))
+        self.assertEqual(board._cam_y + board.ZOOM_CELLS - 1
+                         - st.active_pos()[1], 3)
+
+    def test_zoom_waits_for_death_animation_before_focusing_second_shield(self):
+        rows = room((1, 1, 30, 30), {
+            (6, 5): "B", (7, 5): "z", (20, 20): "A", (2, 29): "G",
+        })
+        board = self.make_board(rows)
+        board._time = 0.0
+        board.set_zoomed(True)
+        self.app.processEvents()
+        st = board.state
+        old_cam = (board._cam_x, board._cam_y)
+        self.assertEqual(old_cam, (2, 1))
+        self.assertTrue(st.do_move(RIGHT))  # B steps into the black hole
+        self.assertEqual(st.alive, [False, True])
+        self.assertEqual(st.cur, 1)
+        self.assertEqual(st.active_pos(), (20, 20))
+        board.notify_events(list(st.events))
+        new_target = board._target_for_pos(20, 20)
+        self.assertNotEqual(new_target, old_cam)
+        # Camera stays on the destruction while the death animation plays.
+        self.assertIsNotNone(board._death_cam_hold)
+        self.assertEqual((board._cam_x, board._cam_y), old_cam)
+        self.assertIsNone(board._cam_anim)
+        board.grab()
+        self.assertEqual((board._cam_x, board._cam_y), old_cam)
+
+        # Once the death effect has finished, the camera moves to the survivor.
+        self.assertIsNotNone(board._death_cam_hold)
+        board._time = board._death_cam_hold[2] + 0.01
+        with mock.patch("xorclone.board.time.monotonic", return_value=100.0):
+            board._last_wall = 100.0
+            board._tick()
+        self.assertIsNone(board._death_cam_hold)
+        self.assertEqual((board._cam_x, board._cam_y), new_target)
+        self.assertFalse(board.grab().isNull())
 
     def test_pinned_active_shield_replaces_its_slide_effect(self):
         import xorclone.board as board_mod

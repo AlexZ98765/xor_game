@@ -1506,13 +1506,16 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertFalse(win.levels_page.custom)
         self.assertEqual(len(win.levels_page.cards), 15)
         self.assertIn("15 карт", win.levels_page.lbl_sub.text())
+        # locked levels cannot be started; only the next level (1) is open
         win.levels_page._on_card(4)
+        self.assertIs(win.stack.currentWidget(), win.levels_page)
+        win.levels_page._on_card(1)
         _pump(80)
         self.assertIs(win.stack.currentWidget(), g)
         self.assertFalse(win.custom_mode)
         self.assertFalse(g.custom)
-        self.assertEqual(g.level.number, 4)
-        self.assertIn("Уровень 04", g.lbl_title.text())
+        self.assertEqual(g.level.number, 1)
+        self.assertIn("Уровень 01", g.lbl_title.text())
         self.assertIn("Буква уровня", g.lbl_sub.text())
 
         # menu Play also switches back to built-in mode
@@ -1581,6 +1584,32 @@ class TestMainWindowCustomFlow(QtCase):
         _pump(30)
         self.assertNotIn("Вернуться в редактор", _buttons(win2.game.overlay))
         win2.game._dismiss_overlay()
+
+    def test_editor_undo_history_does_not_survive_app_close(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        ed = win.editor
+        self.assertTrue(ed.board.apply_cell(12, 12, "i"))
+        _pump(30)
+        self.assertTrue(ed._undo_stack)
+        self.assertTrue(ed.btn_undo.isEnabled())
+
+        win.close()
+        _pump(40)
+        self.assertEqual(ed._undo_stack, [])
+        self.assertEqual(ed._redo_stack, [])
+        self.assertIsNone(ed._edit_snapshot)
+        self.assertFalse(ed.btn_undo.isEnabled())
+        self.assertFalse(ed.btn_redo.isEnabled())
+
+        # A fresh application window starts without any old undo history.
+        again = self.make_window(self._micro_builtin())
+        again.menu.btn_editor.click()
+        _pump(40)
+        self.assertEqual(again.editor._undo_stack, [])
+        self.assertEqual(again.editor._redo_stack, [])
+        self.assertFalse(again.editor.btn_undo.isEnabled())
 
     def test_startup_with_custom_pack_skips_menu(self):
         win = self.make_window(self._micro_builtin(), custom_levels=_custom_pack(), custom_index=1)

@@ -66,6 +66,8 @@ class BoardView(QWidget):
     ZOOM_PAN_PER_CELL = 0.16
     ZOOM_PAN_MAX = 0.28
     ANIM_CACHE_INTERVAL = 0.3
+    DEATH_CAM_HOLD = 0.65
+    EXIT_ENTRY_DUR = 0.42
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -100,12 +102,15 @@ class BoardView(QWidget):
         self._time = 0.0
         self._last_wall = time.monotonic()
         self._seed = 1
+        self._win_exit_active = False
+        self._win_exit_player: int | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(16)  # 60 FPS
         self._timer.timeout.connect(self._tick)
         self._animating_cells: set[tuple[int, int]] = set()
 
         self._fog = FogOfWar()
+        self._fog_history: list[bytes] = []
         self._fog_main_pixmap: QPixmap | None = None
         self._fog_main_key = None
         self._fog_stars_pixmap: QPixmap | None = None
@@ -114,6 +119,13 @@ class BoardView(QWidget):
         self._zoomed = False
         self._cam_x = 0
         self._cam_y = 0
+        # Last movement direction of each shield (for zoom look-ahead):
+        # +1 = right/down, -1 = left/up.  Default is centred (4, 4).
+        self._player_leads: list[list[int]] = [[1, 1], [1, 1]]
+        self._manual_camera = False
+        self._manual_cam_target: tuple[int, int] | None = None
+        self._death_cam_hold: tuple[int, int, float] | None = None
+        self._last_cur = 0
         # Плавный переезд окна 8×8: целевые координаты — _cam_x/_cam_y,
         # отображаемые дробные — _view_x/_view_y, текущий переезд — _cam_anim.
         self._view_x = 0.0
@@ -243,6 +255,8 @@ class BoardView(QWidget):
         )
         self._effects = [e for e in self._effects
                          if self._effect_animation_on(e["kind"])]
+        if not self._effect_animation_on("burst"):
+            self._death_cam_hold = None
         self._rebuild_animating_cells()
         if removed_slides:
             self._base = None
@@ -267,6 +281,11 @@ class BoardView(QWidget):
         on = bool(on)
         if on == self._zoomed: return
         self._zoomed = on
+        self._manual_camera = False
+        self._manual_cam_target = None
+        self._death_cam_hold = None
+        if on and self.state is not None:
+            self._player_leads = [[1, 1], [1, 1]]
         self._invalidate()
         self._fog_main_pixmap = self._fog_main_key = None
         self._fog_stars_pixmap = self._fog_stars_key = None
@@ -275,11 +294,39 @@ class BoardView(QWidget):
         self._sync_timer()
         self.update()
 
+    def manual_camera(self) -> bool:
+        return self._manual_camera
+
+    def _target_for_pos(self, px: int, py: int) -> tuple[int, int]:
+        win = self.ZOOM_CELLS
+        lead_x, lead_y = 1, 1
+        if self.state is not None:
+            lead_x, lead_y = self._player_leads[self.state.cur]
+        # Lead the camera in the direction the active shield is moving:
+        # 3 cells from the edge it moves towards, 4 cells from the other one.
+        off_x = win // 2 - 1 if lead_x < 0 else win // 2
+        off_y = win // 2 - 1 if lead_y < 0 else win // 2
+        cx = max(0, min(W - win, px - off_x))
+        cy = max(0, min(H - win, py - off_y))
+        m = self.ZOOM_MARGIN
+        if px - cx < m: cx = max(0, px - m)
+        if px - cx > win - 1 - m: cx = min(W - win, px - (win - 1 - m))
+        if py - cy < m: cy = max(0, py - m)
+        if py - cy > win - 1 - m: cy = min(H - win, py - (win - 1 - m))
+        return max(0, min(W - win, cx)), max(0, min(H - win, cy))
+
     def _camera_target(self) -> tuple[int, int]:
         """Integer camera cell that should be at the top-left of the 8x8 view."""
         st = self.state
         if st is None or not self._zoomed:
             return 0, 0
+        if self._manual_camera and self._manual_cam_target is not None:
+            return self._manual_cam_target
+        if self._death_cam_hold is not None:
+            hx, hy, until = self._death_cam_hold
+            if self._time < until:
+                return hx, hy
+            self._death_cam_hold = None
         pos = st.player_pos(st.cur)
         if pos is None:
             for p in (0, 1):
@@ -288,15 +335,32 @@ class BoardView(QWidget):
                     if pos is not None: break
         if pos is None:
             return 0, 0
-        px, py = pos
-        win, m = self.ZOOM_CELLS, self.ZOOM_MARGIN
-        cx = max(0, min(W - win, px - win // 2))
-        cy = max(0, min(H - win, py - win // 2))
-        if px - cx < m: cx = max(0, px - m)
-        if px - cx > win - 1 - m: cx = min(W - win, px - (win - 1 - m))
-        if py - cy < m: cy = max(0, py - m)
-        if py - cy > win - 1 - m: cy = min(H - win, py - (win - 1 - m))
-        return max(0, min(W - win, cx)), max(0, min(H - win, cy))
+        return self._target_for_pos(pos[0], pos[1])
+
+    def pan_to_map_cell(self, gx: int, gy: int) -> bool:
+        """Move the zoomed viewport to a cell clicked on the minimap."""
+        if not self._zoomed:
+            return False
+        win = self.ZOOM_CELLS
+        tx = max(0, min(W - win, int(gx) - win // 2))
+        ty = max(0, min(H - win, int(gy) - win // 2))
+        self._manual_camera = True
+        self._manual_cam_target = (tx, ty)
+        self._death_cam_hold = None
+        self._update_camera()
+        self.update()
+        return True
+
+    def recenter_on_active(self) -> None:
+        """Stop manual minimap navigation and snap the zoom onto the active shield."""
+        if not self._zoomed:
+            return
+        self._manual_camera = False
+        self._manual_cam_target = None
+        self._death_cam_hold = None
+        self._center_camera_on_active()
+        self._sync_timer()
+        self.update()
 
     def _center_camera_on_active(self) -> None:
         """Snap the camera (and displayed view) onto the active shield."""
@@ -314,6 +378,7 @@ class BoardView(QWidget):
     def _camera_pin_active(self) -> bool:
         """True while a zoom pan is in progress (active shield is pinned)."""
         return (self._zoomed and self._cam_anim is not None
+                and not self._manual_camera
                 and self._animation_on("board_camera"))
 
     def _pinned_shield_pos(self, pos: tuple[int, int]) -> tuple[float, float]:
@@ -392,16 +457,39 @@ class BoardView(QWidget):
 
     def set_state(self, state: GameState | None, reset: bool = False) -> None:
         self.state = state
+        if state is not None:
+            self._last_cur = state.cur
         if reset:
             self._effects.clear()
             self._animating_cells.clear()
+            self._fog_history.clear()
+            self._manual_camera = False
+            self._manual_cam_target = None
+            self._death_cam_hold = None
+            self._win_exit_active = False
+            self._win_exit_player = None
+            self._player_leads = [[1, 1], [1, 1]]
+            self._shield_cache = self._shield_cache_key = None
         self._invalidate()
         self._reveal_fog_around_players()
         self._update_camera()
         self._sync_timer()
         self.update()
 
+    def _sync_fog_history_to_undo(self) -> None:
+        if self.state is None:
+            return
+        stack = getattr(self.state, "_undo_stack", None)
+        if stack is None:
+            return
+        while len(self._fog_history) > len(stack):
+            if not self.pop_fog_undo():
+                break
+
     def refresh(self) -> None:
+        if self.state is not None:
+            self._last_cur = self.state.cur
+        self._sync_fog_history_to_undo()
         self._invalidate()
         self._reveal_fog_around_players()
         self._update_camera()
@@ -410,6 +498,10 @@ class BoardView(QWidget):
     def clear_effects(self) -> None:
         self._effects.clear()
         self._animating_cells.clear()
+        self._death_cam_hold = None
+        self._win_exit_active = False
+        self._win_exit_player = None
+        self._shield_cache = self._shield_cache_key = None
         self._invalidate()
         self._reveal_fog_around_players()
         self._update_camera()
@@ -418,10 +510,42 @@ class BoardView(QWidget):
 
     def reset_fog(self) -> None:
         self._fog.reset()
+        self._fog_history.clear()
         self._fog_main_pixmap = self._fog_main_key = None
         self._fog_stars_pixmap = self._fog_stars_key = None
         self._anim_cache = self._anim_cache_key = None
         self._shield_cache = self._shield_cache_key = None
+        self.update()
+
+    # ------------------------------------------------------------------
+    # Fog of war undo support (sunlight and explored veil)
+    # ------------------------------------------------------------------
+    def fog_bytes(self) -> bytes:
+        return self._fog.revealed_bytes()
+
+    def push_fog_undo(self, revealed: bytes | None = None) -> None:
+        if revealed is None:
+            revealed = self._fog.revealed_bytes()
+        self._fog_history.append(bytes(revealed))
+
+    def pop_fog_undo(self) -> bool:
+        if not self._fog_history:
+            return False
+        self._fog.restore(self._fog_history.pop())
+        self._fog_main_pixmap = self._fog_main_key = None
+        self._fog_stars_pixmap = self._fog_stars_key = None
+        self.update()
+        return True
+
+    def fog_snapshot(self) -> tuple[bytes, list[bytes]]:
+        return self._fog.revealed_bytes(), list(self._fog_history)
+
+    def restore_fog_snapshot(self, snap: tuple[bytes, list[bytes]]) -> None:
+        revealed, history = snap
+        self._fog.restore(revealed)
+        self._fog_history = list(history)
+        self._fog_main_pixmap = self._fog_main_key = None
+        self._fog_stars_pixmap = self._fog_stars_key = None
         self.update()
 
     def _invalidate(self) -> None:
@@ -484,6 +608,10 @@ class BoardView(QWidget):
                     self._base_key = None
                 for _ in range(slides_before - slides_after):
                     self.slide_ended.emit()
+        if (self._death_cam_hold is not None
+                and self._time >= self._death_cam_hold[2]):
+            self._death_cam_hold = None
+            self._update_camera()
         self.update()
         if (not self._effects and not self._ambient_clock_needed()
                 and self._cam_anim is None):
@@ -499,9 +627,48 @@ class BoardView(QWidget):
     def notify_events(self, events: list[tuple], moves_used: int | None = None) -> list[dict]:
         self._invalidate()
         t0 = self._time
+        # Each undoable action mirrors one entry in the engine's undo stack
+        # with the fog of war as it was before the action (for undo).
+        if any(ev and ev[0] in ("move", "teleport", "swap", "death", "won")
+               for ev in events):
+            self._fog_history.append(self._fog.revealed_bytes())
         explode_on = self._effect_animation_on("explosion")
         burst_on = self._effect_animation_on("burst")
         slide_on = self._effect_animation_on("slide")
+        st_now = self.state
+        prev_cur = self._last_cur
+        if st_now is not None:
+            # Remember the last movement direction of each shield so the zoom
+            # camera leads 3 cells towards the edge the active shield moves to.
+            for ev in events:
+                if not ev:
+                    continue
+                if ev[0] == "move" and ev[1] in (PLAYER0, PLAYER1):
+                    idx = ev[1] - PLAYER0
+                    dx, dy = ev[4] - ev[2], ev[5] - ev[3]
+                    if dx:
+                        self._player_leads[idx][0] = 1 if dx > 0 else -1
+                    if dy:
+                        self._player_leads[idx][1] = 1 if dy > 0 else -1
+                elif ev[0] == "teleport" and ev[1] in (PLAYER0, PLAYER1):
+                    idx = ev[1] - PLAYER0
+                    dx, dy = ev[4] - ev[2], ev[5] - ev[3]
+                    if dx:
+                        self._player_leads[idx][0] = 1 if dx > 0 else -1
+                    if dy:
+                        self._player_leads[idx][1] = 1 if dy > 0 else -1
+            # The active shield has just died and the other one took over:
+            # keep the zoom on the destruction while its animation is shown,
+            # and pan to the survivor only afterwards.
+            if (self._zoomed and burst_on and st_now.cur != prev_cur
+                    and not st_now.alive[prev_cur] and st_now.alive[st_now.cur]):
+                self._death_cam_hold = (self._cam_x, self._cam_y,
+                                        t0 + self.DEATH_CAM_HOLD)
+            for ev in events:
+                if ev and ev[0] == "won":
+                    self._win_exit_active = True
+                    self._win_exit_player = PLAYER0 + int(ev[1])
+                    self._shield_cache = self._shield_cache_key = None
         # An idol that travels several cells before hitting a wall delays the
         # wall reaction until the moment of impact (when its slide ends).
         ram_delay = 0.0
@@ -602,10 +769,17 @@ class BoardView(QWidget):
                         self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": pos[0], "y": pos[1], "color": "#3ee6ff", "max_cells": 1.15, "width": 0.10})
             elif kind == "won":
                 _, _p, _fx, _fy, tx, ty, _d = ev
+                entry_dur = self.EXIT_ENTRY_DUR
+                self._effects.append({
+                    "kind": "exit_entry", "t0": t0, "dur": entry_dur,
+                    "player": int(_p), "fx": _fx, "fy": _fy, "tx": tx, "ty": ty,
+                })
+                # Portal flare starts once the shield has entered the door.
+                portal_t0 = t0 + entry_dur
                 self._effects.extend([
-                    {"kind": "beam", "t0": t0, "dur": 0.9, "x": tx, "y": ty, "color": "#5dffa0"},
-                    {"kind": "burst", "t0": t0, "dur": 1.0, "x": tx, "y": ty, "color": "#5dffa0", "label": None, "particles": _particles(seed, 26, 1.0, 4.2, 1.4, 3.6, ["#ffffff", "#b6ffd9", "#5dffa0", "#ffd166"])},
-                    {"kind": "ring", "t0": t0, "dur": 0.75, "x": tx, "y": ty, "color": "#5dffa0", "max_cells": 2.6, "width": 0.14}
+                    {"kind": "beam", "t0": portal_t0, "dur": 0.9, "x": tx, "y": ty, "color": "#5dffa0"},
+                    {"kind": "burst", "t0": portal_t0, "dur": 1.0, "x": tx, "y": ty, "color": "#5dffa0", "label": None, "particles": _particles(seed, 26, 1.0, 4.2, 1.4, 3.6, ["#ffffff", "#b6ffd9", "#5dffa0", "#ffd166"])},
+                    {"kind": "ring", "t0": portal_t0, "dur": 0.75, "x": tx, "y": ty, "color": "#5dffa0", "max_cells": 2.6, "width": 0.14}
                 ])
 
         slides = []
@@ -679,6 +853,8 @@ class BoardView(QWidget):
 
         if len(self._effects) > 40: self._effects = self._effects[-40:]
 
+        if st_now is not None:
+            self._last_cur = st_now.cur
         self._reveal_fog_around_players()
         self._update_camera()
         self._sync_timer()
@@ -692,6 +868,9 @@ class BoardView(QWidget):
             return any(self._fog.is_revealed(c[0], c[1]) for c in eff.get("cells", ()))
         if kind == "slide":
             return self._fog.is_revealed(eff.get("fx", -1), eff.get("fy", -1)) or self._fog.is_revealed(eff.get("tx", -1), eff.get("ty", -1))
+        if kind == "exit_entry":
+            return (self._fog.is_revealed(eff.get("fx", -1), eff.get("fy", -1))
+                    or self._fog.is_revealed(eff.get("tx", -1), eff.get("ty", -1)))
         return self._fog.is_revealed(eff.get("x", -1), eff.get("y", -1))
 
     def board_rect(self) -> QRectF:
@@ -945,9 +1124,10 @@ class BoardView(QWidget):
         pin_active = self._camera_pin_active()
         cam_target = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
 
+        win_icon = self._win_exit_player if self._win_exit_active else None
         key = (round(side, 2), round(dpr, 3), cs, cam_x, cam_y, self._zoomed,
                positions[0], positions[1], st.cur, tuple(st.alive),
-               has_shield_slide, pin_active, cam_target)
+               has_shield_slide, pin_active, cam_target, win_icon)
         if self._shield_cache is not None and self._shield_cache_key == key:
             if self.ENABLE_PERFORMANCE_LOGGING:
                 self._shield_hits += 1
@@ -965,6 +1145,8 @@ class BoardView(QWidget):
         for idx in (0, 1):
             pos = positions[idx]
             if pos is None: continue
+            if win_icon is not None and PLAYER0 + idx == win_icon:
+                continue
             if idx == st.cur and (has_shield_slide or pin_active):
                 # Active shield is drawn below: pinned in place during a zoom
                 # pan, or through its slide effect when no pan is active.
@@ -978,7 +1160,8 @@ class BoardView(QWidget):
             tiles.draw_shield(p, idx, active=False, t=t)
             p.restore()
 
-        if active_pos is not None and (pin_active or not has_shield_slide):
+        if (active_pos is not None and (pin_active or not has_shield_slide)
+                and not (win_icon is not None and PLAYER0 + st.cur == win_icon)):
             apos = self._shield_visual_pos(st.cur, active_pos)
             if not self._zoomed or self._in_view(*apos):
                 x, y = (apos[0] - cam_x) * cs, (apos[1] - cam_y) * cs
@@ -1118,6 +1301,24 @@ class BoardView(QWidget):
         def sy(gy: float) -> float: return by + (gy - cam_y) * cs
 
         kind = eff["kind"]
+        if kind == "exit_entry":
+            # Winning shield animates into the open exit door before the
+            # completion window appears.
+            if k >= 1.0:
+                return
+            eo = _ease_out(k)
+            x = eff["fx"] + (eff["tx"] - eff["fx"]) * eo
+            y = eff["fy"] + (eff["ty"] - eff["fy"]) * eo
+            p.save()
+            p.translate(sx(x) + cs / 2.0, sy(y) + cs / 2.0)
+            p.scale(cs / 24.0, cs / 24.0)
+            p.translate(-12.0, -12.0)
+            if k > 0.72:
+                p.setOpacity(max(0.0, 1.0 - (k - 0.72) / 0.28 * 0.85))
+            tiles.draw_shield(p, eff["player"], active=True,
+                              t=self._shield_animation_time())
+            p.restore()
+            return
         if kind == "hold":
             # Old wall tile kept on screen while the idol is still rolling
             # toward it; removed exactly when the slide reaches the wall.

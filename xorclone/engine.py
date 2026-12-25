@@ -531,10 +531,9 @@ class GameState:
         # backwards.
         self._open_gates = self._collect_open_gates()
         self._pending_open_gates = []
-        # Sunlight is irreversible: once the little sun has been collected,
-        # the fog of war stays lifted for the rest of the level even if the
-        # player undoes the move that picked it up.
-        self.sun_found = self.sun_found or sun_found
+        # Undo also returns the little sun tile and the fog of war that it
+        # lifted (the veil is restored by the board's fog undo stack).
+        self.sun_found = sun_found
         self.alive = [alive0, alive1]
         self.events = []
         self._mvlist = None

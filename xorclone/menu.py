@@ -34,7 +34,6 @@ from .maps import (
     FINAL_WORD,
     LEVEL_COUNT,
     LEVEL_LETTERS,
-    UNLOCK_RULES,
     Level,
 )
 from .storage import SaveData
@@ -379,10 +378,13 @@ class LevelCard(QWidget):
         self.completed = save.is_completed(n)
         self.best_moves = save.best_moves(n)
         self.locked = not save.is_unlocked(n)
-        self.required = UNLOCK_RULES.get(n)
+        self.required = (n - 1) if self.locked and n > 1 else None
         if self.locked:
             self.setCursor(Qt.CursorShape.ForbiddenCursor)
-            self.setToolTip(f"Уровень откроется после прохождения уровня {self.required}")
+            self.setToolTip(
+                f"Уровень откроется после прохождения уровня {self.required}"
+                if self.required else "Уровень заблокирован"
+            )
         else:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setToolTip(f"Уровень {n:02d} · {self.level.title}")
@@ -535,7 +537,8 @@ class LevelCard(QWidget):
         p.drawLine(QPointF(22.0, by - 4.0), QPointF(w - 22.0, by - 4.0))
         p.setFont(theme.ui_font(12, QFont.Weight.DemiBold))
         if self.locked:
-            text, color = f"Откроется после уровня {self.required}", theme.DIM
+            text, color = (f"Откроется после уровня {self.required}"
+                           if self.required else "Заблокирован"), theme.DIM
         elif self.custom:
             text, color = "Пользовательская карта", theme.CYAN
         elif self.completed:

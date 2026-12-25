@@ -114,7 +114,7 @@ class TestNavigation(UITestCase):
         self.assertEqual(len(win.levels_page.cards), 15)
         self.assertEqual(win.levels_page.lbl_progress.text(), "Пройдено 0 / 15")
         locked = [c.level.number for c in win.levels_page.cards if c.locked]
-        self.assertEqual(locked, [11, 13, 15])
+        self.assertEqual(locked, list(range(2, 16)))
         self.assertEqual(win.levels_page.cards[0].level.title, "Dots and Waves")
 
         # choosing a locked level does nothing
@@ -123,13 +123,13 @@ class TestNavigation(UITestCase):
         self.assertEqual(spy.count(), 0)
         self.assertIs(win.stack.currentWidget(), win.levels_page)
 
-        # choosing an open level starts it
-        win.levels_page._on_card(4)
+        # only the next level (1) is open
+        win.levels_page._on_card(1)
         _pump(80)
         self.assertIs(win.stack.currentWidget(), win.game)
-        self.assertEqual(win.game.level.number, 4)
+        self.assertEqual(win.game.level.number, 1)
         self.assertEqual(win.game.state.status, "playing")
-        self.assertIn("Explosive Mixture", win.game.lbl_title.text())
+        self.assertIn("Dots and Waves", win.game.lbl_title.text())
         self.assertIn("Буква уровня скрыта", win.game.lbl_sub.text())
         self.assertIs(win.game.board.state, win.game.state)
 
@@ -161,23 +161,27 @@ class TestNavigation(UITestCase):
         _pump(60)
         cards = {c.level.number: c for c in win.levels_page.cards}
         self.assertEqual(win.levels_page.lbl_progress.text(), "Пройдено 11 / 15")
-        self.assertFalse(cards[11].locked)
-        self.assertFalse(cards[12].locked)
-        self.assertFalse(cards[13].locked)
-        self.assertFalse(cards[14].locked)   # always open
-        self.assertTrue(cards[15].locked)    # needs level 14
+        self.assertFalse(cards[11].locked)   # next uncompleted level
+        self.assertFalse(cards[12].locked)   # completed, stays open
+        self.assertTrue(cards[13].locked)
+        self.assertTrue(cards[14].locked)
+        self.assertTrue(cards[15].locked)
         self.assertTrue(cards[1].completed)
         self.assertEqual(cards[1].best_moves, 812)
         self.assertFalse(cards[11].completed)
         self.assertFalse(cards[13].completed)
         self.assertTrue(cards[12].completed)
 
-        # finishing level 14 opens the final level
+        # only sequential completion opens the following levels
+        self.save.record_completion(11, 690)
+        self.save.record_completion(13, 700)
         self.save.record_completion(14, 700)
         win._show_levels()
         _pump(60)
         cards = {c.level.number: c for c in win.levels_page.cards}
+        self.assertFalse(cards[14].locked)
         self.assertFalse(cards[15].locked)
+        self.assertFalse(cards[13].locked)
 
     def test_help_roundtrip_from_menu_and_pause(self):
         win = self.make_window(_micro_levels())
@@ -385,15 +389,95 @@ class TestGameplayScreen(UITestCase):
         # Disabling animations snaps the camera immediately on the next step.
         self.save.set_animations(False)
         g._apply_animation_settings()
-        _key(g, Qt.Key.Key_Up)  # B (5, 5) -> (5, 4), target camera (1, 0)
-        self.assertEqual(g.state.active_pos(), (5, 4))
-        if animations.enabled("board_camera", False):
-            self.assertIsNotNone(g.board._cam_anim)
-        else:
-            self.assertIsNone(g.board._cam_anim)
-            self.assertEqual((g.board._view_x, g.board._view_y), (1.0, 0.0))
-        _pump(400)
-        self.assertEqual((g.board._view_x, g.board._view_y), (1.0, 0.0))
+        _key(g, Qt.Key.Key_Down)  # B (5, 5) -> (5, 6), target camera (1, 2)
+        self.assertEqual(g.state.active_pos(), (5, 6))
+        self.assertIsNone(g.board._cam_anim)
+        self.assertEqual((g.board._cam_x, g.board._cam_y), (1, 2))
+        self.assertEqual((g.board._view_x, g.board._view_y), (1.0, 2.0))
+
+    def test_minimap_click_navigates_zoom_and_any_key_recenters_only(self):
+        from PySide6.QtCore import QPoint
+
+        win, g = self._game()
+        _key(g, Qt.Key.Key_X)  # zoom on
+        self.assertTrue(g.board.zoomed())
+        board = g.board
+
+        def click_minimap_cell(gx: int, gy: int) -> None:
+            rect = g.radar_card._mini_rect()
+            x = int(rect.x() + rect.width() * (gx + 0.5) / 32.0)
+            y = int(rect.y() + rect.height() * (gy + 0.5) / 32.0)
+            QTest.mouseClick(g.radar_card, Qt.MouseButton.LeftButton,
+                             pos=QPoint(x, y))
+            _pump(30)
+
+        click_minimap_cell(20, 20)
+        self.assertTrue(board.manual_camera())
+        self.assertEqual(board._manual_cam_target, (16, 16))
+        self.assertEqual((board._cam_x, board._cam_y), (16, 16))
+        before_pos = g.state.active_pos()
+        before_moves = g.state.moves_used
+
+        # X would normally toggle zoom off; while detached it only recentres.
+        _key(g, Qt.Key.Key_X)
+        self.assertFalse(board.manual_camera())
+        self.assertTrue(board.zoomed())
+        self.assertEqual(g.state.active_pos(), before_pos)
+        self.assertEqual(g.state.moves_used, before_moves)
+        self.assertEqual((board._cam_x, board._cam_y), (0, 1))
+        self.assertEqual((board._view_x, board._view_y), (0.0, 1.0))
+
+        # Same for a movement key: first press only positions the zoom.
+        click_minimap_cell(25, 5)
+        self.assertTrue(board.manual_camera())
+        _key(g, Qt.Key.Key_Right)
+        self.assertFalse(board.manual_camera())
+        self.assertEqual(g.state.active_pos(), before_pos)
+        self.assertEqual(g.state.moves_used, before_moves)
+        self.assertEqual((board._cam_x, board._cam_y), (0, 1))
+
+        # The next key press acts normally again.
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.active_pos(), (5, 5))
+        self.assertEqual(g.state.moves_used, before_moves + 1)
+
+    def test_win_door_entry_plays_before_completion_overlay(self):
+        win, g = self._game()
+        _key(g, Qt.Key.Key_Right)  # mask
+        _key(g, Qt.Key.Key_Right)  # enter the open exit door
+        self.assertEqual(g.state.status, "won")
+        self.assertFalse(g.overlay.isVisible())
+        self.assertTrue(g.board._win_exit_active)
+        entries = [e for e in g.board._effects if e["kind"] == "exit_entry"]
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual((entry["fx"], entry["fy"], entry["tx"], entry["ty"]),
+                         (5, 5, 6, 5))
+        self.assertLess(entry["dur"], 0.7)
+        self.assertFalse(g.board.grab().isNull())
+        _pump(850)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "win")
+
+    def test_sun_undo_returns_sun_tile_and_fog_veil(self):
+        rows = room((1, 1, 30, 30), {
+            (4, 5): "B", (5, 5): "*", (2, 2): "A", (28, 28): "G",
+        })
+        levels = [Level(n, f"Sun {n}", rows) for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        before_fog = g.board.fog_bytes()
+        self.assertFalse(all(before_fog))
+        _key(g, Qt.Key.Key_Right)  # pick up the little sun
+        self.assertTrue(g.state.sun_found)
+        self.assertTrue(all(g.board.fog_bytes()))
+        _key(g, Qt.Key.Key_Z)  # undo
+        self.assertFalse(g.state.sun_found)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertIn("*", g.state.to_rows()[5])
+        self.assertEqual(g.board.fog_bytes(), before_fog)
+        self.assertNotEqual(g.board._render_fog(g.board.board_rect().width(),
+                                               g.board.devicePixelRatioF()),
+                            (None, None))
 
     def test_win_flow_records_progress_and_advances(self):
         win, g = self._game()
@@ -724,6 +808,30 @@ class TestFieldTileVisuals(UITestCase):
         sun_state.sun_found = True
         self.assertEqual(far_pixel(), rgb(MINI_COLORS["m"]))
 
+    def test_tiles_are_clipped_to_their_cell(self):
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from xorclone import tiles
+        from xorclone.levelkit import TILE_ORDER
+
+        for ch in TILE_ORDER:
+            with self.subTest(ch=ch):
+                img = QImage(96, 96, QImage.Format.Format_ARGB32)
+                img.fill(QColor(0, 0, 0, 0))
+                p = QPainter(img)
+                try:
+                    tiles.draw_tile(p, 12, 12, 72, ch, t=0.0)
+                finally:
+                    p.end()
+                # Glow/spark pixels must stay inside the 24x24 logical cell.
+                outside = 0
+                for y in range(96):
+                    for x in range(96):
+                        if 12 <= x < 84 and 12 <= y < 84:
+                            continue
+                        if img.pixelColor(x, y).alpha():
+                            outside += 1
+                self.assertEqual(outside, 0)
+
     def test_h_field_is_cyan_waves_v_field_green_diamonds(self):
         from xorclone import help as help_page
         from xorclone.levelkit import TILE_NAMES
@@ -800,8 +908,9 @@ class TestLevelCard(UITestCase):
         self.assertEqual([int(v[0]) for v in _spy_values(spy_open)], [1])
         self.assertEqual(spy_locked.count(), 0)
 
-        # completing level 14 unlocks level 15
-        save.record_completion(14, 640)
+        # sequentially completing the previous levels opens level 15
+        for n in range(1, 15):
+            save.record_completion(n, 640 + n)
         card_locked.refresh(save)
         self.assertFalse(card_locked.locked)
         QTest.mouseClick(card_locked, Qt.MouseButton.LeftButton, pos=card_locked.rect().center())

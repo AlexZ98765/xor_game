@@ -495,7 +495,7 @@ def _draw_vbomb(p: QPainter, t: float) -> None:
     ]))
     _draw_dynamite_bundle(
         p, t, "#ff9a8a", "#b82636", "#4d0f1c", "#ffd166", "#ffe6a6",
-        (7.0, 22.4), compact=True,
+        (7.4, 20.7), compact=True, spark_r=1.55,
     )
 
 
@@ -1056,7 +1056,8 @@ def _draw_dynamite_stick(p: QPainter, x: float, top: float, bottom: float,
 def _draw_dynamite_bundle(p: QPainter, t: float, light: str, dark: str,
                           outline: str, strap: str, fuse_color: str,
                           fuse_end: tuple[float, float],
-                          compact: bool = False) -> None:
+                          compact: bool = False,
+                          spark_r: float = 2.1) -> None:
     """A voluminous bundle of five dynamite sticks with a cord hanging below."""
     if compact:
         p.save()
@@ -1105,7 +1106,7 @@ def _draw_dynamite_bundle(p: QPainter, t: float, light: str, dark: str,
     p.setPen(_pen(fuse_color, 1.35, 0.96))
     p.drawPath(fuse)
     flick = 0.85 + 0.15 * math.sin(t * 16.0)
-    _spark(p, ex, ey, 2.1 * flick, "#ffe08a", 1.0)
+    _spark(p, ex, ey, spark_r * flick, "#ffe08a", 1.0)
 
 
 def _draw_hydrogen_balloon(p: QPainter, t: float) -> None:
@@ -1775,6 +1776,10 @@ def draw_tile(p: QPainter, x: float, y: float, size: float, ch: str,
     p.save()
     p.translate(x, y)
     p.scale(size / 24.0, size / 24.0)
+    # Never let glows/sparks/cords bleed into neighbouring cells: a dirty-rect
+    # repaint of this cell must be sufficient to remove the whole tile.
+    p.setClipRect(QRectF(0.0, 0.0, 24.0, 24.0),
+                  Qt.ClipOperation.IntersectClip)
     if ch in ("#", "!"):
         _draw_wall(p, cracked=(ch == "!"), ghost=not wall_vis)
     else:

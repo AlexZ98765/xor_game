@@ -21,6 +21,12 @@ class FogOfWar:
     def reset(self) -> None:
         self._revealed = bytearray(self.width * self.height)
 
+    def restore(self, data: bytes | bytearray) -> None:
+        if len(data) == self.width * self.height:
+            self._revealed = bytearray(data)
+        else:
+            self._revealed = bytearray(self.width * self.height)
+
     def reveal_all(self) -> bool:
         """Lift the fog from every cell of the board (irreversible)."""
         if all(self._revealed):

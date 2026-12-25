@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from xorclone.storage import SaveData, default_data_dir, default_save_path
+from xorclone.storage import (
+    SAVE_MAGIC, SaveData, decrypt_save_bytes, default_data_dir,
+    default_save_path, encrypt_save_bytes,
+)
 
 
 class SaveDataTestCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
-        self.path = self.dir / "nested" / "save.json"
+        self.path = self.dir / "nested" / "save.bin"
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -36,15 +40,50 @@ class TestDefaults(SaveDataTestCase):
         self.assertFalse(s.is_completed(1))
         self.assertIsNone(s.best_moves(1))
         self.assertEqual(s.start_level(), 1)
-        for n in range(1, 11):
-            self.assertTrue(s.is_unlocked(n))
-        for n in (11, 13, 15):
+        self.assertTrue(s.is_unlocked(1))
+        for n in range(2, 16):
             self.assertFalse(s.is_unlocked(n))
 
     def test_env_override_for_data_dir(self):
         with mock.patch.dict(os.environ, {"XORCLONE_DATA_DIR": str(self.dir / "portable")}):
             self.assertEqual(default_data_dir(), self.dir / "portable")
-            self.assertEqual(default_save_path(), self.dir / "portable" / "save.json")
+            self.assertEqual(default_save_path(), self.dir / "portable" / "save.bin")
+
+    def test_frozen_exe_keeps_save_next_to_executable(self):
+        exe = self.dir / "game" / "xor.exe"
+        with mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "executable", str(exe)):
+            os.environ.pop("XORCLONE_DATA_DIR", None)
+            self.assertEqual(default_data_dir(), self.dir / "game")
+            self.assertEqual(default_save_path(), self.dir / "game" / "save.bin")
+            self.assertEqual(SaveData().path, self.dir / "game" / "save.bin")
+
+    def test_legacy_save_json_next_to_exe_is_migrated_to_bin(self):
+        exe_dir = self.dir / "game"
+        exe_dir.mkdir(parents=True)
+        legacy = exe_dir / "save.json"
+        legacy.write_text(json.dumps({
+            "version": 1,
+            "completed": {"1": {"moves": 210, "score": 210}},
+            "settings": {"sound": False, "volumes": {}, "animations": True},
+        }), encoding="utf-8")
+        with mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "executable", str(exe_dir / "xor.exe")):
+            os.environ.pop("XORCLONE_DATA_DIR", None)
+            s = SaveData()
+            self.assertEqual(s.path, exe_dir / "save.bin")
+            self.assertEqual(s.best_moves(1), 210)
+            self.assertFalse(s.settings["sound"])
+            # Migration happens immediately on load: new bin is written and
+            # the old save.json is removed.
+            self.assertTrue((exe_dir / "save.bin").is_file())
+            self.assertTrue((exe_dir / "save.bin").read_bytes().startswith(SAVE_MAGIC))
+            self.assertFalse(legacy.exists())
+            s.set_sound(True)
+            self.assertEqual(SaveData().best_moves(1), 210)
+            self.assertTrue(SaveData().settings["sound"])
 
 
 class TestRecordCompletion(SaveDataTestCase):
@@ -93,24 +132,34 @@ class TestRecordCompletion(SaveDataTestCase):
 
     def test_unlock_rules_from_progress(self):
         s = self.make()
-        for n in range(1, 10):
+        self.assertFalse(s.is_unlocked(2))
+        s.record_completion(1, 101)
+        self.assertTrue(s.is_unlocked(1))
+        self.assertTrue(s.is_unlocked(2))
+        self.assertFalse(s.is_unlocked(3))
+        for n in range(2, 10):
             s.record_completion(n, 100 + n)
+        self.assertTrue(s.is_unlocked(10))
         self.assertFalse(s.is_unlocked(11))
         s.record_completion(10, 400)
         self.assertTrue(s.is_unlocked(11))
         self.assertEqual(s.next_level(10), 11)
         self.assertEqual(s.start_level(), 11)
+        self.assertFalse(s.is_unlocked(12))
         self.assertFalse(s.is_unlocked(13))
         self.assertFalse(s.is_unlocked(15))
 
         s.record_completion(11, 500)
+        self.assertTrue(s.is_unlocked(12))
         self.assertEqual(s.start_level(), 12)
         self.assertFalse(s.is_unlocked(13))
         s.record_completion(12, 520)
         self.assertTrue(s.is_unlocked(13))
         self.assertEqual(s.next_level(12), 13)
+        self.assertFalse(s.is_unlocked(14))
         self.assertFalse(s.is_unlocked(15))
         s.record_completion(13, 540)
+        self.assertTrue(s.is_unlocked(14))
         s.record_completion(14, 560)
         self.assertTrue(s.is_unlocked(15))
         self.assertEqual(s.next_level(14), 15)
@@ -209,24 +258,72 @@ class TestCorruptSaves(SaveDataTestCase):
         self.assertFalse(s.settings["sound"])
         self.assertTrue(s.settings["animations"])  # old saves default to animations on
 
-    def test_save_is_atomic_and_leaves_no_temp_files(self):
+    def test_save_is_encrypted_atomic_and_leaves_no_temp_files(self):
         s = self.make()
         s.record_completion(1, 123)
         s.record_completion(2, 456)
         leftovers = [p.name for p in self.path.parent.iterdir() if p.name != self.path.name]
         self.assertEqual(leftovers, [])
-        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        blob = self.path.read_bytes()
+        # The file on disk is not readable plain JSON.
+        self.assertTrue(blob.startswith(SAVE_MAGIC))
+        self.assertNotIn(b'"completed"', blob)
+        self.assertNotIn(b'"moves"', blob)
+        self.assertNotIn(b'"settings"', blob)
+        payload = json.loads(decrypt_save_bytes(blob).decode("utf-8"))
         self.assertEqual(payload["version"], 1)
         self.assertEqual(payload["completed"]["1"], {"moves": 123, "score": 123})
         self.assertEqual(payload["completed"]["2"], {"moves": 456, "score": 456})
         self.assertEqual(payload["settings"],
                          {"sound": True, "volumes": {}, "animations": True})
+        # Round-trips through another SaveData instance.
+        self.assertEqual(self.make().completed[2], {"moves": 456, "score": 456})
+
+    def test_encryption_helper_and_tamper_detection(self):
+        plain = b'{"hello": "world", "n": 1}'
+        blob = encrypt_save_bytes(plain)
+        self.assertTrue(blob.startswith(SAVE_MAGIC))
+        self.assertNotIn(b"hello", blob)
+        self.assertEqual(decrypt_save_bytes(blob), plain)
+        # Different nonce every time.
+        self.assertNotEqual(encrypt_save_bytes(plain), blob)
+
+        s = self.make()
+        s.record_completion(1, 250)
+        blob = bytearray(self.path.read_bytes())
+        blob[-1] ^= 0x01  # corrupt the MAC
+        self.path.write_bytes(bytes(blob))
+        broken = self.make()
+        self.assertTrue(broken.load_error)
+        self.assertEqual(broken.completed, {})
+
+        # Truncated encrypted payload is rejected as well.
+        self.path.write_bytes(SAVE_MAGIC + b"short")
+        self.assertTrue(self.make().load_error)
+
+    def test_legacy_plaintext_save_is_read_and_migrated(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        legacy = {
+            "version": 1,
+            "completed": {"1": {"moves": 321, "score": 321}},
+            "settings": {"sound": False, "volumes": {}, "animations": True},
+        }
+        self.path.write_text(json.dumps(legacy), encoding="utf-8")
+        s = self.make()
+        self.assertFalse(s.load_error)
+        self.assertEqual(s.best_moves(1), 321)
+        self.assertFalse(s.settings["sound"])
+        # The next write replaces it with encrypted data.
+        s.set_sound(True)
+        self.assertTrue(self.path.read_bytes().startswith(SAVE_MAGIC))
+        self.assertNotIn(b'"completed"', self.path.read_bytes())
+        self.assertEqual(self.make().best_moves(1), 321)
 
     def test_unwritable_location_reports_failure(self):
         # A regular file where a parent directory is needed makes saving fail.
         blocker = self.dir / "not_a_dir"
         blocker.write_text("x", encoding="utf-8")
-        s = SaveData(blocker / "save.json")
+        s = SaveData(blocker / "save.bin")
         self.assertFalse(s.save())
         # in-memory progress still works even when disk writes fail
         self.assertTrue(s.record_completion(1, 100))

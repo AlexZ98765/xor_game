@@ -1050,6 +1050,14 @@ class EditorPage(QWidget):
             self.btn_undo.setEnabled(bool(self._undo_stack))
             self.btn_redo.setEnabled(bool(self._redo_stack))
 
+    def clear_undo_history(self) -> None:
+        """Drop the editor's undo/redo history (on application close)."""
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._edit_snapshot = None
+        self._in_board_edit = False
+        self._update_history_ui()
+
     def _restore_snapshot(self, snap: dict) -> None:
         self._syncing = True
         self._title_edit_open = False
