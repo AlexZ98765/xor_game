@@ -498,6 +498,141 @@ class TestEditorPage(QtCase):
         _pump(20)
         self.assertEqual(editor.board.rows()[7][5], "m")
 
+    def test_drag_reorders_maps_with_undo_save_and_play_order(self):
+        editor = self.make_editor()
+        editor.set_pack([template_level("Alpha"), template_level("Beta"),
+                         template_level("Gamma")], 0)
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        lst = editor.list_maps
+        vp = lst.viewport()
+
+        def rect(row: int):
+            return lst.visualItemRect(lst.item(row))
+
+        def drag(row_from: int, pos_to: QPoint) -> None:
+            p0 = rect(row_from).center()
+            QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=p0)
+            _pump(15)
+            QTest.mouseMove(vp, QPoint(p0.x(), p0.y() + 12))
+            _pump(15)
+            QTest.mouseMove(vp, pos_to)
+            _pump(25)
+            self.assertIsNotNone(lst._drag_row)
+            self.assertIsNotNone(lst._drop_slot)
+            # The drop-line indicator paints on top of the list while dragging.
+            self.assertFalse(vp.grab().isNull())
+            QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=pos_to)
+            _pump(30)
+
+        # Dropping onto your own position is a no-op: no undo step, still clean.
+        r1 = rect(1)
+        drag(0, QPoint(r1.center().x(), r1.top() + 2))
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Alpha", "Beta", "Gamma"])
+        self.assertFalse(editor.dirty)
+        self.assertEqual(len(editor._undo_stack), 0)
+        self.assertEqual(lst.currentRow(), 0)
+
+        # Drag the active Alpha (row 0) past the last map.
+        r2 = rect(2)
+        drag(0, QPoint(r2.center().x(), r2.bottom() - 2))
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Beta", "Gamma", "Alpha"])
+        self.assertEqual([lv.number for lv in editor.levels], [1, 2, 3])
+        self.assertEqual(editor.current, 2)
+        self.assertEqual(lst.currentRow(), 2)
+        self.assertEqual([lst.item(i).text() for i in range(3)],
+                         ["01 · Beta", "02 · Gamma", "03 · Alpha"])
+        self.assertEqual(editor.current_level().title, "Alpha")
+        self.assertEqual(editor.edit_title.text(), "Alpha")
+        self.assertTrue(editor.dirty)
+        self.assertEqual(len(editor._undo_stack), 1)
+        self.assertTrue(editor.btn_undo.isEnabled())
+        self.assertIsNone(lst._drag_row)
+        self.assertIsNone(lst._drop_slot)
+
+        # Undo/redo restore both the order and the active map.
+        self.assertTrue(editor.undo())
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Alpha", "Beta", "Gamma"])
+        self.assertEqual(editor.current, 0)
+        self.assertEqual([lst.item(i).text() for i in range(3)],
+                         ["01 · Alpha", "02 · Beta", "03 · Gamma"])
+        self.assertFalse(editor.dirty)
+        self.assertTrue(editor.redo())
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Beta", "Gamma", "Alpha"])
+        self.assertEqual(editor.current, 2)
+        self.assertEqual(lst.currentRow(), 2)
+
+        # Saving writes maps in the new order.
+        out = self._case_dir / "reordered.json"
+        editor.save_pack(out)
+        payload = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual([m["title"] for m in payload["maps"]],
+                         ["Beta", "Gamma", "Alpha"])
+        self.assertFalse(editor.dirty)
+
+        # Drag Gamma (row 1) to the very top: it becomes the active map.
+        r0 = rect(0)
+        drag(1, QPoint(r0.center().x(), r0.top() + 2))
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Gamma", "Beta", "Alpha"])
+        self.assertEqual(editor.current, 0)
+        self.assertEqual(editor.current_level().title, "Gamma")
+        self.assertEqual([lst.item(i).text() for i in range(3)],
+                         ["01 · Gamma", "02 · Beta", "03 · Alpha"])
+        self.assertTrue(editor.dirty)
+        self.assertTrue(editor.undo())
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Beta", "Gamma", "Alpha"])
+        self.assertEqual(editor.current, 1)
+        self.assertEqual(editor.current_level().title, "Gamma")
+
+        # Playing the pack keeps the edited order and current index.
+        spy = QSignalSpy(editor.play_requested)
+        editor._on_play()
+        _pump(30)
+        self.assertEqual(spy.count(), 1)
+        levels_arg, index_arg = spy.at(0)
+        self.assertEqual([lv.title for lv in levels_arg],
+                         ["Beta", "Gamma", "Alpha"])
+        self.assertEqual(int(index_arg), 1)
+
+    def test_move_level_keeps_active_map_and_rejects_bad_moves(self):
+        editor = self.make_editor()
+        editor.set_pack([template_level("Alpha"), template_level("Beta"),
+                         template_level("Gamma")], 1)
+        self.assertEqual(editor.current_level().title, "Beta")
+        # Active Beta stays active when another map moves past it.
+        self.assertTrue(editor.move_level(0, 2))
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Beta", "Gamma", "Alpha"])
+        self.assertEqual(editor.current, 0)
+        self.assertEqual(editor.current_level().title, "Beta")
+        self.assertEqual([lv.number for lv in editor.levels], [1, 2, 3])
+        self.assertEqual([editor.list_maps.item(i).text() for i in range(3)],
+                         ["01 · Beta", "02 · Gamma", "03 · Alpha"])
+        self.assertTrue(editor.move_level(2, 0))
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Alpha", "Beta", "Gamma"])
+        self.assertEqual(editor.current, 1)
+        self.assertEqual(editor.current_level().title, "Beta")
+        self.assertEqual([editor.list_maps.item(i).text() for i in range(3)],
+                         ["01 · Alpha", "02 · Beta", "03 · Gamma"])
+        # No-op and out-of-range moves do nothing.
+        self.assertFalse(editor.move_level(1, 1))
+        self.assertFalse(editor.move_level(-1, 0))
+        self.assertFalse(editor.move_level(0, 3))
+        self.assertFalse(editor.move_level(0, "bad"))
+        self.assertEqual([lv.title for lv in editor.levels],
+                         ["Alpha", "Beta", "Gamma"])
+        # A single-map pack has nothing to reorder.
+        editor.set_pack([template_level("Solo")], 0)
+        self.assertFalse(editor.move_level(0, 0))
+
     def test_save_load_export_embeddable_formats(self):
         editor = self.make_editor()
         editor.set_pack(_custom_pack(), 0)

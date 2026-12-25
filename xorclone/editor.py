@@ -15,6 +15,8 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -97,6 +99,144 @@ def _label(text: str, color: str = theme.MUTED, size: int = 12,
 
 def _caps(text: str, color: str = theme.MUTED) -> QLabel:
     return _label(text, color, 10, 700, 1.4)
+
+
+class MapListWidget(QListWidget):
+    """Map-pack list whose rows can be reordered by dragging them.
+
+    The drag is handled in-widget (instead of QListWidget's internal DnD) so
+    the editor stays the single source of truth for the pack order: the list
+    only paints a drop line and emits ``reorder_requested(source, target)``.
+    """
+
+    reorder_requested = Signal(int, int)  # (source row, target row)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._press_row: int | None = None
+        self._press_pos: QPointF | None = None
+        self._drag_row: int | None = None
+        self._drop_slot: int | None = None
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.viewport().setMouseTracking(True)
+
+    def _slot_for_pos(self, pos: QPointF) -> int:
+        """Insertion slot (0..count) under the cursor."""
+        pt = pos.toPoint()
+        index = self.indexAt(pt)
+        if index.isValid():
+            row = index.row()
+            rect = self.visualItemRect(self.item(row))
+            return row + 1 if pt.y() > rect.center().y() else row
+        if self.count() == 0:
+            return 0
+        first = self.visualItemRect(self.item(0))
+        if pt.y() < first.top():
+            return 0
+        return self.count()
+
+    def _target_for_slot(self, source: int, slot: int) -> int:
+        # Removing the dragged row shifts every later insertion point left.
+        target = slot - 1 if slot > source else slot
+        return max(0, min(self.count() - 1, target))
+
+    def _drop_line_y(self, slot: int) -> float:
+        if self.count() == 0:
+            return 2.0
+        slot = max(0, min(self.count(), slot))
+        if slot < self.count():
+            y = float(self.visualItemRect(self.item(slot)).top())
+        else:
+            y = float(self.visualItemRect(self.item(self.count() - 1)).bottom() + 1)
+        h = float(self.viewport().height())
+        return max(2.0, min(max(2.0, h - 2.0), y))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._drag_row is None or self._drop_slot is None:
+            return
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        y = self._drop_line_y(self._drop_slot)
+        x0, x1 = 3.0, float(max(4, self.viewport().width() - 3))
+        pen = QPen(QColor(theme.CYAN), 2.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.drawLine(QPointF(x0, y), QPointF(x1, y))
+        p.setPen(NO_PEN)
+        p.setBrush(QColor(theme.CYAN))
+        p.drawEllipse(QPointF(x0 + 1.0, y), 3.0, 3.0)
+        p.drawEllipse(QPointF(x1 - 1.0, y), 3.0, 3.0)
+        p.end()
+
+    def mousePressEvent(self, event):
+        self._reset_drag()
+        if event.button() == Qt.MouseButton.LeftButton:
+            row = self.indexAt(event.position().toPoint()).row()
+            if row >= 0:
+                self._press_row = row
+                self._press_pos = event.position()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._press_row is not None
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            pos = event.position()
+            if self._drag_row is None and self._press_pos is not None:
+                delta = pos - self._press_pos
+                if abs(delta.x()) + abs(delta.y()) >= QApplication.startDragDistance():
+                    self._drag_row = self._press_row
+                    self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            if self._drag_row is not None:
+                self._auto_scroll(pos)
+                self._drop_slot = self._slot_for_pos(pos)
+                self.viewport().update()
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def _auto_scroll(self, pos: QPointF) -> None:
+        bar = self.verticalScrollBar()
+        if bar is None or bar.maximum() <= 0:
+            return
+        margin = 14.0
+        if pos.y() < margin:
+            bar.setValue(max(bar.minimum(), bar.value() - 18))
+        elif pos.y() > self.viewport().height() - margin:
+            bar.setValue(min(bar.maximum(), bar.value() + 18))
+
+    def _reset_drag(self) -> None:
+        self._press_row = None
+        self._press_pos = None
+        self._drag_row = None
+        self._drop_slot = None
+        self.viewport().unsetCursor()
+        self.viewport().update()
+
+    def finish_drop(self, source: int, pos: QPointF) -> bool:
+        """Complete an internal drag at ``pos``; True when the order changed."""
+        if self.count() < 2 or not (0 <= source < self.count()):
+            return False
+        target = self._target_for_slot(source, self._slot_for_pos(pos))
+        if target == source:
+            return False
+        self.reorder_requested.emit(source, target)
+        return True
+
+    def mouseReleaseEvent(self, event):
+        if (self._drag_row is not None
+                and event.button() == Qt.MouseButton.LeftButton):
+            source = self._drag_row
+            slot = self._drop_slot
+            self._reset_drag()
+            if slot is not None:
+                target = self._target_for_slot(source, slot)
+                if target != source:
+                    self.reorder_requested.emit(source, target)
+            event.accept()
+            return
+        self._reset_drag()
+        super().mouseReleaseEvent(event)
 
 
 # ---------------------------------------------------------------------------
@@ -962,11 +1102,13 @@ class EditorPage(QWidget):
 
         insp.addSpacing(4)
         insp.addWidget(_caps("НАБОР КАРТ"))
-        self.list_maps = QListWidget()
+        self.list_maps = MapListWidget()
         self.list_maps.setStyleSheet(LIST_STYLE)
         self.list_maps.setMinimumHeight(120)
         self.list_maps.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.list_maps.setToolTip("Перетаскивайте карты мышью, чтобы менять их порядок в наборе")
         self.list_maps.currentRowChanged.connect(self._on_select_row)
+        self.list_maps.reorder_requested.connect(self._on_list_reorder)
         insp.addWidget(self.list_maps, 1)
 
         row = QHBoxLayout()
@@ -1159,6 +1301,9 @@ class EditorPage(QWidget):
         self.list_maps.clear()
         for i, lv in enumerate(self.levels):
             item = QListWidgetItem(f"{i + 1:02d} · {lv.title}")
+            item.setFlags(item.flags()
+                           | Qt.ItemFlag.ItemIsDragEnabled
+                           | Qt.ItemFlag.ItemIsDropEnabled)
             self.list_maps.addItem(item)
         if self.levels:
             self.list_maps.setCurrentRow(min(self.current, len(self.levels) - 1))
@@ -1168,6 +1313,28 @@ class EditorPage(QWidget):
         item = self.list_maps.item(self.current)
         if item is not None:
             item.setText(f"{self.current + 1:02d} · {self._current_title()}")
+
+    def _on_list_reorder(self, source: int, target: int) -> None:
+        if self.move_level(source, target):
+            self.audio.play("click")
+
+    def _sync_list_order(self, source: int, target: int) -> None:
+        """Reorder the visual list items to mirror ``self.levels``."""
+        self._syncing = True
+        try:
+            item = self.list_maps.takeItem(source)
+            if item is not None:
+                self.list_maps.insertItem(target, item)
+            for i in range(self.list_maps.count()):
+                it = self.list_maps.item(i)
+                if it is not None and i < len(self.levels):
+                    it.setText(f"{i + 1:02d} · {self.levels[i].title}")
+            if self.list_maps.count():
+                self.list_maps.setCurrentRow(
+                    max(0, min(self.list_maps.count() - 1, self.current))
+                )
+        finally:
+            self._syncing = False
 
     def _mark_dirty(self) -> None:
         self.dirty = True
@@ -1429,6 +1596,41 @@ class EditorPage(QWidget):
     def current_level(self) -> Level:
         self._sync_current()
         return self.levels[self.current]
+
+    def move_level(self, source: int, target: int) -> bool:
+        """Move a map inside the pack (drag-and-drop reorder); one undo step."""
+        try:
+            source = int(source)
+            target = int(target)
+        except (TypeError, ValueError):
+            return False
+        n = len(self.levels)
+        if n < 2 or source == target:
+            return False
+        if not (0 <= source < n and 0 <= target < n):
+            return False
+        snap = self._take_snapshot()
+        self._title_edit_open = False
+        old_current = self.current
+        moving = self.levels.pop(source)
+        self.levels.insert(target, moving)
+        self.levels = renumber(self.levels)
+        if old_current == source:
+            cur = target
+        elif source < old_current <= target:
+            cur = old_current - 1
+        elif target <= old_current < source:
+            cur = old_current + 1
+        else:
+            cur = old_current
+        self.current = max(0, min(len(self.levels) - 1, cur))
+        self.dirty = True
+        self._sync_list_order(source, target)
+        changed = self._commit_page_edit(snap)
+        if not changed:
+            self.dirty = bool(snap["dirty"])
+        self._refresh_validation()
+        return True
 
     def load_builtin(self, number: int) -> Level:
         """Append a copy of embedded level ``number`` (1..15) and select it."""
