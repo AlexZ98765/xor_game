@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _TMP_ROOT = Path(tempfile.mkdtemp(prefix="xorclone-editor-"))
@@ -1584,6 +1585,171 @@ class TestMainWindowCustomFlow(QtCase):
         _pump(30)
         self.assertNotIn("Вернуться в редактор", _buttons(win2.game.overlay))
         win2.game._dismiss_overlay()
+
+    def test_menu_has_open_button_for_saved_user_maps(self):
+        win = self.make_window(self._micro_builtin())
+        win.resize(1180, 840)
+        _pump(60)
+        self.assertEqual(win.menu.btn_open.text(), "Открыть")
+        self.assertTrue(win.menu.btn_open.isVisible())
+        self.assertIn("пользовательских карт", win.menu.btn_open.toolTip())
+        for btn in (win.menu.btn_editor, win.menu.btn_open, win.menu.btn_quit):
+            tip = btn.mapTo(win.menu, QPoint(btn.width() // 2, btn.height() - 1))
+            self.assertLessEqual(tip.y(), win.menu.height())
+
+        spy = QSignalSpy(win.menu.open_requested)
+        with mock.patch("xorclone.app.QFileDialog.getOpenFileName",
+                        return_value=("", "")) as picker:
+            win.menu.btn_open.click()
+            _pump(40)
+        self.assertEqual(spy.count(), 1)
+        self.assertEqual(picker.call_count, 1)
+        # Cancelling the file picker keeps the main menu untouched.
+        self.assertIs(win.stack.currentWidget(), win.menu)
+        self.assertFalse(win.custom_mode)
+
+    def test_menu_open_plays_saved_maps_like_editor_without_header_return(self):
+        win = self.make_window(self._micro_builtin())
+        path = self._case_dir / "my_maps.json"
+        save_map_file(path, _custom_pack(), title="Мой набор")
+        with mock.patch("xorclone.app.QFileDialog.getOpenFileName",
+                        return_value=(str(path), "")):
+            win.menu.btn_open.click()
+            _pump(80)
+        g = win.game
+        self.assertIs(win.stack.currentWidget(), g)
+        self.assertTrue(win.custom_mode)
+        self.assertTrue(g.custom)
+        self.assertEqual(g.level.number, 1)
+        self.assertEqual(g.level.title, "Alpha")
+        self.assertIn("Карта 01", g.lbl_title.text())
+        self.assertIn("Пользовательская карта", g.lbl_sub.text())
+        # Opened from the main menu: no header return button, but the overlay
+        # menus still offer "Вернуться в редактор".
+        self.assertFalse(g.from_editor)
+        self.assertFalse(g.btn_editor.isVisible())
+        self.assertTrue(g.editor_return)
+        self.assertEqual([lv.title for lv in win.editor.levels], ["Alpha", "Beta"])
+        self.assertEqual(win._last_open_dir, str(path.parent))
+
+        # Win flow: custom result, next custom map, built-in progress untouched.
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertEqual(self.save.completed, {})
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "win")
+        self.assertIn("Карта пройдена", g.overlay.title.text())
+        self.assertNotIn("Получена буква", g.overlay.body.text())
+        btns = _buttons(g.overlay)
+        self.assertIn("Вернуться в редактор", btns)
+        next_btn = next(b for text, b in btns.items() if text.startswith("Следующая карта"))
+        next_btn.click()
+        _pump(80)
+        self.assertEqual(g.level.number, 2)
+        self.assertIn("Карта 02", g.lbl_title.text())
+        self.assertFalse(g.btn_editor.isVisible())
+        self.assertFalse(g.from_editor)
+
+        # Quick save/load restores the menu-opened flags as well.
+        g.quick_save()
+        _pump(20)
+        g.start_level(1)
+        _pump(20)
+        g.quick_load()
+        _pump(30)
+        self.assertEqual(g.level.number, 2)
+        self.assertFalse(g.from_editor)
+        self.assertFalse(g.btn_editor.isVisible())
+        self.assertTrue(g.editor_return)
+
+        # Pause overlay keeps the editor return button for menu-opened maps.
+        g._show_pause()
+        _pump(30)
+        self.assertTrue(g.overlay.isVisible())
+        btns = _buttons(g.overlay)
+        self.assertIn("Вернуться в редактор", btns)
+        btns["Вернуться в редактор"].click()
+        _pump(50)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+        self.assertEqual([lv.title for lv in win.editor.levels], ["Alpha", "Beta"])
+
+    def test_menu_open_reads_json_python_and_plain_text_maps(self):
+        json_path = self._case_dir / "pack.json"
+        save_map_file(json_path, _custom_pack(), title="JSON pack")
+        py_path = self._case_dir / "pack.py"
+        save_map_file(py_path, _custom_pack(), title="Python pack")
+        txt_path = self._case_dir / "single.txt"
+        save_map_file(txt_path, [Level(1, "Plain", MICRO_ROWS)])
+        cases = [
+            (json_path, ["Alpha", "Beta"]),
+            (py_path, ["Alpha", "Beta"]),
+            (txt_path, ["single"]),
+        ]
+        for path, titles in cases:
+            with self.subTest(path=path.name):
+                win = self.make_window(self._micro_builtin())
+                with mock.patch("xorclone.app.QFileDialog.getOpenFileName",
+                                return_value=(str(path), "")):
+                    win.menu.btn_open.click()
+                    _pump(80)
+                g = win.game
+                self.assertIs(win.stack.currentWidget(), g)
+                self.assertTrue(win.custom_mode)
+                self.assertTrue(g.custom)
+                self.assertEqual(g.level.number, 1)
+                self.assertEqual(g.level.rows, MICRO_ROWS)
+                self.assertEqual([lv.title for lv in g.levels], titles)
+                self.assertEqual([lv.title for lv in win.editor.levels], titles)
+                self.assertFalse(g.btn_editor.isVisible())
+                self.assertTrue(g.editor_return)
+
+    def test_menu_open_cancel_and_invalid_files_are_handled(self):
+        win = self.make_window(self._micro_builtin())
+        with mock.patch("xorclone.app.QFileDialog.getOpenFileName",
+                        return_value=("", "")):
+            win.menu.btn_open.click()
+            _pump(30)
+        self.assertIs(win.stack.currentWidget(), win.menu)
+        self.assertFalse(win.custom_mode)
+        self.assertEqual([lv.title for lv in win.editor.levels], ["Новая карта"])
+
+        warnings = []
+
+        def record_warning(parent, title, text):
+            warnings.append((title, text))
+
+        broken = self._case_dir / "broken.json"
+        broken.write_text("{not json", encoding="utf-8")
+        with mock.patch("xorclone.app.QFileDialog.getOpenFileName",
+                        return_value=(str(broken), "")), \
+             mock.patch("xorclone.dialogs.show_warning", side_effect=record_warning):
+            win.menu.btn_open.click()
+            _pump(30)
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0][0], "Не удалось открыть карты")
+        self.assertIs(win.stack.currentWidget(), win.menu)
+        self.assertFalse(win.custom_mode)
+        self.assertEqual([lv.title for lv in win.editor.levels], ["Новая карта"])
+
+        # A syntactically valid pack with an unplayable map shows the map
+        # validation warning and does not start the game or touch the editor.
+        bad = self._case_dir / "unplayable.json"
+        bad_map = Level(1, "NoExit", tuple(r.replace("G", ".") for r in MICRO_ROWS))
+        save_map_file(bad, [bad_map])
+        warnings.clear()
+        with mock.patch("xorclone.app.QFileDialog.getOpenFileName",
+                        return_value=(str(bad), "")), \
+             mock.patch("xorclone.dialogs.show_warning", side_effect=record_warning):
+            win.menu.btn_open.click()
+            _pump(30)
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0][0], "Карта не готова")
+        self.assertIn("NoExit", warnings[0][1])
+        self.assertIs(win.stack.currentWidget(), win.menu)
+        self.assertFalse(win.custom_mode)
+        self.assertFalse(win.game.custom)
+        self.assertEqual([lv.title for lv in win.editor.levels], ["Новая карта"])
 
     def test_editor_undo_history_does_not_survive_app_close(self):
         win = self.make_window(self._micro_builtin())

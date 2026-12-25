@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWidget
 
 from . import dialogs
 from .audio import SoundEngine
@@ -39,6 +39,7 @@ class MainWindow(QMainWindow):
             enabled=bool(self.save.settings.get("sound", True))
         )
         self._help_back = "menu"
+        self._last_open_dir: str | None = None
 
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
@@ -59,6 +60,7 @@ class MainWindow(QMainWindow):
         self.menu.levels_requested.connect(lambda: self._show_levels(False))
         self.menu.help_requested.connect(lambda: self._show_help("menu"))
         self.menu.editor_requested.connect(self._show_editor)
+        self.menu.open_requested.connect(self._open_maps_from_menu)
         self.menu.quit_requested.connect(self.close)
 
         self.levels_page.back_requested.connect(self._show_menu)
@@ -119,6 +121,32 @@ class MainWindow(QMainWindow):
         self.editor.audio.play("click")
         self.stack.setCurrentWidget(self.editor)
 
+    def _open_maps_from_menu(self) -> None:
+        """Pick a saved user map pack from the main menu and start playing it."""
+        start_dir = (self._last_open_dir
+                     or getattr(self.editor, "_last_dir", str(Path.cwd())))
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Открыть карты XOR", start_dir,
+            "Карты XOR (*.json *.xormap *.py *.txt *.map);;Все файлы (*)",
+        )
+        if not path:
+            return
+        folder = str(Path(path).parent)
+        self._last_open_dir = folder
+        self.editor._last_dir = folder
+        try:
+            levels = load_map_file(path)
+        except MapFileError as exc:
+            dialogs.show_warning(self, "Не удалось открыть карты", str(exc))
+            return
+        # Same custom-map flow as an editor launch (the overlay menus keep the
+        # "Вернуться в редактор" button), but the game header hides that
+        # button.  On success the same pack is loaded into the editor so the
+        # return path lands on the maps that are being played.
+        if not self._play_custom_levels(levels, 0, from_editor=False, editor_return=True):
+            return
+        self.editor.set_pack(levels, 0, source=Path(path).name)
+
     def _return_to_editor(self) -> None:
         """Return to the editor after playing a map launched from it."""
         self._show_editor()
@@ -170,7 +198,8 @@ class MainWindow(QMainWindow):
         return self._play_custom_levels(levels, index, from_editor=True)
 
     def _play_custom_levels(self, levels, index: int = 0,
-                            from_editor: bool = False) -> bool:
+                            from_editor: bool = False,
+                            editor_return: bool | None = None) -> bool:
         """Launch a custom/generated map pack (validated before start)."""
         pack = renumber([lv for lv in levels])
         if not pack:
@@ -190,7 +219,8 @@ class MainWindow(QMainWindow):
         self._custom_set = pack
         self.levels = pack
         self.custom_mode = True
-        self.game.set_levels(pack, custom=True, from_editor=from_editor)
+        self.game.set_levels(pack, custom=True, from_editor=from_editor,
+                             editor_return=editor_return)
         self.levels_page.set_levels(pack, custom=True)
         self.game.start_level(start + 1)
         self.stack.setCurrentWidget(self.game)

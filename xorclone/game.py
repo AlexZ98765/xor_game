@@ -536,6 +536,7 @@ class GamePage(QWidget):
         self.levels = list(levels)
         self.custom = False
         self.from_editor = False
+        self.editor_return = False
         self.save = save
         self.audio = audio
         self.state: GameState | None = None
@@ -711,15 +712,28 @@ class GamePage(QWidget):
         self._repeat_timer = QTimer(self)
         self._repeat_timer.timeout.connect(self._autorepeat_step)
 
-        self._quicksave: tuple[Level, bool, GameState] | None = None
+        self._quicksave: tuple[Level, bool, GameState, bool, bool,
+                               tuple[bytes, list[bytes]]] | None = None
         self._long_slides_pending = 0
 
     def set_levels(self, levels: list[Level], custom: bool = False,
-                   from_editor: bool = False) -> None:
-        """Switch the playable set (built-in 15 levels or a custom map pack)."""
+                   from_editor: bool = False,
+                   editor_return: bool | None = None) -> None:
+        """Switch the playable set (built-in 15 levels or a custom map pack).
+
+        ``from_editor`` is only set when the pack was launched from the editor:
+        it adds the "Вернуться в редактор" button to the game header.
+        ``editor_return`` controls the same button inside the pause/result/win
+        overlay menus; when omitted it follows ``from_editor``.  Packs opened
+        from the main menu keep the overlay button but hide the header one.
+        """
         self.levels = list(levels)
         self.custom = bool(custom)
         self.from_editor = bool(from_editor) and bool(custom)
+        if editor_return is None:
+            self.editor_return = self.from_editor
+        else:
+            self.editor_return = bool(editor_return) and bool(custom)
         self._sync_editor_button()
         self._quicksave = None
         self.state = None
@@ -1007,7 +1021,7 @@ class GamePage(QWidget):
             buttons.append(("⟲  Начать заново", "secondary", self.restart))
         else:
             buttons.append(("⟲  Начать заново", "primary", self.restart))
-        if self.from_editor:
+        if self.editor_return:
             buttons.append(("Вернуться в редактор", "ghost", self._go_editor))
         buttons.append(("К уровням", "ghost", self._go_levels))
         buttons.append(("В меню", "ghost", self._go_menu))
@@ -1020,7 +1034,7 @@ class GamePage(QWidget):
             self.audio.play("blocked")
             return
         self._quicksave = (lvl, self.custom, st.clone(), self.from_editor,
-                            self.board.fog_snapshot())
+                            self.editor_return, self.board.fog_snapshot())
         self.audio.play("click")
         self._sync_save_badge()
 
@@ -1032,7 +1046,7 @@ class GamePage(QWidget):
             self.audio.play("blocked")
             return
         (saved_level, saved_custom, saved_state, saved_from_editor,
-         saved_fog) = self._quicksave
+         saved_editor_return, saved_fog) = self._quicksave
         if self.level is not saved_level or self.custom != saved_custom:
             if saved_level not in self.levels:
                 self.levels = list(self.levels)
@@ -1045,6 +1059,7 @@ class GamePage(QWidget):
                 self.lbl_title.setText(f"Уровень {idx:02d}  ·  {saved_level.title}")
             self._sync_header()
         self.from_editor = bool(saved_from_editor) and self.custom
+        self.editor_return = bool(saved_editor_return) and self.custom
         self._sync_editor_button()
         self._overlay_token += 1
         self.overlay.hide()
@@ -1145,7 +1160,7 @@ class GamePage(QWidget):
         else:
             buttons.append(("К уровням", "primary", self._go_levels))
         buttons.append(("⟲  Пройти ещё раз", "secondary", self.restart))
-        if self.from_editor:
+        if self.editor_return:
             buttons.append(("Вернуться в редактор", "ghost", self._go_editor))
         if next_level is not None:
             buttons.append(("К уровням", "ghost", self._go_levels))
@@ -1156,7 +1171,7 @@ class GamePage(QWidget):
 
     def _escape_from_win(self) -> None:
         if self._next_level_number() is None:
-            if self.from_editor:
+            if self.editor_return:
                 self._go_editor()
             else:
                 self._go_levels()
@@ -1241,7 +1256,7 @@ class GamePage(QWidget):
             ("Продолжить", "primary", self._dismiss_overlay),
             ("⟲  Начать заново", "secondary", self.restart),
         ]
-        if self.from_editor:
+        if self.editor_return:
             buttons.append(("Вернуться в редактор", "ghost", self._go_editor))
         buttons.extend([
             ("Как играть", "ghost", self.help_requested.emit),

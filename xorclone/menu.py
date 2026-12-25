@@ -94,6 +94,7 @@ class MenuPage(QWidget):
     levels_requested = Signal()
     help_requested = Signal()
     editor_requested = Signal()
+    open_requested = Signal()
     quit_requested = Signal()
 
     def __init__(self, save: SaveData, audio: SoundEngine, parent=None):
@@ -143,7 +144,17 @@ class MenuPage(QWidget):
         self.btn_editor.setToolTip("Создавать и редактировать карты 32×32, сохранять наборы и играть их")
         self.btn_editor.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_editor.clicked.connect(self._on_editor)
-        tools.addWidget(self.btn_editor)
+        tools.addWidget(self.btn_editor, 1)
+        self.btn_open = QPushButton("Открыть")
+        self.btn_open.setProperty("kind", "ghost")
+        self.btn_open.setFixedHeight(42)
+        self.btn_open.setToolTip(
+            "Открыть сохранённый набор пользовательских карт "
+            "(JSON, Python-модуль или текстовая карта) и играть его"
+        )
+        self.btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open.clicked.connect(self._on_open)
+        tools.addWidget(self.btn_open, 1)
         col.addLayout(tools)
 
         self.btn_settings = QPushButton("⚙  Настройки")
@@ -170,7 +181,9 @@ class MenuPage(QWidget):
         col.addWidget(self.lbl_progress)
 
         holder = QWidget()
-        holder.setFixedWidth(384)
+        # Wide enough for the editor and "Открыть" buttons side by side
+        # without squeezing their captions.
+        holder.setFixedWidth(436)
         holder.setLayout(col)
         row.addWidget(holder)
         row.addStretch(1)
@@ -222,6 +235,9 @@ class MenuPage(QWidget):
 
     def _on_editor(self) -> None:
         self._click(self.editor_requested)
+
+    def _on_open(self) -> None:
+        self._click(self.open_requested)
 
     def _on_settings(self) -> None:
         from .settings import SettingsDialog
