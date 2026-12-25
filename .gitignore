@@ -6,7 +6,7 @@ venv/
 *.log
 .idea/
 build/
-dist/
+*.exe
 *.spec
 /_tmp/
 /xorclone/_test_*.py
