@@ -62,6 +62,7 @@ class BoardView(QWidget):
     SLIDE_PER_CELL = 0.05
     SLIDE_MIN_DUR = 0.05
     ZOOM_CELLS = 8
+    ZOOM_LEVELS = (8, 16)
     ZOOM_MARGIN = 1
     ZOOM_PAN_PER_CELL = 0.16
     ZOOM_PAN_MAX = 0.28
@@ -117,6 +118,7 @@ class BoardView(QWidget):
         self._fog_stars_key = None
 
         self._zoomed = False
+        self._zoom_cells = 0
         self._cam_x = 0
         self._cam_y = 0
         # Last movement direction of each shield (for zoom look-ahead):
@@ -126,7 +128,7 @@ class BoardView(QWidget):
         self._manual_cam_target: tuple[int, int] | None = None
         self._death_cam_hold: tuple[int, int, float] | None = None
         self._last_cur = 0
-        # Плавный переезд окна 8×8: целевые координаты — _cam_x/_cam_y,
+        # Плавный переезд окна зума: целевые координаты — _cam_x/_cam_y,
         # отображаемые дробные — _view_x/_view_y, текущий переезд — _cam_anim.
         self._view_x = 0.0
         self._view_y = 0.0
@@ -178,7 +180,7 @@ class BoardView(QWidget):
         print(f"  ├─ Effects : {(self._perf_totals['effects'] / count) * 1000:6.2f} ms")
         print(f"  ├─ Shield  : {(self._perf_totals['shield'] / count) * 1000:6.2f} ms")
         print(f"  └─ Border  : {(self._perf_totals['border'] / count) * 1000:6.2f} ms")
-        print(f"Zoomed: {self._zoomed}, Cam: ({self._cam_x}, {self._cam_y})")
+        print(f"Zoomed: {self._zoomed} ({self._zoom_cells}), Cam: ({self._cam_x}, {self._cam_y})")
         print(f"Animating cells: {len(self._animating_cells)}, Effects: {len(self._effects)}")
         print("="*70 + "\n")
 
@@ -193,6 +195,10 @@ class BoardView(QWidget):
         self._shield_misses = 0
 
     def zoomed(self) -> bool: return self._zoomed
+
+    def zoom_cells(self) -> int:
+        """Current zoom viewport size in cells: 0 (off), 8 or 16."""
+        return self._zoom_cells
 
     # ------------------------------------------------------------------
     # Animation policy (registry + "disable animations" setting)
@@ -277,15 +283,24 @@ class BoardView(QWidget):
         self._prev_cam = (0, 0)
         self._prev_gate_sig = (False, False)
 
-    def set_zoomed(self, on: bool) -> None:
-        on = bool(on)
-        if on == self._zoomed: return
-        self._zoomed = on
+    def _set_zoom(self, cells: int) -> None:
+        cells = int(cells)
+        if cells not in self.ZOOM_LEVELS:
+            cells = 0
+        if cells == self._zoom_cells and bool(cells) == self._zoomed:
+            return
+        was_zoomed = self._zoomed
+        self._zoomed = bool(cells)
+        self._zoom_cells = cells
         self._manual_camera = False
         self._manual_cam_target = None
         self._death_cam_hold = None
-        if on and self.state is not None:
+        if self._zoomed and not was_zoomed:
             self._player_leads = [[1, 1], [1, 1]]
+        # The base pixmap is painted for one exact viewport; switching between
+        # 8x8 and 16x16 must never patch it through the dirty-rect shortcut.
+        self._base = None
+        self._base_key = None
         self._invalidate()
         self._fog_main_pixmap = self._fog_main_key = None
         self._fog_stars_pixmap = self._fog_stars_key = None
@@ -294,11 +309,32 @@ class BoardView(QWidget):
         self._sync_timer()
         self.update()
 
+    def set_zoomed(self, on: bool) -> None:
+        on = bool(on)
+        if on == self._zoomed:
+            return
+        self._set_zoom(self.ZOOM_CELLS if on else 0)
+
+    def set_zoom_cells(self, cells: int) -> None:
+        """Select a zoom viewport (8 or 16 cells); any other value turns it off."""
+        self._set_zoom(cells)
+
+    def cycle_zoom(self) -> int:
+        """Cycle the zoom modes: off -> 8x8 -> 16x16 -> off."""
+        levels = self.ZOOM_LEVELS
+        if self._zoom_cells in levels:
+            idx = levels.index(self._zoom_cells)
+            nxt = levels[idx + 1] if idx + 1 < len(levels) else 0
+        else:
+            nxt = levels[0]
+        self._set_zoom(nxt)
+        return self._zoom_cells
+
     def manual_camera(self) -> bool:
         return self._manual_camera
 
     def _target_for_pos(self, px: int, py: int) -> tuple[int, int]:
-        win = self.ZOOM_CELLS
+        win = self._zoom_cells or self.ZOOM_CELLS
         lead_x, lead_y = 1, 1
         if self.state is not None:
             lead_x, lead_y = self._player_leads[self.state.cur]
@@ -316,7 +352,7 @@ class BoardView(QWidget):
         return max(0, min(W - win, cx)), max(0, min(H - win, cy))
 
     def _camera_target(self) -> tuple[int, int]:
-        """Integer camera cell that should be at the top-left of the 8x8 view."""
+        """Integer camera cell that should be at the top-left of the zoom view."""
         st = self.state
         if st is None or not self._zoomed:
             return 0, 0
@@ -341,7 +377,7 @@ class BoardView(QWidget):
         """Move the zoomed viewport to a cell clicked on the minimap."""
         if not self._zoomed:
             return False
-        win = self.ZOOM_CELLS
+        win = self._zoom_cells or self.ZOOM_CELLS
         tx = max(0, min(W - win, int(gx) - win // 2))
         ty = max(0, min(H - win, int(gy) - win // 2))
         self._manual_camera = True
@@ -449,11 +485,12 @@ class BoardView(QWidget):
     def _in_view(self, gx: int, gy: int) -> bool:
         if not self._zoomed: return True
         vx, vy = self._camera_view()
-        return (gx + 1 > vx and gx < vx + self.ZOOM_CELLS
-                and gy + 1 > vy and gy < vy + self.ZOOM_CELLS)
+        win = self._zoom_cells or self.ZOOM_CELLS
+        return (gx + 1 > vx and gx < vx + win
+                and gy + 1 > vy and gy < vy + win)
 
     def _cell_size(self, side: float) -> float:
-        return side / self.ZOOM_CELLS if self._zoomed else side / W
+        return side / self._zoom_cells if self._zoomed else side / W
 
     def set_state(self, state: GameState | None, reset: bool = False) -> None:
         self.state = state
@@ -895,7 +932,7 @@ class BoardView(QWidget):
                     if st is not None else (False, False))
 
         key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open,
-               gate_sig, cam, self._zoomed)
+               gate_sig, self._zoom_cells, cam, self._zoomed)
         if (self._base is not None and self._base_key == key
                 and self._base.width() == expected_px
                 and self._base.height() == expected_px):
@@ -949,8 +986,8 @@ class BoardView(QWidget):
             # A fractional camera shows a 9th (or 9x9) partially visible cell.
             x0 = max(0, int(math.floor(vx)))
             y0 = max(0, int(math.floor(vy)))
-            x1 = min(W, int(math.ceil(vx + self.ZOOM_CELLS)))
-            y1 = min(H, int(math.ceil(vy + self.ZOOM_CELLS)))
+            x1 = min(W, int(math.ceil(vx + self._zoom_cells)))
+            y1 = min(H, int(math.ceil(vy + self._zoom_cells)))
         else:
             vx = vy = 0.0
             x0 = y0 = 0
@@ -999,8 +1036,8 @@ class BoardView(QWidget):
             vx, vy = self._camera_view()
             x0 = max(0, int(math.floor(vx)))
             y0 = max(0, int(math.floor(vy)))
-            x1 = min(W, int(math.ceil(vx + self.ZOOM_CELLS)))
-            y1 = min(H, int(math.ceil(vy + self.ZOOM_CELLS)))
+            x1 = min(W, int(math.ceil(vx + self._zoom_cells)))
+            y1 = min(H, int(math.ceil(vy + self._zoom_cells)))
         else:
             vx = vy = 0.0
             x0 = y0 = 0
@@ -1044,7 +1081,8 @@ class BoardView(QWidget):
     def _render_anim_cache(self, side: float, dpr: float, cs: float, cam_x: float, cam_y: float, t: float, exit_open: bool) -> QPixmap:
         """Рендерит анимированные объекты в pixmap — кэшируется по времени."""
         t_bucket = int(t / self.ANIM_CACHE_INTERVAL)
-        key = (round(side, 2), round(dpr, 3), t_bucket, cam_x, cam_y, self._zoomed, exit_open,
+        key = (round(side, 2), round(dpr, 3), t_bucket, cam_x, cam_y,
+               self._zoom_cells, self._zoomed, exit_open,
                tuple(self._fields), tuple(self._teleports), tuple(self._exits))
         if self._anim_cache is not None and self._anim_cache_key == key:
             if self.ENABLE_PERFORMANCE_LOGGING:
@@ -1084,8 +1122,8 @@ class BoardView(QWidget):
 
         if self._zoomed:
             cam_x, cam_y = self._camera_view()
-            w = float(self.ZOOM_CELLS)
-            main_key = (round(side, 2), round(dpr, 3), revealed,
+            w = float(self._zoom_cells or self.ZOOM_CELLS)
+            main_key = (round(side, 2), round(dpr, 3), revealed, self._zoom_cells,
                         "zoom-view", cam_x, cam_y)
             if self._fog_main_pixmap is None or self._fog_main_key != main_key:
                 self._fog_main_pixmap = render_fog_view(
@@ -1093,7 +1131,7 @@ class BoardView(QWidget):
                 )
                 self._fog_main_key = main_key
             stars_key = (round(side, 2), round(dpr, 3), revealed, 0,
-                         "zoom-view", cam_x, cam_y)
+                         self._zoom_cells, "zoom-view", cam_x, cam_y)
             if self._fog_stars_pixmap is None or self._fog_stars_key != stars_key:
                 self._fog_stars_pixmap = render_fog_stars_view(
                     side, dpr, revealed, cam_x, cam_y, w, t=self._time,
@@ -1125,7 +1163,8 @@ class BoardView(QWidget):
         cam_target = (self._cam_x, self._cam_y) if self._zoomed else (0, 0)
 
         win_icon = self._win_exit_player if self._win_exit_active else None
-        key = (round(side, 2), round(dpr, 3), cs, cam_x, cam_y, self._zoomed,
+        key = (round(side, 2), round(dpr, 3), cs, cam_x, cam_y,
+               self._zoom_cells, self._zoomed,
                positions[0], positions[1], st.cur, tuple(st.alive),
                has_shield_slide, pin_active, cam_target, win_icon)
         if self._shield_cache is not None and self._shield_cache_key == key:

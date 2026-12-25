@@ -513,6 +513,122 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertEqual(board._cam_y + board.ZOOM_CELLS - 1
                          - st.active_pos()[1], 3)
 
+    def test_zoom_16_camera_uses_same_rules_as_8(self):
+        rows = room((1, 1, 30, 30), {
+            (15, 15): "B", (28, 28): "A", (2, 29): "G",
+        })
+        board = self.make_board(rows)
+        board.set_zoom_cells(16)
+        self.app.processEvents()
+        self.assertTrue(board.zoomed())
+        self.assertEqual(board.zoom_cells(), 16)
+        st = board.state
+        side = board.board_rect().width()
+        self.assertAlmostEqual(board._cell_size(side), side / 16.0)
+        # Default lead (right/down): shield sits one cell right of centre.
+        self.assertEqual((board._cam_x, board._cam_y), (7, 7))
+        self.assertEqual((st.active_pos()[0] - board._cam_x,
+                          st.active_pos()[1] - board._cam_y), (8, 8))
+
+        # Moving left shifts the shield one cell left of centre, then the
+        # camera follows one cell at a time, exactly like the 8x8 mode.
+        self.assertTrue(st.do_move(LEFT))
+        board.notify_events(list(st.events))
+        self.assertEqual((board._cam_x, board._cam_y), (7, 7))
+        self.assertEqual((st.active_pos()[0] - board._cam_x,
+                          st.active_pos()[1] - board._cam_y), (7, 8))
+        self.assertTrue(st.do_move(LEFT))
+        with mock.patch("xorclone.board.time.monotonic", return_value=100.0):
+            board.notify_events(list(st.events))
+        self.assertEqual(st.active_pos(), (13, 15))
+        self.assertEqual((board._cam_x, board._cam_y), (6, 7))
+        self.assertEqual(st.active_pos()[0] - board._cam_x, 7)
+        self.assertIsNotNone(board._cam_anim)
+        dur = board._cam_anim[5]
+
+        # Mid-pan the active shield stays pinned on screen, then lands on the
+        # target cell after the pan completes.
+        with mock.patch("xorclone.board.time.monotonic",
+                        return_value=100.0 + dur * 0.5):
+            self.assertTrue(board._advance_camera())
+            self.assertTrue(board._camera_pin_active())
+            vis = board._shield_visual_pos(st.cur, st.active_pos())
+            vx, vy = board._camera_view()
+            self.assertAlmostEqual(vis[0] - vx, 7.0, places=3)
+            self.assertAlmostEqual(vis[1] - vy, 8.0, places=3)
+            self.assertFalse(board.grab().isNull())
+        with mock.patch("xorclone.board.time.monotonic",
+                        return_value=100.0 + dur + 0.01):
+            self.assertFalse(board._advance_camera())
+        self.assertEqual((board._view_x, board._view_y), (6.0, 7.0))
+        self.assertIsNone(board._cam_anim)
+
+        # Moving back right returns the shield one cell right of centre and
+        # the camera tracks it with the same look-ahead.
+        self.assertTrue(st.do_move(RIGHT))
+        self.assertTrue(st.do_move(RIGHT))
+        self.assertTrue(st.do_move(RIGHT))
+        board.notify_events(list(st.events))
+        self.assertEqual(st.active_pos(), (16, 15))
+        self.assertEqual((board._cam_x, board._cam_y), (8, 7))
+        self.assertEqual(st.active_pos()[0] - board._cam_x, 8)
+
+        # Minimap navigation uses the half-window offset for 16x16 as well.
+        self.assertTrue(board.pan_to_map_cell(20, 20))
+        self.assertTrue(board.manual_camera())
+        self.assertEqual(board._manual_cam_target, (12, 12))
+        self.assertEqual((board._cam_x, board._cam_y), (12, 12))
+
+    def test_cycle_zoom_modes_and_invalidate_caches(self):
+        board = self.make_board(CORNER_ROWS)
+        board.grab()
+        self.assertFalse(board.zoomed())
+        self.assertEqual(board.zoom_cells(), 0)
+        key_off = board._base_key
+
+        self.assertEqual(board.cycle_zoom(), 8)
+        self.assertEqual(board.zoom_cells(), 8)
+        self.assertTrue(board.zoomed())
+        self.assertIsNone(board._base)
+        self.assertIsNone(board._fog_main_pixmap)
+        self.assertEqual((board._cam_x, board._cam_y), (0, 0))
+        board.grab()
+        key_8 = board._base_key
+        self.assertNotEqual(key_8, key_off)
+        self.assertTrue(board._base_surface[2])
+
+        # Switching 8x8 -> 16x16 at the very same camera position must not
+        # reuse the 8x8 base or fog pixmaps.
+        self.assertEqual(board.cycle_zoom(), 16)
+        self.assertEqual(board.zoom_cells(), 16)
+        self.assertTrue(board.zoomed())
+        self.assertIsNone(board._base)
+        self.assertIsNone(board._fog_main_key)
+        board.grab()
+        key_16 = board._base_key
+        self.assertNotEqual(key_16, key_8)
+        self.assertIn(16, key_16)
+        self.assertEqual((board._cam_x, board._cam_y), (0, 0))
+        self.assertEqual(board._base_surface[2], True)
+
+        self.assertEqual(board.cycle_zoom(), 0)
+        self.assertFalse(board.zoomed())
+        self.assertEqual(board.zoom_cells(), 0)
+        self.assertIsNone(board._base)
+        self.assertEqual((board._cam_x, board._cam_y), (0, 0))
+        board.grab()
+        self.assertFalse(board._base_surface[2])
+
+        # Boolean API selects the default 8x8 mode and is a no-op once zoomed.
+        board.set_zoomed(True)
+        self.assertEqual(board.zoom_cells(), 8)
+        board.set_zoom_cells(16)
+        board.set_zoomed(True)
+        self.assertEqual(board.zoom_cells(), 16)
+        board.set_zoomed(False)
+        self.assertFalse(board.zoomed())
+        self.assertEqual(board.zoom_cells(), 0)
+
     def test_zoom_waits_for_death_animation_before_focusing_second_shield(self):
         rows = room((1, 1, 30, 30), {
             (6, 5): "B", (7, 5): "z", (20, 20): "A", (2, 29): "G",

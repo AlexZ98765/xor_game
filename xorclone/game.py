@@ -678,7 +678,7 @@ class GamePage(QWidget):
                                            "Переключить вид стен (V)", None, 54,
                                            self.toggle_walls)
         self.btn_zoom = self._make_button("⛶  Зум: выкл", "ghost",
-                                          "Приблизить карту — окно 8×8 вокруг активного щита (X)",
+                                          "Приблизить карту — окно 8×8 или 16×16 вокруг активного щита (X)",
                                           None, 54, self.toggle_zoom)
         right_col.addWidget(self.btn_restart)
         right_col.addWidget(self.btn_undo)
@@ -851,12 +851,22 @@ class GamePage(QWidget):
         self.btn_sound.setText("♪  Звук: вкл" if on else "♪  Звук: выкл")
 
     def _sync_zoom_button(self) -> None:
-        on = bool(self.board is not None and self.board.zoomed())
-        self.btn_zoom.setText("⛶  Зум: вкл" if on else "⛶  Зум: выкл")
-        self.btn_zoom.setToolTip(
-            "Вернуть полный вид карты (X)" if on else
-            "Приблизить карту — окно 8×8 вокруг активного щита (X)"
-        )
+        cells = int(self.board.zoom_cells()) if self.board is not None else 0
+        levels = BoardView.ZOOM_LEVELS
+        if cells in levels:
+            idx = levels.index(cells)
+            nxt = levels[idx + 1] if idx + 1 < len(levels) else None
+            self.btn_zoom.setText(f"⛶  Зум {cells}×{cells}")
+            self.btn_zoom.setToolTip(
+                f"Окно {cells}×{cells} — нажмите, чтобы переключить на {nxt}×{nxt} (X)"
+                if nxt is not None else
+                f"Окно {cells}×{cells} — нажмите, чтобы вернуть полный вид карты (X)"
+            )
+        else:
+            self.btn_zoom.setText("⛶  Зум: выкл")
+            self.btn_zoom.setToolTip(
+                "Приблизить карту — окно 8×8 или 16×16 вокруг активного щита (X)"
+            )
 
     def _sync_save_badge(self) -> None:
         qs = self._quicksave
@@ -1213,7 +1223,7 @@ class GamePage(QWidget):
 
     def toggle_zoom(self) -> None:
         self._stop_autorepeat()
-        self.board.set_zoomed(not self.board.zoomed())
+        self.board.cycle_zoom()
         self._sync_zoom_button()
         self.board.update()
         self.setFocus()
@@ -1247,7 +1257,7 @@ class GamePage(QWidget):
             f"<b style='color:{theme.TEXT}'>Сменить щит:</b> Пробел / Tab &nbsp;·&nbsp; "
             f"<b style='color:{theme.TEXT}'>Отменить ход:</b> Z / Backspace<br>"
             f"<b style='color:{theme.TEXT}'>Заново:</b> R &nbsp;·&nbsp; "
-            f"<b style='color:{theme.TEXT}'>Зум 8×8:</b> X<br>"
+            f"<b style='color:{theme.TEXT}'>Зум 8×8 / 16×16:</b> X<br>"
             f"<b style='color:{theme.TEXT}'>Быстрое сохр./загр.:</b> F5 / F9<br>"
             f"<b style='color:{theme.TEXT}'>Цель:</b> собрать все маски и дойти до выхода."
             f"</div>"

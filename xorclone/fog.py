@@ -89,8 +89,8 @@ def _cell_data(gx: int, gy: int):
     return data
 
 # ---------------------------------------------------------------------------
-# Fractional-camera view (zoom pan): renders an 8x8-cell viewport whose
-# top-left corner may sit between cells, using full-board revealed bytes.
+# Fractional-camera view (zoom pan): renders an 8x8- or 16x16-cell viewport
+# whose top-left corner may sit between cells, using full-board revealed bytes.
 # ---------------------------------------------------------------------------
 def render_fog_view(side: float, dpr: float, revealed: bytes,
                     view_x: float, view_y: float, view_cells: float,

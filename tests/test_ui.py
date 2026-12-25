@@ -395,6 +395,96 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual((g.board._cam_x, g.board._cam_y), (1, 2))
         self.assertEqual((g.board._view_x, g.board._view_y), (1.0, 2.0))
 
+    def test_zoom_cycles_8_and_16_via_key_and_button(self):
+        win, g = self._game()
+        self.assertEqual(g.board.zoom_cells(), 0)
+        self.assertEqual(g.btn_zoom.text(), "⛶  Зум: выкл")
+        _key(g, Qt.Key.Key_X)
+        self.assertTrue(g.board.zoomed())
+        self.assertEqual(g.board.zoom_cells(), 8)
+        self.assertEqual(g.btn_zoom.text(), "⛶  Зум 8×8")
+        self.assertIn("16×16", g.btn_zoom.toolTip())
+        self.assertEqual((g.board._cam_x, g.board._cam_y), (0, 1))
+
+        _key(g, Qt.Key.Key_X)
+        self.assertTrue(g.board.zoomed())
+        self.assertEqual(g.board.zoom_cells(), 16)
+        self.assertEqual(g.btn_zoom.text(), "⛶  Зум 16×16")
+        self.assertIn("полный вид", g.btn_zoom.toolTip())
+        # Micro map shield B at (4, 5): the 16x16 window starts at (0, 0).
+        self.assertEqual((g.board._cam_x, g.board._cam_y), (0, 0))
+        self.assertFalse(g.board.grab().isNull())
+
+        # The on-screen button follows the same off -> 8 -> 16 -> off cycle.
+        g.btn_zoom.click()
+        _pump(30)
+        self.assertFalse(g.board.zoomed())
+        self.assertEqual(g.board.zoom_cells(), 0)
+        self.assertEqual(g.btn_zoom.text(), "⛶  Зум: выкл")
+        self.assertEqual((g.board._cam_x, g.board._cam_y), (0, 0))
+        g.btn_zoom.click()
+        _pump(30)
+        self.assertEqual(g.board.zoom_cells(), 8)
+        self.assertEqual(g.btn_zoom.text(), "⛶  Зум 8×8")
+        g.btn_zoom.click()
+        _pump(30)
+        self.assertEqual(g.board.zoom_cells(), 16)
+        self.assertEqual(g.btn_zoom.text(), "⛶  Зум 16×16")
+
+        # Starting the level again resets zoom to off.
+        g.start_level(1)
+        _pump(30)
+        self.assertFalse(g.board.zoomed())
+        self.assertEqual(g.board.zoom_cells(), 0)
+        self.assertEqual(g.btn_zoom.text(), "⛶  Зум: выкл")
+
+    def test_zoom_16_minimap_recenter_and_first_key_swallowed(self):
+        from PySide6.QtCore import QPoint
+
+        win, g = self._game()
+        _key(g, Qt.Key.Key_X)
+        _key(g, Qt.Key.Key_X)  # 16x16
+        board = g.board
+        self.assertEqual(board.zoom_cells(), 16)
+
+        def click_minimap_cell(gx: int, gy: int) -> None:
+            rect = g.radar_card._mini_rect()
+            x = int(rect.x() + rect.width() * (gx + 0.5) / 32.0)
+            y = int(rect.y() + rect.height() * (gy + 0.5) / 32.0)
+            QTest.mouseClick(g.radar_card, Qt.MouseButton.LeftButton,
+                             pos=QPoint(x, y))
+            _pump(30)
+
+        click_minimap_cell(20, 20)
+        self.assertTrue(board.manual_camera())
+        self.assertEqual(board._manual_cam_target, (12, 12))
+        self.assertEqual((board._cam_x, board._cam_y), (12, 12))
+        before_pos = g.state.active_pos()
+        before_moves = g.state.moves_used
+
+        # X normally cycles 16x16 -> off, but while detached it only recentres.
+        _key(g, Qt.Key.Key_X)
+        self.assertFalse(board.manual_camera())
+        self.assertTrue(board.zoomed())
+        self.assertEqual(board.zoom_cells(), 16)
+        self.assertEqual(g.state.active_pos(), before_pos)
+        self.assertEqual(g.state.moves_used, before_moves)
+        self.assertEqual((board._cam_x, board._cam_y), (0, 0))
+
+        # Same swallowing rule for a movement key; the next press moves.
+        click_minimap_cell(25, 5)
+        self.assertTrue(board.manual_camera())
+        self.assertEqual(board._manual_cam_target, (16, 0))
+        _key(g, Qt.Key.Key_Right)
+        self.assertFalse(board.manual_camera())
+        self.assertEqual(g.state.active_pos(), before_pos)
+        self.assertEqual(g.state.moves_used, before_moves)
+        self.assertEqual((board._cam_x, board._cam_y), (0, 0))
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.active_pos(), (5, 5))
+        self.assertEqual(g.state.moves_used, before_moves + 1)
+        self.assertEqual(board.zoom_cells(), 16)
+
     def test_minimap_click_navigates_zoom_and_any_key_recenters_only(self):
         from PySide6.QtCore import QPoint
 
