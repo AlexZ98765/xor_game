@@ -767,10 +767,11 @@ class GamePage(QWidget):
         self._hold_timer.timeout.connect(self._begin_autorepeat)
         self._repeat_timer = QTimer(self)
         self._repeat_timer.timeout.connect(self._autorepeat_step)
-        # When a move enters an active object (door, teleport, pickup, ...)
-        # that has a configured message, the message is shown first and the
-        # move logic runs after the popup has been displayed.
-        self._pending_move: tuple[int, frozenset[tuple[int, int]]] | None = None
+        # When a shield steps onto an active object (door, teleport, pickup,
+        # ...) with a configured message, the shield first enters the cell,
+        # then the message is shown, and only after it finishes does the
+        # object's logic run.
+        self._pending_move: tuple | None = None
         self._pending_move_timer = QTimer(self)
         self._pending_move_timer.setSingleShot(True)
         self._pending_move_timer.timeout.connect(self._finish_pending_move)
@@ -811,7 +812,7 @@ class GamePage(QWidget):
         self.btn_editor.setVisible(bool(self.from_editor))
 
     def _go_editor(self) -> None:
-        self._cancel_pending_move()
+        self._cancel_pending_move(rollback=True)
         self._stop_autorepeat()
         self._overlay_token += 1
         self.overlay.hide()
@@ -954,21 +955,25 @@ class GamePage(QWidget):
             return False
         if self._pending_move is not None:
             return False
+        staged = None
         if st.settings.messages:
-            changes_state, messages = st.preview_move(direction)
-            if changes_state and messages:
-                # Active objects (door, teleport, pickups, levers, ...) must
-                # show their configured message before their logic is applied.
-                self._show_event_popups(messages)
-                suppressed = frozenset((int(ev[1]), int(ev[2])) for ev in messages)
-                self._pending_move = (direction, suppressed)
-                # Board popups have a minimum lifetime of 0.3 s; wait until
-                # the message has fully finished before running object logic.
-                popup_sec = max(0.3, float(config.POPUP_DURATION_SEC))
-                delay_ms = max(1, int(round((popup_sec + 0.05) * 1000)))
-                self._pending_move_timer.start(delay_ms)
-                self.setFocus()
-                return False
+            staged = st.begin_active_move(direction)
+        if staged is not None:
+            messages, post, pre = staged
+            suppressed = frozenset((int(ev[1]), int(ev[2])) for ev in messages)
+            self._pending_move = (direction, suppressed, post, pre)
+            # The shield has already stepped onto the object's cell: repaint
+            # the board first so the message appears on top of that view.
+            self.board.refresh()
+            self.update_hud()
+            self._show_event_popups(messages)
+            # Board popups have a minimum lifetime of 0.3 s; wait until the
+            # message has fully finished before running the object's logic.
+            popup_sec = max(0.3, float(config.POPUP_DURATION_SEC))
+            delay_ms = max(1, int(round((popup_sec + 0.05) * 1000)))
+            self._pending_move_timer.start(delay_ms)
+            self.setFocus()
+            return False
         return self._perform_move(direction)
 
     def _finish_pending_move(self) -> None:
@@ -976,16 +981,30 @@ class GamePage(QWidget):
         self._pending_move = None
         if pending is None:
             return
-        direction, suppressed = pending
+        _direction, suppressed, post, _pre = pending
         st = self.state
-        if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
+        if st is None or self.overlay.isVisible():
             return
-        self._perform_move(direction, suppress_message_cells=suppressed)
+        st.adopt_move_result(post)
+        events = list(st.events)
+        slides = self.board.notify_events(events)
+        self._play_action_sounds(events, slides, True)
+        self._show_event_popups(events, suppressed)
+        self.update_hud()
+        self.setFocus()
+        self._after_action()
 
-    def _cancel_pending_move(self) -> None:
+    def _cancel_pending_move(self, *, rollback: bool = False) -> None:
         if hasattr(self, "_pending_move_timer"):
             self._pending_move_timer.stop()
+        pending = self._pending_move
         self._pending_move = None
+        if rollback and pending is not None and self.state is not None:
+            _direction, _suppressed, _post, pre = pending
+            self.state.adopt_move_result(pre)
+            self.board.clear_popups()
+            self.board.refresh()
+            self.update_hud()
 
     def _perform_move(self, direction: int,
                       suppress_message_cells=frozenset()) -> bool:
@@ -1324,8 +1343,7 @@ class GamePage(QWidget):
 
     def undo(self) -> None:
         if self._pending_move is not None:
-            self._cancel_pending_move()
-            self.board.clear_popups()
+            self._cancel_pending_move(rollback=True)
             self.setFocus()
             return
         self._stop_autorepeat()
@@ -1369,7 +1387,7 @@ class GamePage(QWidget):
 
     def _show_settings(self) -> None:
         from .settings import SettingsDialog
-        self._cancel_pending_move()
+        self._cancel_pending_move(rollback=True)
         self._stop_autorepeat()
         dlg = SettingsDialog(self.save, self.audio, self)
         dlg.exec()
@@ -1386,7 +1404,7 @@ class GamePage(QWidget):
         self.setFocus()
 
     def _show_pause(self) -> None:
-        self._cancel_pending_move()
+        self._cancel_pending_move(rollback=True)
         self._stop_autorepeat()
         st = self.state
         lvl = self.level
@@ -1438,12 +1456,12 @@ class GamePage(QWidget):
             self.overlay._on_escape()
 
     def _go_levels(self) -> None:
-        self._cancel_pending_move()
+        self._cancel_pending_move(rollback=True)
         self._hide_for_navigation()
         self.levels_requested.emit()
 
     def _go_menu(self) -> None:
-        self._cancel_pending_move()
+        self._cancel_pending_move(rollback=True)
         self._hide_for_navigation()
         self.menu_requested.emit()
 

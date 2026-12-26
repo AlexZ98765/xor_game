@@ -1320,6 +1320,34 @@ class TestSurpriseAndMessages(unittest.TestCase):
                             settings=LevelSettings(messages=((3, 5, "Стена"),)))
         self.assertEqual(blocked.preview_move(LEFT)[0], False)
 
+    def test_begin_active_move_steps_onto_object_before_effect(self):
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 8): "A",
+        })
+        settings = LevelSettings(messages=((5, 5, "Маска с секретом"),))
+        st = GameState(rows, settings=settings)
+        staged = st.begin_active_move(RIGHT)
+        self.assertIsNotNone(staged)
+        messages, post, pre = staged
+        self.assertEqual(messages, [("message", 5, 5, "Маска с секретом")])
+        # Intermediate state: shield is on the mask cell, pickup not applied.
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.moves_used, 1)
+        self.assertEqual(st.masks_collected, 0)
+        self.assertEqual(char_at(st, 5, 5), "B")
+        self.assertEqual(pre.masks_collected, 0)
+        self.assertEqual(pre.active_pos(), (4, 5))
+        # Applying the precomputed result performs the mask pickup once.
+        st.adopt_move_result(post)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.moves_used, 1)
+        self.assertEqual(st.masks_collected, 1)
+        self.assertEqual(char_at(st, 5, 5), "B")
+        self.assertTrue(st.undo())
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.masks_collected, 0)
+        self.assertEqual(char_at(st, 5, 5), "m")
+
     def test_exit_door_message_is_emitted_before_win_event(self):
         rows = room((4, 4, 10, 10), {
             (4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 8): "A",

@@ -1182,20 +1182,25 @@ class BoardView(QWidget):
             ty = y + pad_y
             p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, th),
                        flags_wrap, text)
-            if popup.get("big_number"):
+            # Subtitle (e.g. "Теперь нужно собрать:") goes above the big
+            # number, not below it.
+            if subtitle:
                 ty += th + gap
+                p.setFont(m["font_s"])
+                p.setPen(_c(accent, alpha))
+                p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, sh),
+                           flags_wrap, subtitle)
+                ty += sh - 2.0
+            if popup.get("big_number"):
+                if subtitle:
+                    ty += gap
+                else:
+                    ty += th + gap
                 p.setFont(m["font_b"])
                 p.setPen(_c(accent, alpha))
                 p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, m["bh"]),
                            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                            str(popup["big_number"]))
-                ty += m["bh"] - 2.0
-            if subtitle:
-                ty += gap
-                p.setFont(m["font_s"])
-                p.setPen(_c(accent, alpha))
-                p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, sh),
-                           flags_wrap, subtitle)
 
     def _render_base(self, side: float, dpr: float) -> QPixmap:
         """Рендерит базу — кэшируется до изменения карты."""

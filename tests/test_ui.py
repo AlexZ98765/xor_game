@@ -639,12 +639,15 @@ class TestGameplayScreen(UITestCase):
         with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
              mock.patch.object(config, "POPUP_FADE_SEC", 0.05):
             _key(g, Qt.Key.Key_Down)
-            # The configured message is shown first; Surprise is not yet
-            # activated, the shield is still on its previous cell.
+            # The shield has already stepped onto the Surprise cell, but the
+            # configured message is shown first and Surprise is not yet active.
             self.assertEqual([p["text"] for p in g.board.active_popups()],
                              ["Секрет Сюрприза"])
-            self.assertEqual(g.state.active_pos(), (4, 5))
-            self.assertEqual(g.state.moves_used, 0)
+            self.assertEqual(g.state.active_pos(), (4, 6))
+            self.assertEqual(g.state.moves_used, 1)
+            self.assertNotIn("Количество масок выросло!",
+                             [p["text"] for p in g.board.active_popups()])
+            self.assertFalse(g.board.grab().isNull())
             _pump(420)
             # After the message, Surprise logic runs and shows its own popup.
             self.assertEqual(g.state.active_pos(), (4, 6))
@@ -668,15 +671,19 @@ class TestGameplayScreen(UITestCase):
         with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
              mock.patch.object(config, "POPUP_FADE_SEC", 0.05):
             _key(g, Qt.Key.Key_Right)
+            # Shield is already on the mask cell, pickup waits for the message.
+            self.assertEqual(g.state.active_pos(), (5, 5))
+            self.assertEqual(g.state.moves_used, 1)
             self.assertEqual(g.state.masks_collected, 0)
-            self.assertEqual(g.state.active_pos(), (4, 5))
             popups = g.board.active_popups()
             self.assertEqual(len(popups), 1)
             self.assertEqual(popups[0]["text"], "Первая маска!")
             self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (5.0, 5.0))
+            self.assertFalse(g.board.grab().isNull())
             _pump(420)
             self.assertEqual(g.state.masks_collected, 1)
             self.assertEqual(g.state.active_pos(), (5, 5))
+            self.assertEqual(g.state.moves_used, 1)
             self.assertEqual(g.board.active_popups(), [])
             _pump(120)
             _key(g, Qt.Key.Key_Right)  # second mask has no message
@@ -690,6 +697,7 @@ class TestGameplayScreen(UITestCase):
             self.assertEqual([p["text"] for p in g.board.active_popups()],
                              ["Первая маска!"])
             self.assertEqual(g.state.masks_collected, 0)
+            self.assertEqual(g.state.active_pos(), (5, 5))
             _pump(420)
             self.assertEqual(g.state.masks_collected, 1)
             self.assertEqual(g.board.active_popups(), [])
@@ -708,9 +716,13 @@ class TestGameplayScreen(UITestCase):
         with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
              mock.patch.object(config, "POPUP_FADE_SEC", 0.05):
             _key(g, Qt.Key.Key_Right)
-            self.assertEqual(g.state.active_pos(), (4, 5))
+            # The shield is already standing on the teleport pad, but the
+            # teleport logic has not fired yet.
+            self.assertEqual(g.state.active_pos(), (5, 5))
+            self.assertEqual(g.state.moves_used, 1)
             self.assertEqual([p["text"] for p in g.board.active_popups()],
                              ["Вход в телепорт"])
+            self.assertFalse(g.board.grab().isNull())
             _pump(420)
             self.assertEqual(g.state.active_pos(), (9, 5))
             self.assertEqual(g.state.moves_used, 1)
@@ -718,7 +730,9 @@ class TestGameplayScreen(UITestCase):
             # Undo returns before the teleport; the message can show again.
             _key(g, Qt.Key.Key_Z)
             self.assertEqual(g.state.active_pos(), (4, 5))
+            self.assertEqual(g.state.moves_used, 0)
             _key(g, Qt.Key.Key_Right)
+            self.assertEqual(g.state.active_pos(), (5, 5))
             self.assertEqual([p["text"] for p in g.board.active_popups()],
                              ["Вход в телепорт"])
 
@@ -737,11 +751,13 @@ class TestGameplayScreen(UITestCase):
             self.assertEqual(g.state.masks_collected, 1)
             _key(g, Qt.Key.Key_Right)  # step into the door
             self.assertEqual(g.state.status, "playing")
-            self.assertEqual(g.state.active_pos(), (5, 5))
+            self.assertEqual(g.state.active_pos(), (6, 5))
+            self.assertEqual(g.state.moves_used, 2)
             self.assertEqual([p["text"] for p in g.board.active_popups()],
                              ["Дверь открыта"])
             _pump(420)
             self.assertEqual(g.state.status, "won")
+            self.assertEqual(g.state.active_pos(), (6, 5))
             _pump(900)
             self.assertTrue(g.overlay.isVisible())
             self.assertEqual(g.overlay.mode, "win")

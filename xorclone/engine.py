@@ -1523,6 +1523,77 @@ class GameState:
                     if ev and ev[0] == "message"]
         return changed, messages
 
+    def begin_active_move(self, direction: int):
+        """Step the shield onto an active object and stop before its effect.
+
+        Returns ``(messages, post_state, pre_state)`` when the adjacent cell
+        is an active object with an untriggered configured message and the
+        move would change the state.  ``self`` is left in the intermediate
+        state: the shield has already stepped onto the object's cell (one
+        move is counted), but pickups/teleport/door/gate/lever/spikes/etc.
+        have not fired yet.  Call :meth:`adopt_move_result` with ``post_state``
+        after the message has been shown to apply the object's logic.
+
+        Returns ``None`` when the move is not such an interaction.
+        """
+        if self.status != STATUS_PLAYING or self.moves_remaining <= 0:
+            return None
+        if direction not in DELTA or not self.settings.messages:
+            return None
+        pos = self.player_pos(self.cur)
+        if pos is None:
+            return None
+        px, py = pos
+        tx = px + DELTA_X[direction]
+        ty = py + DELTA_Y[direction]
+        if not (0 <= tx < W and 0 <= ty < H):
+            return None
+        if (tx, ty) in self._triggered_messages:
+            return None
+        if not self.settings.message_at(tx, ty):
+            return None
+        target_idx = ty * W + tx
+        target_icon = self.grid[target_idx]
+        if target_icon == SPACE:
+            return None
+        pre = self.clone()
+        post = self.clone()
+        post.do_move(direction)
+        changed = (post.moves_used != self.moves_used
+                   or post.status != self.status
+                   or post.grid != self.grid)
+        if not changed:
+            return None
+        messages = [ev for ev in post.events
+                    if ev and ev[0] == "message"
+                    and int(ev[1]) == tx and int(ev[2]) == ty]
+        if not messages:
+            return None
+        # On winning exit the normal engine does not write the shield into
+        # the door cell; for the staged interaction it stays on the door.
+        if target_icon == EXIT and post.status == STATUS_WON:
+            post._vacate_cell(px, py)
+            post.grid[target_idx] = PLAYER0 + self.cur
+            post.players[self.cur] = (tx, ty)
+            post._pmv[self.cur].from_x = post._pmv[self.cur].to_x = tx
+            post._pmv[self.cur].from_y = post._pmv[self.cur].to_y = ty
+        # Intermediate state: only the shield's step onto the object.
+        moving_obj = self.grid[py * W + px]
+        self._vacate_cell(px, py)
+        self.grid[target_idx] = moving_obj
+        self.players[self.cur] = (tx, ty)
+        self.moves_remaining = post.moves_remaining
+        self._undo_stack = list(post._undo_stack)
+        self._triggered_messages.add((tx, ty))
+        self._clear_dense_fog_near_players(emit=False)
+        self.events = []
+        return messages, post, pre
+
+    def adopt_move_result(self, other: "GameState") -> None:
+        """Replace this state with the completed staged move result."""
+        self.__dict__.clear()
+        self.__dict__.update(other.__dict__)
+
     def swap(self) -> bool:
         self.events = []
         if self.status != STATUS_PLAYING:
