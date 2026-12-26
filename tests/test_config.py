@@ -36,6 +36,7 @@ class TestConfig(unittest.TestCase):
             "ZOOM_LEVELS", "ZOOM_MARGIN", "ZOOM_EDGE_DISTANCE",
             "ZOOM_PAN_PER_CELL", "ZOOM_PAN_MAX",
             "SOUND_VOLUMES", "SOUND_MASTER_VOLUME",
+            "SWIFT_STYLE",
             "ANIMATION_ALWAYS_ON",
             "POPUP_DURATION_SEC", "POPUP_FADE_SEC", "POPUP_BIG_NUMBER_PX",
             "MASK_COUNTER_ANIM_SEC",

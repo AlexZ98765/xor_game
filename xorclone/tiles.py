@@ -23,7 +23,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from . import theme
+from . import config, theme
 
 SOLID = Qt.PenStyle.SolidLine
 DASH = Qt.PenStyle.DashLine
@@ -888,9 +888,23 @@ def draw_shield(p: QPainter, player: int, active: bool = True,
 # ---------------------------------------------------------------------------
 # Extended objects: swift, balloon, reversed bombs, fences, devices, hazards
 # ---------------------------------------------------------------------------
-def _draw_swift(p: QPainter, t: float) -> None:
-    """The swift rises upward, its beak pointing up (jade/emerald, unlike the blue fish)."""
+def _draw_swift(p: QPainter, t: float, style: int | None = None) -> None:
+    """The swift rises upward, its beak pointing up (jade/emerald, unlike the blue fish).
+
+    ``style`` selects the subtle black-blue tint added while keeping the jade
+    main colour: 0 — original, 1 — dark-blue wing/tail tips, 2 — darker navy
+    gradient along wings and belly, 3 — iridescent black-blue sheen,
+    4 — chosen combo: body/head from 2 with brighter, bluer wings and tail.
+    """
+    style = config.SWIFT_STYLE if style is None else int(style)
+    if style not in (0, 1, 2, 3, 4):
+        style = 0
     bob = 0.35 * math.sin(t * 5.0)
+    if style:
+        # Soft blue outer aura behind the usual jade glow.
+        _glow(p, 12.0, 12.0, 13.5,
+              "#1565c0" if style == 4 else "#0b2a5e",
+              0.26 if style in (2, 4) else (0.20 if style == 1 else 0.22))
     _glow(p, 12.0, 12.0, 12.0, "#2fe0b0", 0.28)
     p.save()
     p.translate(0.0, bob)
@@ -901,23 +915,140 @@ def _draw_swift(p: QPainter, t: float) -> None:
 
     # swept swallow wings
     p.setPen(NO_PEN)
-    p.setBrush(_c("#159e82", 0.95))
     wing_top = QPainterPath()
     wing_top.moveTo(9.6, 11.2)
     wing_top.quadTo(7.0, 4.0, 2.2, 2.8)
     wing_top.quadTo(5.4, 6.6, 6.6, 12.2)
     wing_top.closeSubpath()
-    p.drawPath(wing_top)
-    p.setBrush(_c("#2fc9a8", 0.95))
     wing_bot = QPainterPath()
     wing_bot.moveTo(9.8, 12.8)
     wing_bot.quadTo(7.2, 19.6, 2.4, 21.2)
     wing_bot.quadTo(5.6, 17.4, 6.8, 12.0)
     wing_bot.closeSubpath()
-    p.drawPath(wing_bot)
+
+    if style == 4:
+        # Chosen combo: bright cyan-blue wings with deep-blue/black tips.
+        wt = QLinearGradient(9.8, 11.6, 2.2, 2.8)
+        wt.setColorAt(0.0, QColor("#1fd1c0"))
+        wt.setColorAt(0.42, QColor("#24a8e6"))
+        wt.setColorAt(0.80, QColor("#1d5fc8"))
+        wt.setColorAt(0.92, QColor("#123a8c"))
+        wt.setColorAt(1.0, QColor("#071631"))
+        p.setBrush(QBrush(wt))
+        p.drawPath(wing_top)
+    else:
+        p.setBrush(_c("#159e82", 0.95))
+        p.drawPath(wing_top)
+        if style:
+            wt = QLinearGradient(9.8, 11.6, 2.2, 2.8)
+            if style == 1:
+                wt.setColorAt(0.0, _c("#0a1b3d", 0.0))
+                wt.setColorAt(0.55, _c("#0a1b3d", 0.18))
+                wt.setColorAt(1.0, _c("#07142c", 0.74))
+            elif style == 2:
+                wt.setColorAt(0.0, _c("#0a1b3d", 0.0))
+                wt.setColorAt(0.35, _c("#102f5e", 0.28))
+                wt.setColorAt(1.0, _c("#050b18", 0.92))
+            else:
+                wt.setColorAt(0.0, _c("#0a1b3d", 0.0))
+                wt.setColorAt(0.35, _c("#132c54", 0.12))
+                wt.setColorAt(0.72, _c("#07152c", 0.58))
+                wt.setColorAt(1.0, _c("#050a14", 0.74))
+            p.setBrush(QBrush(wt))
+            p.drawPath(wing_top)
+
+    if style == 4:
+        wb = QLinearGradient(9.8, 12.8, 2.4, 21.2)
+        wb.setColorAt(0.0, QColor("#32dfc9"))
+        wb.setColorAt(0.42, QColor("#2fb4f0"))
+        wb.setColorAt(0.80, QColor("#2264cc"))
+        wb.setColorAt(0.92, QColor("#123a8c"))
+        wb.setColorAt(1.0, QColor("#071631"))
+        p.setBrush(QBrush(wb))
+        p.drawPath(wing_bot)
+    else:
+        p.setBrush(_c("#2fc9a8", 0.95))
+        p.drawPath(wing_bot)
+        if style:
+            wb = QLinearGradient(9.8, 12.8, 2.4, 21.2)
+            if style == 1:
+                wb.setColorAt(0.0, _c("#0b2450", 0.0))
+                wb.setColorAt(0.55, _c("#0b2450", 0.20))
+                wb.setColorAt(1.0, _c("#07142c", 0.72))
+            elif style == 2:
+                wb.setColorAt(0.0, _c("#0b2450", 0.0))
+                wb.setColorAt(0.35, _c("#123366", 0.30))
+                wb.setColorAt(1.0, _c("#050b18", 0.90))
+            else:
+                wb.setColorAt(0.0, _c("#0b2450", 0.0))
+                wb.setColorAt(0.35, _c("#163866", 0.14))
+                wb.setColorAt(0.72, _c("#08172e", 0.60))
+                wb.setColorAt(1.0, _c("#050a14", 0.72))
+            p.setBrush(QBrush(wb))
+            p.drawPath(wing_bot)
+
+    # subtle blue/black rim and iridescent accent lines on the wings
+    if style in (2, 3, 4):
+        if style != 4:
+            # Style 4 keeps the original sharp silhouette untouched:
+            # no rounded outline softening the wing edges.
+            p.setBrush(NO_BRUSH)
+            rim_alpha = 0.55 if style == 2 else 0.42
+            p.setPen(_pen("#08142c", 0.85, rim_alpha))
+            p.drawPath(wing_top)
+            p.drawPath(wing_bot)
+        shine = QPainterPath()
+        shine.moveTo(8.4, 9.4)
+        shine.quadTo(5.8, 5.4, 3.2, 3.6)
+        if style == 4:
+            shine_pen = _pen("#a6e0ff", 0.70, 0.62,
+                             cap=Qt.PenCapStyle.FlatCap,
+                             join=Qt.PenJoinStyle.MiterJoin)
+        elif style == 3:
+            shine_pen = _pen("#6fb6ff", 0.85, 0.58)
+        else:
+            shine_pen = _pen("#2a6fb0", 0.75, 0.40)
+        p.setPen(shine_pen)
+        p.drawPath(shine)
+        shine2 = QPainterPath()
+        shine2.moveTo(8.4, 14.6)
+        shine2.quadTo(6.0, 18.2, 3.4, 20.0)
+        if style == 4:
+            shine2_pen = _pen("#82ccff", 0.65, 0.54,
+                              cap=Qt.PenCapStyle.FlatCap,
+                              join=Qt.PenJoinStyle.MiterJoin)
+        elif style == 3:
+            shine2_pen = _pen("#5d9be0", 0.8, 0.46)
+        else:
+            shine2_pen = _pen("#23609e", 0.8, 0.32)
+        p.setPen(shine2_pen)
+        p.drawPath(shine2)
 
     # forked tail on the left
-    p.setBrush(QColor("#0f6f61"))
+    if style:
+        tg = QLinearGradient(6.6, 12.0, 1.4, 12.0)
+        if style == 1:
+            tg.setColorAt(0.0, QColor("#0f6f61"))
+            tg.setColorAt(0.55, QColor("#0d465a"))
+            tg.setColorAt(1.0, QColor("#0a223f"))
+        elif style == 2:
+            tg.setColorAt(0.0, QColor("#0f6f61"))
+            tg.setColorAt(0.45, QColor("#0c3b57"))
+            tg.setColorAt(1.0, QColor("#061228"))
+        elif style == 4:
+            tg.setColorAt(0.0, QColor("#19b8b0"))
+            tg.setColorAt(0.40, QColor("#1d9be0"))
+            tg.setColorAt(0.78, QColor("#1d5fc9"))
+            tg.setColorAt(0.92, QColor("#123a8c"))
+            tg.setColorAt(1.0, QColor("#071631"))
+        else:
+            tg.setColorAt(0.0, QColor("#0f6f61"))
+            tg.setColorAt(0.5, QColor("#0e4459"))
+            tg.setColorAt(0.82, QColor("#143a66"))
+            tg.setColorAt(1.0, QColor("#07152c"))
+        p.setBrush(QBrush(tg))
+    else:
+        p.setBrush(QColor("#0f6f61"))
     p.drawPolygon(QPolygonF([
         QPointF(6.6, 12.0), QPointF(1.4, 8.8), QPointF(4.2, 12.0),
         QPointF(1.4, 15.4),
@@ -926,22 +1057,63 @@ def _draw_swift(p: QPainter, t: float) -> None:
     # streamlined body
     grad = QLinearGradient(0.0, 8.5, 0.0, 15.5)
     grad.setColorAt(0.0, QColor("#d8fff4"))
-    grad.setColorAt(1.0, QColor("#0f8a70"))
+    if style in (2, 4):
+        grad.setColorAt(0.55, QColor("#2fd0ad"))
+        grad.setColorAt(0.86, QColor("#11806f"))
+        grad.setColorAt(1.0, QColor("#0a2540"))
+    else:
+        grad.setColorAt(1.0, QColor("#0f8a70"))
     body = QPainterPath()
     body.addEllipse(QPointF(11.8, 12.0), 6.2, 3.3)
     p.setBrush(QBrush(grad))
     p.setPen(_pen("#e8fff8", 0.85, 0.65))
     p.drawPath(body)
+    if style:
+        # Navy sheen on the lower side of the body (under the jade gradient,
+        # so the main colour stays exactly as before).
+        bg = QLinearGradient(0.0, 11.6, 0.0, 15.6)
+        if style == 1:
+            bg.setColorAt(0.0, _c("#0a1a36", 0.0))
+            bg.setColorAt(0.65, _c("#0a1a36", 0.14))
+            bg.setColorAt(1.0, _c("#071226", 0.34))
+        elif style in (2, 4):
+            bg.setColorAt(0.0, _c("#08152c", 0.0))
+            bg.setColorAt(0.55, _c("#08152c", 0.24))
+            bg.setColorAt(1.0, _c("#050b18", 0.52))
+        else:
+            bg.setColorAt(0.0, _c("#0a1a36", 0.0))
+            bg.setColorAt(0.55, _c("#14335e", 0.20))
+            bg.setColorAt(0.82, _c("#071226", 0.34))
+            bg.setColorAt(1.0, _c("#050b18", 0.40))
+        p.setPen(NO_PEN)
+        p.setBrush(QBrush(bg))
+        p.drawPath(body)
+        # Restore the pale body outline above the sheen.
+        p.setBrush(NO_BRUSH)
+        p.setPen(_pen("#e8fff8", 0.85, 0.62))
+        p.drawPath(body)
+        if style == 3:
+            # A thin cool pearl-blue highlight along the upper flank.
+            hl = QPainterPath()
+            hl.moveTo(6.7, 10.7)
+            hl.quadTo(10.4, 8.8, 15.0, 10.3)
+            p.setPen(_pen("#7fc7ff", 0.8, 0.52))
+            p.drawPath(hl)
 
     # head and beak pointing right
     head = QPainterPath()
     head.addEllipse(QPointF(17.2, 11.2), 2.75, 2.75)
     hg = QLinearGradient(0.0, 8.4, 0.0, 14.0)
     hg.setColorAt(0.0, QColor("#e0fff8"))
-    hg.setColorAt(1.0, QColor("#16a084"))
+    hg.setColorAt(1.0, QColor("#0d6b78") if style in (2, 4) else QColor("#16a084"))
     p.setBrush(QBrush(hg))
     p.setPen(_pen("#effffb", 0.85, 0.7))
     p.drawPath(head)
+    if style in (2, 3, 4):
+        # cool navy shadow under the head, main jade highlight untouched
+        p.setBrush(NO_BRUSH)
+        p.setPen(_pen("#0b2a52", 0.8, 0.35))
+        p.drawArc(QRectF(14.55, 8.55, 5.3, 5.3), 200 * 16, 140 * 16)
     p.setPen(NO_PEN)
     p.setBrush(QColor("#ffb020"))
     p.drawPolygon(QPolygonF([
