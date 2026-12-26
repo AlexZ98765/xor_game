@@ -944,14 +944,17 @@ class BoardView(QWidget):
     # Floating popups (Surprise activation / custom object messages)
     # ------------------------------------------------------------------
     def show_popup(self, text: str, subtitle: str = "", gx: float = 0.0,
-                   gy: float = 0.0, kind: str = "info") -> None:
+                   gy: float = 0.0, kind: str = "info",
+                   big_number: str | None = None) -> None:
         text = str(text or "").strip()
         subtitle = str(subtitle or "").strip()
-        if not text and not subtitle:
+        big_number = None if big_number is None else str(big_number).strip()
+        if not text and not subtitle and not big_number:
             return
         self._popups.append({
             "text": text,
             "subtitle": subtitle,
+            "big_number": big_number,
             "gx": float(gx),
             "gy": float(gy),
             "kind": kind,
@@ -992,11 +995,26 @@ class BoardView(QWidget):
         subtitle = popup.get("subtitle", "")
         tw, th = measure(text, fm_t)
         sw, sh = measure(subtitle, fm_s) if subtitle else (0.0, 0.0)
+        big_number = popup.get("big_number")
+        if big_number:
+            big_px = max(12, int(config.POPUP_BIG_NUMBER_PX))
+            font_b = theme.mono_font(big_px, QFont.Weight.Bold)
+            fm_b = QFontMetricsF(font_b)
+            bw = float(fm_b.horizontalAdvance(big_number))
+            bh = float(fm_b.height()) + 2.0
+        else:
+            font_b = None
+            bw, bh = 0.0, 0.0
         pad_x, pad_y, gap = 12.0, 8.0, 3.0
-        w = max(70.0, max(tw, sw) + 2.0 * pad_x)
-        h = pad_y * 2.0 + th + (gap + sh if subtitle else 0.0)
+        w = max(70.0, max(tw, sw, bw) + 2.0 * pad_x)
+        h = pad_y * 2.0 + th
+        if big_number:
+            h += gap + bh
+        if subtitle:
+            h += gap + sh
         return {
-            "font_t": font_t, "font_s": font_s, "th": th, "sh": sh,
+            "font_t": font_t, "font_s": font_s, "font_b": font_b,
+            "th": th, "sh": sh, "bh": bh,
             "w": w, "h": h, "flags": flags_wrap,
             "pad_x": pad_x, "pad_y": pad_y, "gap": gap,
         }
@@ -1164,8 +1182,16 @@ class BoardView(QWidget):
             ty = y + pad_y
             p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, th),
                        flags_wrap, text)
-            if subtitle:
+            if popup.get("big_number"):
                 ty += th + gap
+                p.setFont(m["font_b"])
+                p.setPen(_c(accent, alpha))
+                p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, m["bh"]),
+                           Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                           str(popup["big_number"]))
+                ty += m["bh"] - 2.0
+            if subtitle:
+                ty += gap
                 p.setFont(m["font_s"])
                 p.setPen(_c(accent, alpha))
                 p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, sh),

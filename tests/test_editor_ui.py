@@ -337,20 +337,14 @@ class TestEditorBoard(QtCase):
         self.assertTrue(board.apply_cell(1, 2, "."))
         self.assertTrue(board.apply_cell(5, 2, "t"))
         self.assertEqual(board.count_char("t"), 4)
-        # at most two teleports
-        self.assertTrue(board.apply_cell(1, 3, "T"))
-        self.assertTrue(board.apply_cell(2, 3, "T"))
-        self.assertEqual(board.count_char("T"), 2)
-        self.assertFalse(board.apply_cell(3, 3, "T"))
-        self.assertEqual(board.rows()[3][3], ".")
-        self.assertIsNone(board.apply_block(("TT",), 6, 3))
-        # a pasted block contributes only as many teleports as still allowed
-        self.assertTrue(board.apply_cell(2, 3, "."))
-        rect = board.apply_block(("TTTT",), 6, 3)
-        self.assertEqual(rect, (6, 3, 6, 3))
-        self.assertEqual(board.rows()[3][6], "T")
-        self.assertEqual(board.rows()[3][7], ".")
-        self.assertEqual(board.count_char("T"), 2)
+        # Teleports are unlimited now: extra pads are paired by their IDs.
+        for x in range(1, 6):
+            self.assertTrue(board.apply_cell(x, 3, "T"))
+        self.assertEqual(board.count_char("T"), 5)
+        rect = board.apply_block(("TT",), 6, 3)
+        self.assertEqual(rect, (6, 3, 7, 3))
+        self.assertEqual(board.rows()[3][6:8], "TT")
+        self.assertEqual(board.count_char("T"), 7)
         # the outer frame is still intact
         self.assertEqual(board.rows()[0], "#" * 32)
         self.assertEqual(board.rows()[31], "#" * 32)
@@ -632,6 +626,102 @@ class TestEditorPage(QtCase):
         # A single-map pack has nothing to reorder.
         editor.set_pack([template_level("Solo")], 0)
         self.assertFalse(editor.move_level(0, 0))
+
+    def test_teleport_settings_dialog_pairing_entry_only_and_roundtrip(self):
+        from PySide6.QtCore import QPoint
+
+        editor = self.make_editor()
+        rows = [list(r) for r in template_level("Teleports").rows]
+        for x in (5, 6, 10, 11):
+            rows[10][x] = "T"
+        rows = tuple("".join(r) for r in rows)
+        editor.set_pack([Level(1, "Teleports", rows)], 0)
+        # Four pads without IDs are not paired: validation blocks Play.
+        self.assertFalse(editor.validation_of(0).ok)
+        self.assertFalse(editor.btn_play.isEnabled())
+        self.assertTrue(any("без идентификатора" in e
+                            for e in editor.validation_of(0).errors))
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        editor.dirty = False
+
+        def cell_pos(x: int, y: int) -> QPoint:
+            rect = editor.board.board_rect()
+            cs = rect.width() / 32.0
+            return QPoint(int(rect.x() + (x + 0.5) * cs),
+                          int(rect.y() + (y + 0.5) * cs))
+
+        # Double click on T opens its settings: ID + «только вход» + message.
+        QTest.mouseDClick(editor.board, Qt.MouseButton.LeftButton,
+                          pos=cell_pos(5, 10))
+        _pump(60)
+        dlg = editor._settings_dialog
+        self.assertIsNotNone(dlg)
+        self.assertTrue(dlg.is_teleport)
+        self.assertEqual(dlg.char, "T")
+        self.assertIsNotNone(dlg.spin_teleport_id)
+        self.assertIsNotNone(dlg.chk_entry_only)
+        dlg.spin_teleport_id.setValue(1)
+        dlg.chk_entry_only.setChecked(True)
+        dlg.edit_message.setPlainText("Вход в телепорт")
+        dlg.accept()
+        _pump(60)
+        settings = editor.current_level().settings
+        self.assertEqual(settings.teleport_at(5, 10), (1, True))
+        self.assertEqual(settings.message_at(5, 10), "Вход в телепорт")
+        self.assertEqual(len(editor._undo_stack), 1)
+        self.assertEqual(editor.board.rows()[10][5], "T")
+
+        # Pair the second pad with the same ID; the other two form the
+        # default pair without IDs -> the map becomes valid.
+        self.assertTrue(editor.edit_object_settings(6, 10, teleport_id=1))
+        self.assertEqual(editor.current_level().settings.teleport_at(6, 10),
+                         (1, False))
+        self.assertTrue(editor.validation_of(0).ok, editor.validation_of(0).errors)
+        self.assertTrue(editor.btn_play.isEnabled())
+        self.assertFalse(any("телепорт" in w.lower()
+                             for w in editor.validation_of(0).warnings))
+
+        # «Только вход» cannot be set on both pads of a pair.
+        self.assertTrue(editor.edit_object_settings(6, 10, entry_only=True))
+        self.assertEqual(editor.current_level().settings.teleport_at(6, 10),
+                         (1, True))
+        self.assertFalse(editor.validation_of(0).ok)
+        self.assertTrue(any("только вход" in e
+                            for e in editor.validation_of(0).errors))
+        self.assertFalse(editor.btn_play.isEnabled())
+        self.assertTrue(editor.edit_object_settings(6, 10, entry_only=False))
+        self.assertTrue(editor.validation_of(0).ok)
+
+        # Non-teleport cells cannot receive teleport settings.
+        self.assertFalse(editor.edit_object_settings(7, 10, teleport_id=1))
+        self.assertFalse(editor.edit_object_settings(7, 10, entry_only=True))
+
+        # Settings persist in the separate JSON block and reload.
+        expected = editor.current_level().settings
+        path = self._case_dir / "teleports.json"
+        editor.save_pack(path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        tels = {tuple(t["obj_coords"]): (t["id"], t["entry_only"])
+                for t in payload["maps"][0]["settings"]["teleport"]}
+        self.assertEqual(tels, {(5, 10): (1, True), (6, 10): (1, False)})
+        editor.set_pack([template_level("Other")], 0)
+        loaded = editor.load_pack(path)
+        self.assertEqual(loaded[0].settings, expected)
+        self.assertEqual(editor.current_level().settings.teleport_at(5, 10),
+                         (1, True))
+
+        # Erasing a configured teleport drops its settings (prune).
+        editor.board.apply_cell(6, 10, ".")
+        _pump(30)
+        self.assertEqual(editor.current_level().settings.teleport_at(6, 10),
+                         (0, False))
+        self.assertEqual(editor.board.rows()[10][5], "T")
+        # The remaining ID-1 pad is unpaired -> warning, not a hard error.
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertTrue(any("не имеет пары" in w
+                            for w in editor.validation_of(0).warnings))
 
     def test_double_click_opens_object_settings_and_undo_restores(self):
         from PySide6.QtCore import QPoint
@@ -1482,12 +1572,11 @@ class TestEditorPage(QtCase):
         _pump(20)
         v = editor.validation_of(0)
         self.assertFalse(v.ok)
-        self.assertTrue(any("Телепортов не может быть больше 2" in e for e in v.errors),
-                        v.errors)
+        self.assertTrue(any("без идентификатора" in e for e in v.errors), v.errors)
         self.assertTrue(any("Фрагментов карты не может быть больше 4" in e
                             for e in v.errors), v.errors)
         self.assertFalse(editor.btn_play.isEnabled())
-        self.assertIn("Телепортов", editor.lbl_notes.text())
+        self.assertIn("без идентификатора", editor.lbl_notes.text())
         # deleting one excess teleport and one excess piece makes it valid
         board = editor.board
         self.assertTrue(board.apply_cell(7, 5, "."))

@@ -522,7 +522,12 @@ class TestGameplayScreen(UITestCase):
             self.assertEqual(len(popups), 1)
             self.assertEqual(popups[0]["text"], "Количество масок выросло!")
             self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (4.0, 6.0))
-            self.assertIn("3", popups[0]["subtitle"])
+            self.assertEqual(popups[0]["big_number"], "3")
+            metrics = g.board._popup_metrics(popups[0], g.board.board_rect())
+            self.assertIsNotNone(metrics["font_b"])
+            self.assertGreater(metrics["font_b"].pixelSize(),
+                               metrics["font_t"].pixelSize())
+            self.assertGreater(metrics["bh"], metrics["th"])
             self.assertTrue(g.radar_card._anim_timer.isActive())
             _pump(380)
             self.assertEqual(g.radar_card.displayed_counts(), (0, 3))

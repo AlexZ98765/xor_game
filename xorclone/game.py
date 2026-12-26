@@ -967,8 +967,8 @@ class GamePage(QWidget):
                     total = st.mask_total if st is not None else 0
                     self.board.show_popup(
                         "Количество масок выросло!",
-                        f"Теперь нужно собрать: {total}",
-                        x, y, kind="surprise",
+                        "Теперь нужно собрать:",
+                        x, y, kind="surprise", big_number=str(total),
                     )
             elif kind == "message":
                 _, x, y, text = ev

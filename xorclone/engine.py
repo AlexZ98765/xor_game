@@ -379,6 +379,8 @@ class GameState:
         self._triggered_messages: set[tuple[int, int]] = set()
         self.players: list[Optional[tuple[int, int]]] = [None, None]
         self.teleports: list[tuple[int, int]] = []
+        self.teleport_partner: dict[tuple[int, int], tuple[int, int]] = {}
+        self.teleport_entry_only: dict[tuple[int, int], bool] = {}
         self.map_pieces: list[tuple[int, int]] = []
         self._underlay: dict[int, int] = {}
         self.lever_on = False
@@ -399,6 +401,7 @@ class GameState:
                 self._underlay[idx] = icon
         if self.players[0] is None or self.players[1] is None:
             raise ValueError("map must contain both shields (A and B)")
+        self._build_teleport_links()
 
         self.mask_count = self.mask_goal
         self.masks_collected = 0
@@ -460,6 +463,8 @@ class GameState:
             other._undo_stack = list(self._undo_stack)
             other.teleports = list(self.teleports)
             other.map_pieces = list(self.map_pieces)
+        other.teleport_partner = dict(self.teleport_partner)
+        other.teleport_entry_only = dict(self.teleport_entry_only)
         other._mvlist = None
         other._pmv = [
             Move(self._pmv[0].from_x, self._pmv[0].from_y, PLAYER0, 0),
@@ -1315,6 +1320,22 @@ class GameState:
             self.events.append(("collect", "surprise", x, y))
             self._activate_surprise(x, y)
 
+    def _build_teleport_links(self) -> None:
+        """Pair teleports by their numeric ID (0 = legacy default pair)."""
+        self.teleport_partner = {}
+        self.teleport_entry_only = {}
+        groups: dict[int, list[tuple[int, int]]] = {}
+        for pos in self.teleports:
+            tid, only = self.settings.teleport_at(pos[0], pos[1])
+            tid = max(0, int(tid))
+            self.teleport_entry_only[pos] = bool(only)
+            groups.setdefault(tid, []).append(pos)
+        for members in groups.values():
+            if len(members) == 2:
+                a, b = members[0], members[1]
+                self.teleport_partner[a] = b
+                self.teleport_partner[b] = a
+
     def _teleport_index(self, x: int, y: int) -> int:
         for i, pos in enumerate(self.teleports):
             if pos == (x, y):
@@ -1322,21 +1343,26 @@ class GameState:
         return 99
 
     def _player_teleport(self, pmv: Move) -> bool:
-        entry = self._teleport_index(pmv.to_x, pmv.to_y)
-        if entry > 1:
+        source = (pmv.to_x, pmv.to_y)
+        target = self.teleport_partner.get(source)
+        if target is None:
             return False
-        t = entry ^ 1
-        if t >= len(self.teleports):
+        # «Только вход» запрещает появляться (выходить) на этой площадке:
+        # шаг на парную площадку переносит только в сторону обычного выхода.
+        if self.teleport_entry_only.get(target, False):
+            self.events.append(("teleport_fail", pmv.from_obj,
+                                pmv.from_x, pmv.from_y, pmv.dir))
             return False
         grid = self.grid
         ox, oy = pmv.from_x, pmv.from_y
         self._vacate_cell(ox, oy)
 
-        tx, ty = self.teleports[t]
+        tx, ty = target
         if grid[ty * W + tx] == TELEPORT:
             for dx, dy in ((1, 0), (0, -1), (-1, 0), (0, 1)):
                 px, py = tx + dx, ty + dy
-                if 0 <= px < W and 0 <= py < H and grid[py * W + px] == SPACE:
+                if (0 <= px < W and 0 <= py < H
+                        and grid[py * W + px] == SPACE):
                     grid[py * W + px] = pmv.from_obj
                     self._process_old_pos(pmv)
                     pmv.from_x = pmv.to_x = px

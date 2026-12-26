@@ -110,7 +110,9 @@ _FIELD_PASS_UP = frozenset({".", "w", "L", "o", "^", "f", "l"})
 DOWN_UNSUPPORTED = frozenset({".", "w"})
 LEFT_UNSUPPORTED = frozenset({".", "g"})
 
-# Hard limits for special tiles on a map.
+# Hard limits for special tiles on a map.  MAX_TELEPORTS документирует размер
+# стандартной пары без идентификатора; дополнительные пары задаются ID в
+# настройках телепортов и этим пределом не ограничены.
 MAX_TELEPORTS = 2
 MAX_MAP_PIECES = 4
 MAX_SURPRISES = 1
@@ -278,13 +280,6 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
         if check_gravity:
             v.errors.extend(gravity_support_errors(row_list))
 
-    teleports = counts.get("T", 0)
-    if teleports > MAX_TELEPORTS:
-        v.errors.append(
-            f"Телепортов не может быть больше {MAX_TELEPORTS}, а сейчас {teleports}"
-        )
-    elif teleports == 1:
-        v.warnings.append("Один телепорт не работает: нужно 0 или 2")
     pieces = counts.get("t", 0)
     if pieces > MAX_MAP_PIECES:
         v.errors.append(
@@ -344,6 +339,53 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
                     f"Сюрприз в ({x + 1}, {y + 1}): нужно {count} масок, "
                     f"а на карте всего {total_masks}"
                 )
+
+        # Teleport settings and pairing: unassigned pads form the legacy
+        # default pair (exactly two); every positive ID must be shared by
+        # exactly two pads.  «Только вход» may be set on at most one pad of
+        # a pair.
+        tel_positions = [(x, y) for y in range(H) for x in range(W)
+                         if rows[y][x] == "T"]
+        for x, y, _tid, _only in level.settings.teleports:
+            if not (0 <= x < W and 0 <= y < H):
+                v.errors.append(f"Настройка телепорта в ({x}, {y}) вне карты")
+                continue
+            if rows[y][x] != "T":
+                v.errors.append(
+                    f"Настройка телепорта в ({x + 1}, {y + 1}) привязана к клетке "
+                    f"«{rows[y][x]}», а не к телепорту (T)"
+                )
+        groups: dict[int, list[tuple[int, int, bool]]] = {}
+        for x, y in tel_positions:
+            tid, only = level.settings.teleport_at(x, y)
+            groups.setdefault(tid, []).append((x, y, only))
+        for tid, members in sorted(groups.items()):
+            if len(members) == 1:
+                mx, my, _only = members[0]
+                suffix = "" if tid == 0 else f" с ID {tid}"
+                v.warnings.append(
+                    f"Телепорт в ({mx + 1}, {my + 1}){suffix} не имеет пары и не работает"
+                )
+            elif len(members) > 2:
+                if tid == 0:
+                    v.errors.append(
+                        f"Телепортов без идентификатора {len(members)} — укажите "
+                        "одинаковый числовой ID для каждой пары (или оставьте два)"
+                    )
+                else:
+                    v.errors.append(
+                        f"Идентификатор телепорта {tid} указан у {len(members)} "
+                        "телепортов — он должен быть ровно у двух"
+                    )
+            else:
+                only_a, only_b = members[0][2], members[1][2]
+                if only_a and only_b:
+                    label = ("без идентификатора" if tid == 0
+                             else f"с ID {tid}")
+                    v.errors.append(
+                        f"У пары телепортов {label} режим «только вход» указан "
+                        "у обоих — оставьте его только у одного"
+                    )
     return v
 
 

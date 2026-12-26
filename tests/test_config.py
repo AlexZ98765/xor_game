@@ -37,7 +37,8 @@ class TestConfig(unittest.TestCase):
             "ZOOM_PAN_PER_CELL", "ZOOM_PAN_MAX",
             "SOUND_VOLUMES", "SOUND_MASTER_VOLUME",
             "ANIMATION_ALWAYS_ON",
-            "POPUP_DURATION_SEC", "POPUP_FADE_SEC", "MASK_COUNTER_ANIM_SEC",
+            "POPUP_DURATION_SEC", "POPUP_FADE_SEC", "POPUP_BIG_NUMBER_PX",
+            "MASK_COUNTER_ANIM_SEC",
         ):
             self.assertTrue(hasattr(config, name), name)
         self.assertEqual(set(config.ANIMATION_ALWAYS_ON), set(animations.ANIMATIONS))

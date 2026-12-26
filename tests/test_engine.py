@@ -309,6 +309,74 @@ class TestGravityAndObjects(unittest.TestCase):
         self.assertEqual(st.status, STATUS_PLAYING)
 
 
+    def test_teleport_pairs_by_numeric_ids_and_keeps_default_pair(self):
+        rows = room((1, 1, 25, 25), {
+            (5, 6): "B", (6, 6): "T", (12, 6): "T",
+            (6, 12): "T", (12, 12): "T", (2, 2): "A", (24, 24): "G",
+        })
+        settings = LevelSettings(teleports=((6, 12, 9, False), (12, 12, 9, False)))
+        st = GameState(rows, settings=settings)
+        st.do_move(RIGHT)  # default pair id 0: (6, 6) -> (12, 6)
+        self.assertEqual(st.active_pos(), (13, 6))
+        self.assertIn(("teleport", PLAYER0, 5, 6, 13, 6), st.events)
+
+        rows2 = room((1, 1, 25, 25), {
+            (5, 12): "B", (6, 6): "T", (12, 6): "T",
+            (6, 12): "T", (12, 12): "T", (2, 2): "A", (24, 24): "G",
+        })
+        st2 = GameState(rows2, settings=settings)
+        st2.do_move(RIGHT)  # ID 9 pair: (6, 12) -> (12, 12)
+        self.assertEqual(st2.active_pos(), (13, 12))
+        self.assertIn(("teleport", PLAYER0, 5, 12, 13, 12), st2.events)
+
+        # A single pad with a positive ID has no partner and does not move.
+        rows3 = room((1, 1, 25, 25), {
+            (5, 6): "B", (6, 6): "T", (12, 6): "T",
+            (2, 2): "A", (24, 24): "G",
+        })
+        lonely = LevelSettings(teleports=((6, 6, 4, False),))
+        st3 = GameState(rows3, settings=lonely)
+        st3.do_move(RIGHT)
+        self.assertEqual(st3.active_pos(), (5, 6))
+        self.assertEqual(st3.moves_used, 0)
+
+    def test_teleport_entry_only_allows_entering_but_blocks_arrival(self):
+        rows = room((1, 1, 25, 25), {
+            (5, 6): "B", (6, 6): "T", (12, 6): "T",
+            (2, 2): "A", (24, 24): "G",
+        })
+        settings = LevelSettings(teleports=((6, 6, 3, True), (12, 6, 3, False)))
+        # Stepping onto the entry-only pad lets the shield enter and exit
+        # at the normal partner pad.
+        st = GameState(rows, settings=settings)
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (13, 6))
+        self.assertIn(("teleport", PLAYER0, 5, 6, 13, 6), st.events)
+
+        # Stepping onto the normal partner tries to arrive at the entry-only
+        # pad, which is forbidden: the shield stays where it was.
+        reverse = room((1, 1, 25, 25), {
+            (11, 6): "B", (6, 6): "T", (12, 6): "T",
+            (2, 2): "A", (24, 24): "G",
+        })
+        st2 = GameState(reverse, settings=settings)
+        st2.do_move(RIGHT)
+        self.assertEqual(st2.active_pos(), (11, 6))
+        self.assertEqual(st2.moves_used, 0)
+        self.assertIn(("teleport_fail", PLAYER0, 11, 6, RIGHT), st2.events)
+        self.assertNotIn("teleport", [e[0] for e in st2.events])
+
+        # The setting also works for the default pair without IDs.
+        default_settings = LevelSettings(teleports=((6, 6, 0, True),))
+        st3 = GameState(rows, settings=default_settings)
+        st3.do_move(RIGHT)
+        self.assertEqual(st3.active_pos(), (13, 6))
+        st4 = GameState(reverse, settings=default_settings)
+        st4.do_move(RIGHT)
+        self.assertEqual(st4.active_pos(), (11, 6))
+        self.assertIn(("teleport_fail", PLAYER0, 11, 6, RIGHT), st4.events)
+
+
 class TestLimitsAndValidation(unittest.TestCase):
     def test_out_of_moves_and_undo(self):
         st = GameState(room(placements={(5, 5): "B", (2, 2): "A"}), max_moves=1)

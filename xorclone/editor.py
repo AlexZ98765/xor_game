@@ -17,6 +17,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -42,7 +43,6 @@ from .engine import H, W
 from .levelkit import (
     MAX_MAP_PIECES,
     MAX_SURPRISES,
-    MAX_TELEPORTS,
     MESSAGE_STATIC_CHARS,
     SURPRISE_CHAR,
     TILE_NAMES,
@@ -261,11 +261,13 @@ class ObjectSettingsDialog(QDialog):
         self.char = ch
         self.setWindowTitle("Настройки объекта")
         self.setModal(True)
-        self.resize(440, 300)
+        self.is_teleport = (ch == "T")
+        self.resize(460, 410 if self.is_teleport else 300)
         self.setStyleSheet(
             f"QDialog {{ background-color: {theme.BG}; color: {theme.TEXT}; }}"
             f"QLabel {{ color: {theme.TEXT}; font-size: 12px; }}"
             + INPUT_STYLE
+            + f"QCheckBox {{ color: {theme.TEXT}; font-size: 12px; font-weight: 600; spacing: 8px; }}"
             + f"QSpinBox {{ color: {theme.TEXT}; background: rgba(7, 12, 25, 0.9); "
               f"border: 1px solid {theme.BORDER}; border-radius: 9px; padding: 6px 9px; "
               "font-size: 13px; font-weight: 600; }"
@@ -278,6 +280,9 @@ class ObjectSettingsDialog(QDialog):
         lay.addWidget(title)
 
         self.is_surprise = (ch == SURPRISE_CHAR)
+        self.spin_min_masks = None
+        self.spin_teleport_id = None
+        self.chk_entry_only = None
         if self.is_surprise:
             cap = QLabel(
                 "Минимальное количество масок для выхода (0 — не настроено). "
@@ -293,8 +298,25 @@ class ObjectSettingsDialog(QDialog):
             self.spin_min_masks.setSuffix(" масок")
             self.spin_min_masks.setValue(int(settings.min_masks_at(x, y) or 0))
             lay.addWidget(self.spin_min_masks)
-        else:
-            self.spin_min_masks = None
+        if self.is_teleport:
+            tid, only = settings.teleport_at(x, y)
+            cap = QLabel(
+                "Телепорт: одинаковый числовой ID у двух площадок спаривает их. "
+                "0 — стандартная пара без идентификатора (две площадки)."
+            )
+            cap.setWordWrap(True)
+            cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
+            lay.addWidget(cap)
+            self.spin_teleport_id = QSpinBox()
+            self.spin_teleport_id.setRange(0, 9999)
+            self.spin_teleport_id.setSpecialValueText("без ID (0)")
+            self.spin_teleport_id.setValue(int(tid))
+            lay.addWidget(self.spin_teleport_id)
+            self.chk_entry_only = QCheckBox(
+                "Только вход — с него можно войти, но появиться в нём из пары нельзя"
+            )
+            self.chk_entry_only.setChecked(bool(only))
+            lay.addWidget(self.chk_entry_only)
 
         msg_cap = QLabel("Сообщение при ударе или уничтожении объекта")
         msg_cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 700;")
@@ -330,6 +352,11 @@ class ObjectSettingsDialog(QDialog):
         message = self.edit_message.toPlainText().strip()
         count = int(self.spin_min_masks.value()) if self.spin_min_masks is not None else None
         return message, count
+
+    def teleport_values(self) -> tuple[int, bool]:
+        tid = int(self.spin_teleport_id.value()) if self.spin_teleport_id is not None else 0
+        only = bool(self.chk_entry_only.isChecked()) if self.chk_entry_only is not None else False
+        return tid, only
 
 
 # ---------------------------------------------------------------------------
@@ -610,10 +637,9 @@ class EditorBoard(QWidget):
             return None
         src = [str(r) for r in block]
         changes: list[tuple[int, int, str]] = []
-        counts = {"T": sum(row.count("T") for row in self._rows),
-                  "t": sum(row.count("t") for row in self._rows),
+        counts = {"t": sum(row.count("t") for row in self._rows),
                   "X": sum(row.count("X") for row in self._rows)}
-        limits = {"T": MAX_TELEPORTS, "t": MAX_MAP_PIECES, "X": MAX_SURPRISES}
+        limits = {"t": MAX_MAP_PIECES, "X": MAX_SURPRISES}
         min_x = min_y = 10 ** 6
         max_x = max_y = -1
         for dy, row in enumerate(src):
@@ -697,9 +723,7 @@ class EditorBoard(QWidget):
 
     def can_place(self, x: int, y: int, ch: str) -> bool:
         """True if placing ``ch`` at ``(x, y)`` respects the tile-count limits."""
-        if ch == "T":
-            limit = MAX_TELEPORTS
-        elif ch == "t":
+        if ch == "t":
             limit = MAX_MAP_PIECES
         elif ch == "X":
             limit = MAX_SURPRISES
@@ -1572,6 +1596,10 @@ class EditorPage(QWidget):
             ch = rows[y][x] if 0 <= x < W and 0 <= y < H else "."
             if ch != SURPRISE_CHAR:
                 settings = settings.with_min_masks(x, y, None)
+        for x, y, _tid, _only in settings.teleports:
+            ch = rows[y][x] if 0 <= x < W and 0 <= y < H else "."
+            if ch != "T":
+                settings = settings.with_teleport(x, y, 0, False)
         if settings != lv.settings:
             self.levels[self.current] = Level(
                 lv.number, lv.title, lv.rows, settings
@@ -1631,11 +1659,16 @@ class EditorPage(QWidget):
         if dlg.char == SURPRISE_CHAR:
             self.edit_object_settings(dlg.x, dlg.y, message=message,
                                       min_masks=count)
+        elif dlg.char == "T":
+            tid, only = dlg.teleport_values()
+            self.edit_object_settings(dlg.x, dlg.y, message=message,
+                                      teleport_id=tid, entry_only=only)
         else:
             self.edit_object_settings(dlg.x, dlg.y, message=message)
 
     def edit_object_settings(self, x: int, y: int, *, message=_UNSET,
-                             min_masks=_UNSET) -> bool:
+                             min_masks=_UNSET, teleport_id=_UNSET,
+                             entry_only=_UNSET) -> bool:
         """Set/clear a cell's popup message and/or Surprise mask counter.
 
         Implemented as one undo step.  Returns False when nothing changed or
@@ -1661,6 +1694,19 @@ class EditorPage(QWidget):
             if count > 0 and ch != SURPRISE_CHAR:
                 return False
             settings = settings.with_min_masks(x, y, count)
+        if teleport_id is not _UNSET or entry_only is not _UNSET:
+            old_id, old_only = settings.teleport_at(x, y)
+            if teleport_id is _UNSET:
+                new_id = old_id
+            else:
+                try:
+                    new_id = max(0, int(teleport_id or 0))
+                except (TypeError, ValueError):
+                    new_id = 0
+            new_only = old_only if entry_only is _UNSET else bool(entry_only)
+            if (new_id > 0 or new_only) and ch != "T":
+                return False
+            settings = settings.with_teleport(x, y, new_id, new_only)
         if settings == lv.settings:
             return False
         self.levels[self.current] = Level(lv.number, lv.title, lv.rows, settings)
