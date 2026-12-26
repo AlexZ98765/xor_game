@@ -636,15 +636,24 @@ class TestGameplayScreen(UITestCase):
         levels = [Level(n, f"Surprise msg {n}", rows, settings)
                   for n in range(1, LEVEL_COUNT + 1)]
         win, g = self._game(levels)
-        with mock.patch.object(config, "POPUP_DURATION_SEC", 1.0), \
-             mock.patch.object(config, "POPUP_FADE_SEC", 0.1):
+        with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
+             mock.patch.object(config, "POPUP_FADE_SEC", 0.05):
             _key(g, Qt.Key.Key_Down)
+            # The configured message is shown first; Surprise is not yet
+            # activated, the shield is still on its previous cell.
+            self.assertEqual([p["text"] for p in g.board.active_popups()],
+                             ["Секрет Сюрприза"])
+            self.assertEqual(g.state.active_pos(), (4, 5))
+            self.assertEqual(g.state.moves_used, 0)
+            _pump(420)
+            # After the message, Surprise logic runs and shows its own popup.
+            self.assertEqual(g.state.active_pos(), (4, 6))
+            self.assertEqual(g.state.moves_used, 1)
             popups = g.board.active_popups()
-            self.assertEqual({p["text"] for p in popups},
-                             {"Количество масок выросло!", "Секрет Сюрприза"})
+            self.assertEqual([p["text"] for p in popups],
+                             ["Количество масок выросло!"])
             layouts = g.board.popup_layouts()
-            self.assertEqual(len(layouts), 2)
-            self.assertFalse(layouts[0][1].intersects(layouts[1][1]))
+            self.assertEqual(len(layouts), 1)
             self.assertFalse(g.board.grab().isNull())
 
     def test_object_message_popup_once_and_undo_restores_it(self):
@@ -659,21 +668,83 @@ class TestGameplayScreen(UITestCase):
         with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
              mock.patch.object(config, "POPUP_FADE_SEC", 0.05):
             _key(g, Qt.Key.Key_Right)
-            self.assertEqual(g.state.masks_collected, 1)
+            self.assertEqual(g.state.masks_collected, 0)
+            self.assertEqual(g.state.active_pos(), (4, 5))
             popups = g.board.active_popups()
             self.assertEqual(len(popups), 1)
             self.assertEqual(popups[0]["text"], "Первая маска!")
             self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (5.0, 5.0))
-            _pump(380)
+            _pump(420)
+            self.assertEqual(g.state.masks_collected, 1)
+            self.assertEqual(g.state.active_pos(), (5, 5))
             self.assertEqual(g.board.active_popups(), [])
+            _pump(120)
             _key(g, Qt.Key.Key_Right)  # second mask has no message
+            self.assertEqual(g.state.masks_collected, 2)
             self.assertEqual(g.board.active_popups(), [])
             _key(g, Qt.Key.Key_Z)
             _key(g, Qt.Key.Key_Z)  # undo first pickup: message is restored
             self.assertEqual(g.state.masks_collected, 0)
+            self.assertEqual(g.state.active_pos(), (4, 5))
             _key(g, Qt.Key.Key_Right)
             self.assertEqual([p["text"] for p in g.board.active_popups()],
                              ["Первая маска!"])
+            self.assertEqual(g.state.masks_collected, 0)
+            _pump(420)
+            self.assertEqual(g.state.masks_collected, 1)
+            self.assertEqual(g.board.active_popups(), [])
+
+    def test_active_object_messages_precede_teleport_and_win(self):
+        import unittest.mock as mock
+        # Teleport pad with a configured message: shield waits for the
+        # popup before actually teleporting.
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "T", (8, 5): "T", (4, 8): "A",
+        })
+        settings = LevelSettings(messages=((5, 5, "Вход в телепорт"),))
+        levels = [Level(n, f"Teleport msg {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
+             mock.patch.object(config, "POPUP_FADE_SEC", 0.05):
+            _key(g, Qt.Key.Key_Right)
+            self.assertEqual(g.state.active_pos(), (4, 5))
+            self.assertEqual([p["text"] for p in g.board.active_popups()],
+                             ["Вход в телепорт"])
+            _pump(420)
+            self.assertEqual(g.state.active_pos(), (9, 5))
+            self.assertEqual(g.state.moves_used, 1)
+            self.assertEqual(g.board.active_popups(), [])
+            # Undo returns before the teleport; the message can show again.
+            _key(g, Qt.Key.Key_Z)
+            self.assertEqual(g.state.active_pos(), (4, 5))
+            _key(g, Qt.Key.Key_Right)
+            self.assertEqual([p["text"] for p in g.board.active_popups()],
+                             ["Вход в телепорт"])
+
+        # Exit door with a message: the message is shown while the level is
+        # not won yet, then the winning move runs after the popup.
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 8): "A",
+        })
+        settings = LevelSettings(messages=((6, 5, "Дверь открыта"),))
+        levels = [Level(n, f"Exit msg {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
+             mock.patch.object(config, "POPUP_FADE_SEC", 0.05):
+            _key(g, Qt.Key.Key_Right)  # collect the only mask
+            self.assertEqual(g.state.masks_collected, 1)
+            _key(g, Qt.Key.Key_Right)  # step into the door
+            self.assertEqual(g.state.status, "playing")
+            self.assertEqual(g.state.active_pos(), (5, 5))
+            self.assertEqual([p["text"] for p in g.board.active_popups()],
+                             ["Дверь открыта"])
+            _pump(420)
+            self.assertEqual(g.state.status, "won")
+            _pump(900)
+            self.assertTrue(g.overlay.isVisible())
+            self.assertEqual(g.overlay.mode, "win")
 
     def test_minimap_click_navigates_zoom_and_any_key_recenters_only(self):
         from PySide6.QtCore import QPoint

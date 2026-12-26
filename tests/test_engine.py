@@ -39,6 +39,7 @@ from xorclone.engine import (
     SUN,
     SURPRISE,
     SWIFT,
+    TELEPORT,
     UP,
     UP_BOMB,
     V_BOMB,
@@ -1298,6 +1299,44 @@ class TestSurpriseAndMessages(unittest.TestCase):
         st.do_move(RIGHT)
         self.assertEqual([e for e in st.events if e[0] == "message"],
                          [("message", 5, 5, "Хрусь")])
+
+    def test_preview_move_reports_active_message_without_changing_state(self):
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "T", (8, 5): "T", (4, 8): "A",
+        })
+        settings = LevelSettings(messages=((5, 5, "Вход в телепорт"),))
+        st = GameState(rows, settings=settings)
+        changed, messages = st.preview_move(RIGHT)
+        self.assertTrue(changed)
+        self.assertEqual(messages, [("message", 5, 5, "Вход в телепорт")])
+        # The probe must not mutate the real state.
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.moves_used, 0)
+        self.assertEqual(st.events, [])
+        self.assertEqual(st.icon_at(5, 5), TELEPORT)
+        # A blocked bump does not count as an object action.
+        blocked_rows = room((4, 4, 8, 8), {(4, 5): "B", (4, 7): "A"})
+        blocked = GameState(blocked_rows,
+                            settings=LevelSettings(messages=((3, 5, "Стена"),)))
+        self.assertEqual(blocked.preview_move(LEFT)[0], False)
+
+    def test_exit_door_message_is_emitted_before_win_event(self):
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 8): "A",
+        })
+        settings = LevelSettings(messages=((6, 5, "Дверь открыта"),))
+        st = GameState(rows, settings=settings)
+        st.do_move(RIGHT)
+        self.assertEqual(st.masks_collected, 1)
+        changed, messages = st.preview_move(RIGHT)
+        self.assertTrue(changed)
+        self.assertIn(("message", 6, 5, "Дверь открыта"), messages)
+        st.do_move(RIGHT)
+        self.assertEqual(st.status, STATUS_WON)
+        kinds = [e[0] for e in st.events]
+        self.assertIn("message", kinds)
+        self.assertIn("won", kinds)
+        self.assertLess(kinds.index("message"), kinds.index("won"))
 
 
 class TestDenseFog(unittest.TestCase):

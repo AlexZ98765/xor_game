@@ -767,6 +767,13 @@ class GamePage(QWidget):
         self._hold_timer.timeout.connect(self._begin_autorepeat)
         self._repeat_timer = QTimer(self)
         self._repeat_timer.timeout.connect(self._autorepeat_step)
+        # When a move enters an active object (door, teleport, pickup, ...)
+        # that has a configured message, the message is shown first and the
+        # move logic runs after the popup has been displayed.
+        self._pending_move: tuple[int, frozenset[tuple[int, int]]] | None = None
+        self._pending_move_timer = QTimer(self)
+        self._pending_move_timer.setSingleShot(True)
+        self._pending_move_timer.timeout.connect(self._finish_pending_move)
 
         self._quicksave: tuple[Level, bool, GameState, bool, bool,
                                tuple[bytes, list[bytes]]] | None = None
@@ -783,6 +790,7 @@ class GamePage(QWidget):
         overlay menus; when omitted it follows ``from_editor``.  Packs opened
         from the main menu keep the overlay button but hide the header one.
         """
+        self._cancel_pending_move()
         self.levels = list(levels)
         self.custom = bool(custom)
         self.from_editor = bool(from_editor) and bool(custom)
@@ -803,6 +811,7 @@ class GamePage(QWidget):
         self.btn_editor.setVisible(bool(self.from_editor))
 
     def _go_editor(self) -> None:
+        self._cancel_pending_move()
         self._stop_autorepeat()
         self._overlay_token += 1
         self.overlay.hide()
@@ -824,6 +833,7 @@ class GamePage(QWidget):
         return btn
 
     def start_level(self, level_number: int) -> None:
+        self._cancel_pending_move()
         self._stop_autorepeat()
         self._held_keys.clear()
         self._long_slides_pending = 0
@@ -942,19 +952,60 @@ class GamePage(QWidget):
         st = self.state
         if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
             return False
+        if self._pending_move is not None:
+            return False
+        if st.settings.messages:
+            changes_state, messages = st.preview_move(direction)
+            if changes_state and messages:
+                # Active objects (door, teleport, pickups, levers, ...) must
+                # show their configured message before their logic is applied.
+                self._show_event_popups(messages)
+                suppressed = frozenset((int(ev[1]), int(ev[2])) for ev in messages)
+                self._pending_move = (direction, suppressed)
+                # Board popups have a minimum lifetime of 0.3 s; wait until
+                # the message has fully finished before running object logic.
+                popup_sec = max(0.3, float(config.POPUP_DURATION_SEC))
+                delay_ms = max(1, int(round((popup_sec + 0.05) * 1000)))
+                self._pending_move_timer.start(delay_ms)
+                self.setFocus()
+                return False
+        return self._perform_move(direction)
+
+    def _finish_pending_move(self) -> None:
+        pending = self._pending_move
+        self._pending_move = None
+        if pending is None:
+            return
+        direction, suppressed = pending
+        st = self.state
+        if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
+            return
+        self._perform_move(direction, suppress_message_cells=suppressed)
+
+    def _cancel_pending_move(self) -> None:
+        if hasattr(self, "_pending_move_timer"):
+            self._pending_move_timer.stop()
+        self._pending_move = None
+
+    def _perform_move(self, direction: int,
+                      suppress_message_cells=frozenset()) -> bool:
+        st = self.state
+        if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
+            return False
         before = st.moves_used
         st.do_move(direction)
         events = list(st.events)
         moved = st.moves_used > before
         slides = self.board.notify_events(events)
         self._play_action_sounds(events, slides, moved)
-        self._show_event_popups(events)
+        self._show_event_popups(events, suppress_message_cells)
         self.update_hud()
         self.setFocus()
         self._after_action()
         return moved and st.status == STATUS_PLAYING
 
-    def _show_event_popups(self, events: list[tuple]) -> None:
+    def _show_event_popups(self, events: list[tuple],
+                           suppress_message_cells=frozenset()) -> None:
         """Show floating popups for Surprise activations and object messages."""
         st = self.state
         for ev in events:
@@ -972,6 +1023,8 @@ class GamePage(QWidget):
                     )
             elif kind == "message":
                 _, x, y, text = ev
+                if (int(x), int(y)) in suppress_message_cells:
+                    continue
                 if text:
                     self.board.show_popup(text, "", x, y, kind="message")
 
@@ -1052,7 +1105,8 @@ class GamePage(QWidget):
     def _try_swap(self) -> None:
         self._stop_autorepeat()
         st = self.state
-        if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
+        if (st is None or st.status != STATUS_PLAYING
+                or self.overlay.isVisible() or self._pending_move is not None):
             return
         before = st.moves_used
         done = st.swap()
@@ -1118,7 +1172,8 @@ class GamePage(QWidget):
     def quick_save(self) -> None:
         st = self.state
         lvl = self.level
-        if st is None or lvl is None or st.status != STATUS_PLAYING:
+        if (st is None or lvl is None or st.status != STATUS_PLAYING
+                or self._pending_move is not None):
             self.audio.play("blocked")
             return
         self._quicksave = (lvl, self.custom, st.clone(), self.from_editor,
@@ -1127,6 +1182,7 @@ class GamePage(QWidget):
         self._sync_save_badge()
 
     def quick_load(self) -> None:
+        self._cancel_pending_move()
         self._stop_autorepeat()
         self._held_keys.clear()
         self._long_slides_pending = 0
@@ -1267,6 +1323,11 @@ class GamePage(QWidget):
             self._dismiss_overlay()
 
     def undo(self) -> None:
+        if self._pending_move is not None:
+            self._cancel_pending_move()
+            self.board.clear_popups()
+            self.setFocus()
+            return
         self._stop_autorepeat()
         self._long_slides_pending = 0
         st = self.state
@@ -1308,6 +1369,7 @@ class GamePage(QWidget):
 
     def _show_settings(self) -> None:
         from .settings import SettingsDialog
+        self._cancel_pending_move()
         self._stop_autorepeat()
         dlg = SettingsDialog(self.save, self.audio, self)
         dlg.exec()
@@ -1324,6 +1386,7 @@ class GamePage(QWidget):
         self.setFocus()
 
     def _show_pause(self) -> None:
+        self._cancel_pending_move()
         self._stop_autorepeat()
         st = self.state
         lvl = self.level
@@ -1375,16 +1438,19 @@ class GamePage(QWidget):
             self.overlay._on_escape()
 
     def _go_levels(self) -> None:
-        self._stop_autorepeat()
-        self._overlay_token += 1
-        self.overlay.hide()
+        self._cancel_pending_move()
+        self._hide_for_navigation()
         self.levels_requested.emit()
 
     def _go_menu(self) -> None:
+        self._cancel_pending_move()
+        self._hide_for_navigation()
+        self.menu_requested.emit()
+
+    def _hide_for_navigation(self) -> None:
         self._stop_autorepeat()
         self._overlay_token += 1
         self.overlay.hide()
-        self.menu_requested.emit()
 
     def resizeEvent(self, event):
         self.overlay.setGeometry(self.rect())

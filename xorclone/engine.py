@@ -1452,6 +1452,8 @@ class GameState:
 
         if cont == CT_EXIT:
             if self.masks_collected >= self.mask_goal:
+                # The exit-door message is shown before the winning action.
+                self._trigger_message(pmv.to_x, pmv.to_y)
                 self.moves_remaining -= 1
                 self.status = STATUS_WON
                 self._clear_dense_fog_near_players()
@@ -1465,6 +1467,9 @@ class GameState:
 
         recorded = False
         if cont == CT_TELEPORT:
+            # A message configured on the teleport pad is shown before the
+            # teleport logic runs (and marked as triggered for this action).
+            self._trigger_message(pmv.to_x, pmv.to_y)
             recorded = self._player_teleport(pmv)
         else:
             if cont & CT_PICKUP:
@@ -1497,6 +1502,26 @@ class GameState:
             self._finish_action()
             self._trigger_messages_from_events()
         return self.status
+
+    def preview_move(self, direction: int) -> tuple[bool, list[tuple]]:
+        """Probe a move on a clone without changing this state.
+
+        Returns ``(changes_state, message_events)``.  The UI uses this to
+        show configured messages first and only then execute the object's
+        logic (door, teleport, pickup, lever, gate, ...).
+        """
+        if self.status != STATUS_PLAYING or self.moves_remaining <= 0:
+            return False, []
+        if direction not in DELTA or not self.settings.messages:
+            return False, []
+        probe = self.clone()
+        probe.do_move(direction)
+        changed = (probe.moves_used != self.moves_used
+                   or probe.status != self.status
+                   or probe.grid != self.grid)
+        messages = [ev for ev in probe.events
+                    if ev and ev[0] == "message"]
+        return changed, messages
 
     def swap(self) -> bool:
         self.events = []
