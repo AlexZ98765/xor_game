@@ -79,6 +79,7 @@ TILE_NAMES: dict[str, str] = {
 VALID_CHARS = frozenset(TILE_NAMES)
 WALL_CHARS = frozenset("#!")
 SURPRISE_CHAR = "X"
+DENSE_FOG_CHAR = "~"   # editor-only overlay brush (not a map-row symbol)
 # Chars of stationary objects that may carry a custom popup message.  Moving
 # objects (fish, chicken, bombs, swift, hedgehog, doll, idol, shields) and
 # empty floor are excluded.
@@ -339,6 +340,10 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
                     f"Сюрприз в ({x + 1}, {y + 1}): нужно {count} масок, "
                     f"а на карте всего {total_masks}"
                 )
+
+        for x, y in level.settings.dense_fog:
+            if not (0 <= x < W and 0 <= y < H):
+                v.errors.append(f"Густой туман в ({x}, {y}) вне карты")
 
         # Teleport settings and pairing: unassigned pads form the legacy
         # default pair (exactly two); every positive ID must be shared by

@@ -102,11 +102,14 @@ class LevelSettings:
     для выхода у объекта «Сюрприз» (``X``); 0/отсутствие — не настроен.
     ``teleports``: ``(x, y, teleport_id, entry_only)`` — идентификатор пары
     телепортов (0 — стандартная пара без ID) и флаг «только вход».
+    ``dense_fog``: ``(x, y)`` — клетки густого тумана (оверлей поверх любого
+    объекта, не меняющий саму карту).
     """
 
     messages: tuple[tuple[int, int, str], ...] = ()
     min_masks: tuple[tuple[int, int, int], ...] = ()
     teleports: tuple[tuple[int, int, int, bool], ...] = ()
+    dense_fog: tuple[tuple[int, int], ...] = ()
 
     def __post_init__(self) -> None:
         msgs = tuple(sorted(
@@ -130,16 +133,22 @@ class LevelSettings:
             (x, y, tid, only)
             for (x, y), (tid, only) in sorted(tels.items())
         )
+        fog = tuple(sorted({
+            (int(x), int(y)) for x, y in self.dense_fog
+        }))
         object.__setattr__(self, "messages", msgs)
         object.__setattr__(self, "min_masks", mins)
         object.__setattr__(self, "teleports", teleports)
+        object.__setattr__(self, "dense_fog", fog)
 
     def __bool__(self) -> bool:
-        return bool(self.messages or self.min_masks or self.teleports)
+        return bool(self.messages or self.min_masks or self.teleports
+                    or self.dense_fog)
 
     @property
     def is_empty(self) -> bool:
-        return not (self.messages or self.min_masks or self.teleports)
+        return not (self.messages or self.min_masks or self.teleports
+                    or self.dense_fog)
 
     def message_at(self, x: int, y: int) -> str | None:
         for mx, my, text in self.messages:
@@ -166,6 +175,21 @@ class LevelSettings:
                 return tid, only
         return 0, False
 
+    def dense_fog_set(self) -> set[tuple[int, int]]:
+        return {(x, y) for x, y in self.dense_fog}
+
+    def with_dense_fog(self, x: int, y: int, present: bool = True) -> "LevelSettings":
+        data = self.dense_fog_set()
+        point = (int(x), int(y))
+        if present:
+            data.add(point)
+        else:
+            data.discard(point)
+        fog = tuple(sorted(data))
+        return LevelSettings(messages=self.messages,
+                             min_masks=self.min_masks,
+                             teleports=self.teleports, dense_fog=fog)
+
     def with_message(self, x: int, y: int, text: str | None) -> "LevelSettings":
         data = self.message_map()
         x, y = int(x), int(y)
@@ -176,7 +200,8 @@ class LevelSettings:
             data.pop((x, y), None)
         msgs = tuple((mx, my, t) for (mx, my), t in sorted(data.items()))
         return LevelSettings(messages=msgs, min_masks=self.min_masks,
-                             teleports=self.teleports)
+                             teleports=self.teleports,
+                             dense_fog=self.dense_fog)
 
     def with_min_masks(self, x: int, y: int, count: int | None) -> "LevelSettings":
         data = self.min_masks_map()
@@ -191,7 +216,8 @@ class LevelSettings:
             data.pop((x, y), None)
         mins = tuple((mx, my, c) for (mx, my), c in sorted(data.items()))
         return LevelSettings(messages=self.messages, min_masks=mins,
-                             teleports=self.teleports)
+                             teleports=self.teleports,
+                             dense_fog=self.dense_fog)
 
     def with_teleport(self, x: int, y: int, teleport_id: int = 0,
                       entry_only: bool = False) -> "LevelSettings":
@@ -210,7 +236,8 @@ class LevelSettings:
         tels = tuple((tx, ty, t_id, flag)
                      for (tx, ty), (t_id, flag) in sorted(data.items()))
         return LevelSettings(messages=self.messages,
-                             min_masks=self.min_masks, teleports=tels)
+                             min_masks=self.min_masks, teleports=tels,
+                             dense_fog=self.dense_fog)
 
     def to_dict(self) -> dict:
         """Сериализация в отдельный блок ``settings`` карты."""
@@ -230,6 +257,8 @@ class LevelSettings:
                 {"obj_coords": [x, y], "id": tid, "entry_only": only}
                 for x, y, tid, only in self.teleports
             ]
+        if self.dense_fog:
+            out["dense_fog"] = [[x, y] for x, y in self.dense_fog]
         return out
 
     @classmethod
@@ -319,6 +348,17 @@ class LevelSettings:
             else:
                 teleports.pop((x, y), None)
 
+        fog: set[tuple[int, int]] = set()
+        fog_raw = data.get("dense_fog", data.get("dense_fog_cells"))
+        for entry in _entries(fog_raw):
+            if isinstance(entry, dict):
+                x, y = _coords(entry.get("obj_coords", entry.get("coords")))
+            elif isinstance(entry, (list, tuple)):
+                x, y = _coords(entry)
+            else:
+                raise ValueError("Запись dense_fog должна быть парой координат")
+            fog.add((x, y))
+
         return cls(
             messages=tuple((x, y, text) for (x, y), text in sorted(messages.items())),
             min_masks=tuple((x, y, count) for (x, y), count in sorted(mins.items())),
@@ -326,6 +366,7 @@ class LevelSettings:
                 (x, y, tid, only)
                 for (x, y), (tid, only) in sorted(teleports.items())
             ),
+            dense_fog=tuple(sorted(fog)),
         )
 
 

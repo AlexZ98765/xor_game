@@ -402,6 +402,10 @@ class GameState:
         if self.players[0] is None or self.players[1] is None:
             raise ValueError("map must contain both shields (A and B)")
         self._build_teleport_links()
+        self.dense_fog: set[tuple[int, int]] = {
+            (int(x), int(y)) for x, y in self.settings.dense_fog
+            if 0 <= int(x) < W and 0 <= int(y) < H
+        }
 
         self.mask_count = self.mask_goal
         self.masks_collected = 0
@@ -416,6 +420,7 @@ class GameState:
         self.events: list[tuple] = []
         self._undo_stack: list[tuple] = []
         self.record_history = True
+        self._clear_dense_fog_near_players(emit=False)
         self._mvlist: Optional[_MoveList] = None
         self._pmv = [
             Move(self.players[0][0], self.players[0][1], PLAYER0, 0),
@@ -439,6 +444,7 @@ class GameState:
         other._pending_open_gates = []
         other.max_moves = self.max_moves
         other.settings = self.settings
+        other.dense_fog = set(self.dense_fog)
         other.mask_total = self.mask_total
         other.mask_goal = self.mask_goal
         other.mask_count = self.mask_count
@@ -549,6 +555,7 @@ class GameState:
             self.sun_found,
             self.mask_goal,
             tuple(sorted(self._triggered_messages)),
+            tuple(sorted(self.dense_fog)),
         )
 
     def _restore(self, snap: tuple) -> None:
@@ -567,6 +574,7 @@ class GameState:
             sun_found,
             mask_goal,
             triggered_messages,
+            dense_fog,
         ) = snap
         self.grid = bytearray(grid_bytes)
         self._underlay = dict(underlay)
@@ -574,6 +582,7 @@ class GameState:
         self.mask_goal = int(mask_goal)
         self.mask_count = self.mask_goal
         self._triggered_messages = set(triggered_messages)
+        self.dense_fog = set(dense_fog)
         # Undo restores the gate baseline without triggering gravity: an
         # opened gate must not start moving objects just because time went
         # backwards.
@@ -1242,6 +1251,31 @@ class GameState:
                     self._move_gravity_process(chain)
 
     # ------------------------------------------------------------------
+    def _clear_dense_fog_near_players(self, emit: bool = True) -> bool:
+        """Reveal dense fog in the 3x3 area around every living shield."""
+        if not self.dense_fog:
+            return False
+        cleared: set[tuple[int, int]] = set()
+        for p in (0, 1):
+            if not self.alive[p]:
+                continue
+            pos = self.player_pos(p)
+            if pos is None:
+                continue
+            px, py = pos
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    cell = (px + dx, py + dy)
+                    if cell in self.dense_fog:
+                        cleared.add(cell)
+        if not cleared:
+            return False
+        for x, y in sorted(cleared):
+            self.dense_fog.discard((x, y))
+            if emit:
+                self.events.append(("dense_fog_cleared", x, y))
+        return True
+
     def _activate_surprise(self, x: int, y: int) -> None:
         """Configured Surprise raises the exit goal back to all level masks."""
         count = self.settings.min_masks_at(x, y)
@@ -1315,6 +1349,10 @@ class GameState:
             self.sun_found = True
             self.grid[y * W + x] = SPACE
             self.events.append(("collect", "sun", x, y))
+            if self.dense_fog:
+                for fx, fy in sorted(self.dense_fog):
+                    self.events.append(("dense_fog_cleared", fx, fy))
+                self.dense_fog.clear()
         elif to == SURPRISE:
             self.grid[y * W + x] = SPACE
             self.events.append(("collect", "surprise", x, y))
@@ -1416,6 +1454,7 @@ class GameState:
             if self.masks_collected >= self.mask_goal:
                 self.moves_remaining -= 1
                 self.status = STATUS_WON
+                self._clear_dense_fog_near_players()
                 self.events.append(
                     ("won", p, pmv.from_x, pmv.from_y, pmv.to_x, pmv.to_y, direction)
                 )
@@ -1482,6 +1521,7 @@ class GameState:
             self._undo_stack.append(snap)
 
     def _finish_action(self) -> None:
+        self._clear_dense_fog_near_players()
         if not self.alive[0] and not self.alive[1]:
             self.status = STATUS_DEAD
         elif self.moves_remaining <= 0:

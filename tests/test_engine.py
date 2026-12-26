@@ -1300,5 +1300,79 @@ class TestSurpriseAndMessages(unittest.TestCase):
                          [("message", 5, 5, "Хрусь")])
 
 
+class TestDenseFog(unittest.TestCase):
+    def _rows(self):
+        return room((1, 1, 25, 25), {
+            (5, 5): "B", (20, 20): "A", (24, 24): "G",
+        })
+
+    def test_initial_fog_clears_only_around_shields(self):
+        settings = LevelSettings(dense_fog=(
+            (6, 5), (6, 6), (21, 20), (7, 7), (15, 15),
+        ))
+        st = GameState(self._rows(), settings=settings)
+        # Orthogonal and diagonal neighbours of B and A are revealed at start.
+        self.assertEqual(st.dense_fog, {(7, 7), (15, 15)})
+        self.assertEqual(st.events, [])
+
+    def test_adjacent_shield_clears_fog_and_undo_restores_it(self):
+        settings = LevelSettings(dense_fog=((8, 5), (7, 6), (15, 15)))
+        st = GameState(self._rows(), settings=settings)
+        self.assertEqual(st.dense_fog, {(8, 5), (7, 6), (15, 15)})
+
+        st.do_move(RIGHT)  # B (5,5) -> (6,5): diagonal (7,6) clears
+        self.assertEqual(st.active_pos(), (6, 5))
+        self.assertEqual(st.dense_fog, {(8, 5), (15, 15)})
+        self.assertIn(("dense_fog_cleared", 7, 6), st.events)
+
+        st.do_move(RIGHT)  # B (6,5) -> (7,5): (8,5) is now adjacent
+        self.assertEqual(st.active_pos(), (7, 5))
+        self.assertEqual(st.dense_fog, {(15, 15)})
+        self.assertIn(("dense_fog_cleared", 8, 5), st.events)
+
+        self.assertTrue(st.undo())
+        self.assertEqual(st.active_pos(), (6, 5))
+        self.assertEqual(st.dense_fog, {(8, 5), (15, 15)})
+        self.assertTrue(st.undo())
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.dense_fog, {(8, 5), (7, 6), (15, 15)})
+        # Repeating the action clears the fog again after the undo.
+        st.do_move(RIGHT)
+        self.assertEqual(st.dense_fog, {(8, 5), (15, 15)})
+
+    def test_sun_clears_all_dense_fog_and_undo_brings_it_back(self):
+        rows = room((1, 1, 20, 20), {
+            (5, 5): "B", (6, 5): "*", (18, 18): "A", (19, 19): "G",
+        })
+        settings = LevelSettings(dense_fog=((10, 10), (11, 11)))
+        st = GameState(rows, settings=settings)
+        self.assertEqual(st.dense_fog, {(10, 10), (11, 11)})
+        st.do_move(RIGHT)  # collect the little sun
+        self.assertTrue(st.sun_found)
+        self.assertEqual(st.dense_fog, set())
+        self.assertIn(("dense_fog_cleared", 10, 10), st.events)
+        self.assertIn(("dense_fog_cleared", 11, 11), st.events)
+        self.assertTrue(st.undo())
+        self.assertFalse(st.sun_found)
+        self.assertEqual(st.dense_fog, {(10, 10), (11, 11)})
+        self.assertEqual(char_at(st, 6, 5), "*")
+        # The next move collects the returned sun once more.
+        st.do_move(RIGHT)
+        self.assertTrue(st.sun_found)
+        self.assertEqual(st.dense_fog, set())
+
+    def test_clone_and_quick_save_state_keep_dense_fog(self):
+        settings = LevelSettings(dense_fog=((8, 5), (15, 15)))
+        st = GameState(self._rows(), settings=settings)
+        clone = st.clone()
+        self.assertEqual(clone.dense_fog, st.dense_fog)
+        self.assertIsNot(clone.dense_fog, st.dense_fog)
+        clone.do_move(RIGHT)
+        clone.do_move(RIGHT)
+        self.assertNotIn((8, 5), clone.dense_fog)
+        self.assertIn((8, 5), st.dense_fog)
+        self.assertTrue(st.undo() is False)  # no moves recorded yet
+
+
 if __name__ == "__main__":
     unittest.main()

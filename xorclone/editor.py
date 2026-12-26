@@ -41,6 +41,7 @@ from . import dialogs, theme, tiles
 from .audio import SoundEngine
 from .engine import H, W
 from .levelkit import (
+    DENSE_FOG_CHAR,
     MAX_MAP_PIECES,
     MAX_SURPRISES,
     MESSAGE_STATIC_CHARS,
@@ -96,6 +97,8 @@ LIST_STYLE = (
 
 
 _UNSET = object()
+PALETTE_ORDER = (*TILE_ORDER, DENSE_FOG_CHAR)
+PALETTE_NAMES = {**TILE_NAMES, DENSE_FOG_CHAR: "Густой туман"}
 
 
 def _label(text: str, color: str = theme.MUTED, size: int = 12,
@@ -373,9 +376,9 @@ class TilePalette(QWidget):
 
     def __init__(self, tile: str = "m", parent=None):
         super().__init__(parent)
-        self._tile = tile if tile in TILE_ORDER else "."
+        self._tile = tile if tile in PALETTE_ORDER else "."
         self._hover = -1
-        rows = (len(TILE_ORDER) + self.COLS - 1) // self.COLS
+        rows = (len(PALETTE_ORDER) + self.COLS - 1) // self.COLS
         self.setFixedSize(
             self.COLS * self.CELL + (self.COLS - 1) * self.GAP + 20,
             rows * self.CELL + (rows - 1) * self.GAP + 20,
@@ -388,7 +391,7 @@ class TilePalette(QWidget):
         return self._tile
 
     def set_tile(self, ch: str) -> None:
-        if ch in TILE_ORDER and ch != self._tile:
+        if ch in PALETTE_ORDER and ch != self._tile:
             self._tile = ch
             self.update()
 
@@ -399,7 +402,7 @@ class TilePalette(QWidget):
                       self.CELL, self.CELL)
 
     def _index_at(self, pos: QPointF) -> int:
-        for idx in range(len(TILE_ORDER)):
+        for idx in range(len(PALETTE_ORDER)):
             if self._cell_rect(idx).contains(pos):
                 return idx
         return -1
@@ -409,7 +412,7 @@ class TilePalette(QWidget):
         if idx != self._hover:
             self._hover = idx
             if idx >= 0:
-                self.setToolTip(TILE_NAMES[TILE_ORDER[idx]])
+                self.setToolTip(PALETTE_NAMES[PALETTE_ORDER[idx]])
             self.update()
         super().mouseMoveEvent(event)
 
@@ -422,7 +425,7 @@ class TilePalette(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             idx = self._index_at(QPointF(event.position()))
             if idx >= 0:
-                ch = TILE_ORDER[idx]
+                ch = PALETTE_ORDER[idx]
                 if ch != self._tile:
                     self._tile = ch
                     self.tile_changed.emit(ch)
@@ -438,7 +441,7 @@ class TilePalette(QWidget):
         p.fillPath(path, QColor(11, 18, 35, 228))
         p.setPen(QPen(QColor(48, 66, 110, 210), 1.1))
         p.drawPath(path)
-        for idx, ch in enumerate(TILE_ORDER):
+        for idx, ch in enumerate(PALETTE_ORDER):
             rect = self._cell_rect(idx)
             selected = ch == self._tile
             hovered = idx == self._hover
@@ -472,6 +475,7 @@ class EditorBoard(QWidget):
     edit_started = Signal()
     edit_finished = Signal()
     cell_double_clicked = Signal(int, int, str)
+    dense_fog_changed = Signal(int, int, bool)
 
     PAD = 8.0
 
@@ -483,6 +487,8 @@ class EditorBoard(QWidget):
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._rows: list[list[str]] = [list(r) for r in template_level().rows]
+        self._dense_fog: set[tuple[int, int]] = set()
+        self._fog_paint_value: bool | None = None
         self._tile = "."
         self._read_only = False
         self._hover: tuple[int, int] | None = None
@@ -537,6 +543,8 @@ class EditorBoard(QWidget):
     def set_rows(self, rows) -> None:
         self._cancel_pending()
         self._mouse_down = False
+        self._fog_paint_value = None
+        self._dense_fog = set()
         raw = [list(str(r)) for r in rows]
         while len(raw) < H:
             raw.append(["#"] * W)
@@ -561,14 +569,27 @@ class EditorBoard(QWidget):
     def rows(self) -> tuple[str, ...]:
         return tuple("".join(row) for row in self._rows)
 
+    def dense_fog(self) -> tuple[tuple[int, int], ...]:
+        return tuple(sorted(self._dense_fog))
+
+    def set_dense_fog(self, cells) -> None:
+        """Set the editor's dense-fog overlay cells (independent of rows)."""
+        new = {(int(x), int(y)) for x, y in cells
+               if 0 <= int(x) < W and 0 <= int(y) < H}
+        if new != self._dense_fog:
+            self._dense_fog = new
+            self._invalidate()
+            self.update()
+
     def set_tile(self, ch: str) -> None:
-        self._tile = ch if ch in TILE_NAMES else "."
+        self._tile = ch if ch in PALETTE_ORDER else "."
 
     def set_read_only(self, on: bool) -> None:
         self._read_only = bool(on)
         if self._read_only:
             self._cancel_pending()
             self._mouse_down = False
+            self._fog_paint_value = None
         self._painting = False
         self._selecting = False
         self._sel_anchor = None
@@ -746,6 +767,21 @@ class EditorBoard(QWidget):
         self.update()
         return True
 
+    def _apply_dense_fog_raw(self, x: int, y: int, present: bool) -> bool:
+        if self._read_only or not (0 <= x < W and 0 <= y < H):
+            return False
+        cell = (x, y)
+        if bool(present) == (cell in self._dense_fog):
+            return False
+        if present:
+            self._dense_fog.add(cell)
+        else:
+            self._dense_fog.discard(cell)
+        self._patch_cell(x, y, self._rows[y][x])
+        self.dense_fog_changed.emit(x, y, bool(present))
+        self.update()
+        return True
+
     def apply_cell(self, x: int, y: int, ch: str) -> bool:
         """Edit one cell.  Standalone edits are undo steps; a mouse stroke is
         grouped into a single undo step via ``edit_started``/``edit_finished``.
@@ -753,7 +789,16 @@ class EditorBoard(QWidget):
         Placing more than two teleports or more than four map pieces is
         rejected (returns False, the board is left untouched).
         """
-        if self._read_only or not (0 <= x < W and 0 <= y < H) or ch not in TILE_NAMES:
+        if self._read_only or not (0 <= x < W and 0 <= y < H):
+            return False
+        if ch == DENSE_FOG_CHAR:
+            if self._stroke_edit:
+                return self._apply_dense_fog_raw(x, y, True)
+            self.edit_started.emit()
+            changed = self._apply_dense_fog_raw(x, y, True)
+            self.edit_finished.emit()
+            return changed
+        if ch not in TILE_NAMES:
             return False
         if is_border_cell(x, y) or self._rows[y][x] == ch:
             return False
@@ -791,6 +836,12 @@ class EditorBoard(QWidget):
         tiles.draw_floor_cell(p, x, y, cs, gx, gy)
         if ch not in (".",):
             tiles.draw_tile(p, x, y, cs, ch, t=0.0, wall_vis=True, exit_open=True)
+        if (gx, gy) in self._dense_fog:
+            # Semi-transparent overlay: the object underneath stays visible
+            # in the editor, even though in game the fog hides it.
+            tiles.draw_tile(p, x, y, cs, DENSE_FOG_CHAR,
+                            t=((gx * 3 + gy * 5) % 7) * 0.11,
+                            wall_vis=True, exit_open=True)
 
     def _render_full(self, side: float, dpr: float) -> QPixmap:
         px = QPixmap(max(1, int(round(side * dpr))), max(1, int(round(side * dpr))))
@@ -950,6 +1001,7 @@ class EditorBoard(QWidget):
         left = event.button() == Qt.MouseButton.LeftButton
         right = event.button() == Qt.MouseButton.RightButton
         shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        self._fog_paint_value = None
         if left and (self._selection_mode or shift):
             ax, ay = self._clamp_interior(*cell)
             self._selecting = True
@@ -959,22 +1011,35 @@ class EditorBoard(QWidget):
         elif left:
             self._mouse_down = True
             x, y = cell
-            old = self._rows[y][x]
-            if (not is_border_cell(x, y) and old != "."
-                    and old != self._tile):
-                # Defer the overwrite: a double click must reach the original
-                # object untouched and open its settings.
-                self._pending = (x, y, self._tile)
-                self._pending_timer.start(max(40, QApplication.doubleClickInterval()))
-            else:
+            if self._tile == DENSE_FOG_CHAR:
+                # Dense fog is an overlay: it never changes the map row and
+                # can be painted over any object, including the outer wall.
                 self._stroke_edit = True
                 self.edit_started.emit()
-                self._painting = True
-                self._paint_char = self._tile
-                self._apply_cell_raw(x, y, self._tile)
+                self._fog_paint_value = True
+                self._apply_dense_fog_raw(x, y, True)
+            else:
+                old = self._rows[y][x]
+                if (not is_border_cell(x, y) and old != "."
+                        and old != self._tile):
+                    # Defer the overwrite: a double click must reach the
+                    # original object untouched and open its settings.
+                    self._pending = (x, y, self._tile)
+                    self._pending_timer.start(max(40, QApplication.doubleClickInterval()))
+                else:
+                    self._stroke_edit = True
+                    self.edit_started.emit()
+                    self._painting = True
+                    self._paint_char = self._tile
+                    self._apply_cell_raw(x, y, self._tile)
         elif right:
             if self._selection_mode:
                 self.clear_selection()
+            elif self._tile == DENSE_FOG_CHAR:
+                self._stroke_edit = True
+                self.edit_started.emit()
+                self._fog_paint_value = False
+                self._apply_dense_fog_raw(cell[0], cell[1], False)
             else:
                 self._stroke_edit = True
                 self.edit_started.emit()
@@ -997,7 +1062,11 @@ class EditorBoard(QWidget):
             self._hover = cell
             self._update_cursor()
             self.update()
-        if self._selecting and self._sel_anchor is not None:
+        if self._fog_paint_value is not None:
+            if cell is not None and not self._read_only:
+                self._apply_dense_fog_raw(cell[0], cell[1],
+                                          self._fog_paint_value)
+        elif self._selecting and self._sel_anchor is not None:
             if cell is not None:
                 cx, cy = self._clamp_interior(*cell)
                 ax, ay = self._sel_anchor
@@ -1009,6 +1078,7 @@ class EditorBoard(QWidget):
     def mouseReleaseEvent(self, event):
         self._mouse_down = False
         self._painting = False
+        self._fog_paint_value = None
         self._selecting = False
         self._sel_anchor = None
         if self._stroke_edit:
@@ -1018,6 +1088,9 @@ class EditorBoard(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         if self._read_only:
+            return
+        if self._tile == DENSE_FOG_CHAR:
+            event.accept()
             return
         cell = self.cell_at(QPointF(event.position()))
         if cell is None or event.button() != Qt.MouseButton.LeftButton:
@@ -1047,6 +1120,7 @@ class EditorBoard(QWidget):
     def leaveEvent(self, event):
         self._hover = None
         self._painting = False
+        self._fog_paint_value = None
         if self._stroke_edit and self._pending is None:
             self._stroke_edit = False
             self.edit_finished.emit()
@@ -1261,6 +1335,7 @@ class EditorPage(QWidget):
         self.board.edit_started.connect(self._on_board_edit_started)
         self.board.edit_finished.connect(self._on_board_edit_finished)
         self.board.cell_double_clicked.connect(self._on_board_double_click)
+        self.board.dense_fog_changed.connect(self._on_dense_fog_changed)
         self.board.setToolTip(
             "ЛКМ — рисовать, ПКМ — стереть. Двойной клик по объекту — "
             "настроить сообщение или счётчик Сюрприза."
@@ -1516,6 +1591,7 @@ class EditorPage(QWidget):
         self.current = index
         lv = self.levels[index]
         self.board.set_rows(lv.rows)
+        self.board.set_dense_fog(lv.settings.dense_fog)
         self.edit_title.setText(lv.title)
         self.list_maps.setCurrentRow(index)
         self._syncing = False
@@ -1571,6 +1647,17 @@ class EditorPage(QWidget):
         self._prune_current_settings()
         self._mark_dirty()
         self._refresh_validation()
+
+    def _on_dense_fog_changed(self, x: int, y: int, present: bool) -> None:
+        if self._syncing or not self.levels:
+            return
+        self._sync_current()
+        lv = self.levels[self.current]
+        settings = lv.settings.with_dense_fog(x, y, present)
+        if settings == lv.settings:
+            return
+        self.levels[self.current] = Level(lv.number, lv.title, lv.rows, settings)
+        self._mark_dirty()
 
     def _on_board_content_changed(self) -> None:
         if self._syncing:
@@ -1881,7 +1968,7 @@ class EditorPage(QWidget):
 
     def _on_tile_changed(self, ch: str) -> None:
         self.board.set_tile(ch)
-        self.lbl_tile.setText(f"Кисть: {TILE_NAMES[ch]}")
+        self.lbl_tile.setText(f"Кисть: {PALETTE_NAMES.get(ch, ch)}")
         self.audio.play("menu_click")
 
     def _refresh_validation(self) -> None:

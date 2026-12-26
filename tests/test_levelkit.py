@@ -567,12 +567,14 @@ class TestFormats(unittest.TestCase):
         settings = LevelSettings(
             messages=((14, 15, "Привет!"), (13, 15, "Стена")),
             min_masks=((15, 15, 2),),
+            dense_fog=((13, 15), (14, 15)),
         )
         pack = [Level(1, "With settings", rows, settings)]
         text = pack_to_json(pack)
         payload = json.loads(text)
         entry = payload["maps"][0]
         self.assertEqual(entry["rows"], list(rows))
+        self.assertEqual(entry["settings"]["dense_fog"], [[13, 15], [14, 15]])
         msgs = {tuple(m["obj_coords"]): m["message_text"]
                 for m in entry["settings"]["message"]}
         self.assertEqual(msgs, {(13, 15): "Стена", (14, 15): "Привет!"})
@@ -609,12 +611,27 @@ class TestFormats(unittest.TestCase):
                 "level_settings": {
                     "message": {"obj_coords": [14, 15], "message_text": "Hi"},
                     "min_mask_count": {"obj_coords": [15, 15], "counter": 2},
+                    "dense_fog": [[13, 15], [14, 15]],
                 },
             }],
         }
         loaded = levels_from_data(compact)
         self.assertEqual(loaded[0].settings.messages, ((14, 15, "Hi"),))
         self.assertEqual(loaded[0].settings.min_masks, ((15, 15, 2),))
+        self.assertEqual(loaded[0].settings.dense_fog, ((13, 15), (14, 15)))
+        # Other property edits keep the dense-fog overlay intact.
+        edited = loaded[0].settings.with_message(13, 15, "New")
+        self.assertEqual(edited.dense_fog, ((13, 15), (14, 15)))
+        edited = edited.with_min_masks(15, 15, 1)
+        self.assertEqual(edited.dense_fog, ((13, 15), (14, 15)))
+        edited = edited.with_teleport(10, 10, 1, False)
+        self.assertEqual(edited.dense_fog, ((13, 15), (14, 15)))
+        # Dense fog out of bounds is rejected by validation.
+        bad_fog = Level(1, "Bad fog", tuple(rows),
+                        LevelSettings(dense_fog=((99, 99),)))
+        v = validate_level(bad_fog)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Густой туман" in e for e in v.errors), v.errors)
 
         # renumber keeps each level's settings attached.
         moved = renumber([template_level("A"), Level(2, "B", rows, settings)])

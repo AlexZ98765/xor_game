@@ -1961,6 +1961,46 @@ def _draw_surprise(p: QPainter, t: float) -> None:
         p.drawLine(QPointF(16.4, 7.6), QPointF(7.6, 16.4))
 
 
+def _draw_dense_fog(p: QPainter, t: float) -> None:
+    """Полупрозрачный густой туман для палитры и оверлея редактора."""
+    shift = math.sin(t * 2.3) * 0.8 if t else 0.0
+    grad = QLinearGradient(0.0, 0.0, 0.0, 24.0)
+    grad.setColorAt(0.0, QColor(10, 18, 42, 152))
+    grad.setColorAt(0.52, QColor(12, 23, 48, 136))
+    grad.setColorAt(1.0, QColor(6, 12, 28, 166))
+    p.setPen(_pen("#6b91d6", 0.85, 0.34))
+    p.setBrush(QBrush(grad))
+    p.drawRoundedRect(QRectF(0.8, 0.8, 22.4, 22.4), 4.4, 4.4)
+    # soft cloud billows
+    for cx, cy, r, alpha in (
+        (6.4, 8.0, 5.4, 0.24), (12.6 + shift, 10.0, 6.6, 0.22),
+        (9.0, 15.6 + shift * 0.4, 6.2, 0.18), (17.0, 16.0, 4.8, 0.18),
+        (16.4, 5.6, 4.2, 0.16),
+    ):
+        _glow(p, cx, cy, r, "#9fc0ff", alpha)
+    # wispy curls
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#bed8ff", 1.0, 0.26))
+    w1 = QPainterPath()
+    w1.moveTo(3.0, 8.6)
+    w1.cubicTo(6.5, 6.0 + shift, 10.5, 9.8, 14.0, 7.8)
+    w1.cubicTo(17.0, 6.2, 19.4, 8.2, 21.0, 7.0)
+    p.drawPath(w1)
+    w2 = QPainterPath()
+    w2.moveTo(3.2, 15.6)
+    w2.cubicTo(7.0, 13.4, 10.4, 17.4, 14.6, 15.2 + shift * 0.3)
+    w2.cubicTo(17.4, 13.8, 19.6, 15.6, 21.2, 14.8)
+    p.drawPath(w2)
+    # tiny stars hidden in the dense mist
+    p.setPen(NO_PEN)
+    for sx, sy, r in ((5.2, 4.8, 0.58), (17.8, 8.6, 0.50),
+                      (7.4, 19.0, 0.52), (14.6, 3.4, 0.46)):
+        p.setBrush(_c("#eef6ff", 0.82))
+        p.drawEllipse(QPointF(sx, sy), r, r)
+        p.setBrush(_c("#ffffff", 0.35))
+        p.drawEllipse(QPointF(sx, sy), r * 0.45, r * 0.45)
+
+
 # ---------------------------------------------------------------------------
 # Public dispatcher
 # ---------------------------------------------------------------------------
@@ -1998,6 +2038,7 @@ HANDLERS = {
     "z": lambda p, t, **k: _draw_black_hole(p, t),
     "X": lambda p, t, **k: _draw_surprise(p, t),
     "e": lambda p, t, **k: _draw_petarda(p, t),
+    "~": lambda p, t, **k: _draw_dense_fog(p, t),
 }
 
 

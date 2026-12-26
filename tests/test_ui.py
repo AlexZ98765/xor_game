@@ -375,7 +375,7 @@ class TestGameplayScreen(UITestCase):
 
     def test_zoom_camera_pan_follows_animation_policy(self):
         win, g = self._game()
-        _key(g, Qt.Key.Key_X)  # zoom on: camera centres around B (4, 5)
+        g.board.set_zoom_cells(8)  # 8x8: camera centres around B (4, 5)
         self.assertTrue(g.board.zoomed())
         self.assertEqual((g.board._cam_x, g.board._cam_y), (0, 1))
         _key(g, Qt.Key.Key_Right)  # move to (5, 5): target camera (1, 1)
@@ -397,25 +397,28 @@ class TestGameplayScreen(UITestCase):
 
     def test_zoom_cycles_8_and_16_via_key_and_button(self):
         win, g = self._game()
+        first, second = config.ZOOM_LEVELS
+        # Micro map shield B at (4, 5): the 16x16 window starts at (0, 0),
+        # while the 8x8 window starts at (0, 1).
+        cams = {16: (0, 0), 8: (0, 1)}
         self.assertEqual(g.board.zoom_cells(), 0)
         self.assertEqual(g.btn_zoom.text(), "⛶  Зум: выкл")
         _key(g, Qt.Key.Key_X)
         self.assertTrue(g.board.zoomed())
-        self.assertEqual(g.board.zoom_cells(), 8)
-        self.assertEqual(g.btn_zoom.text(), "⛶  Зум 8×8")
-        self.assertIn("16×16", g.btn_zoom.toolTip())
-        self.assertEqual((g.board._cam_x, g.board._cam_y), (0, 1))
+        self.assertEqual(g.board.zoom_cells(), first)
+        self.assertEqual(g.btn_zoom.text(), f"⛶  Зум {first}×{first}")
+        self.assertIn(f"{second}×{second}", g.btn_zoom.toolTip())
+        self.assertEqual((g.board._cam_x, g.board._cam_y), cams[first])
 
         _key(g, Qt.Key.Key_X)
         self.assertTrue(g.board.zoomed())
-        self.assertEqual(g.board.zoom_cells(), 16)
-        self.assertEqual(g.btn_zoom.text(), "⛶  Зум 16×16")
+        self.assertEqual(g.board.zoom_cells(), second)
+        self.assertEqual(g.btn_zoom.text(), f"⛶  Зум {second}×{second}")
         self.assertIn("полный вид", g.btn_zoom.toolTip())
-        # Micro map shield B at (4, 5): the 16x16 window starts at (0, 0).
-        self.assertEqual((g.board._cam_x, g.board._cam_y), (0, 0))
+        self.assertEqual((g.board._cam_x, g.board._cam_y), cams[second])
         self.assertFalse(g.board.grab().isNull())
 
-        # The on-screen button follows the same off -> 8 -> 16 -> off cycle.
+        # The on-screen button follows the same off -> first -> second -> off cycle.
         g.btn_zoom.click()
         _pump(30)
         self.assertFalse(g.board.zoomed())
@@ -424,12 +427,12 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual((g.board._cam_x, g.board._cam_y), (0, 0))
         g.btn_zoom.click()
         _pump(30)
-        self.assertEqual(g.board.zoom_cells(), 8)
-        self.assertEqual(g.btn_zoom.text(), "⛶  Зум 8×8")
+        self.assertEqual(g.board.zoom_cells(), first)
+        self.assertEqual(g.btn_zoom.text(), f"⛶  Зум {first}×{first}")
         g.btn_zoom.click()
         _pump(30)
-        self.assertEqual(g.board.zoom_cells(), 16)
-        self.assertEqual(g.btn_zoom.text(), "⛶  Зум 16×16")
+        self.assertEqual(g.board.zoom_cells(), second)
+        self.assertEqual(g.btn_zoom.text(), f"⛶  Зум {second}×{second}")
 
         # Starting the level again resets zoom to off.
         g.start_level(1)
@@ -442,8 +445,7 @@ class TestGameplayScreen(UITestCase):
         from PySide6.QtCore import QPoint
 
         win, g = self._game()
-        _key(g, Qt.Key.Key_X)
-        _key(g, Qt.Key.Key_X)  # 16x16
+        g.board.set_zoom_cells(16)
         board = g.board
         self.assertEqual(board.zoom_cells(), 16)
 
@@ -569,6 +571,58 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.masks_collected, 2)
         _pump(850)  # let the delayed win overlay fire before teardown
 
+    def test_dense_fog_clears_next_to_shield_and_undo_restores(self):
+        rows = room((4, 4, 12, 12), {
+            (4, 5): "B", (6, 5): "m", (7, 5): "G", (4, 8): "A",
+        })
+        settings = LevelSettings(dense_fog=((6, 5), (10, 10)))
+        levels = [Level(n, f"Dense fog {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        self.assertEqual(g.state.dense_fog, {(6, 5), (10, 10)})
+        self.assertFalse(g.board.grab().isNull())
+
+        # Quick save must preserve the dense fog layer.
+        _key(g, Qt.Key.Key_F5)
+        _key(g, Qt.Key.Key_Right)  # B (4,5) -> (5,5): adjacent to fog (6,5)
+        self.assertEqual(g.state.active_pos(), (5, 5))
+        self.assertEqual(g.state.dense_fog, {(10,10)})  # far fog stays
+        self.assertEqual(g.state.masks_collected, 0)  # mask still under fog
+        self.assertTrue(g.board._fog.is_revealed(6, 5))
+        self.assertFalse(g.board.grab().isNull())
+
+        # Full undo restores the dense fog cell (and the mask under it).
+        _key(g, Qt.Key.Key_Z)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertEqual(g.state.dense_fog, {(6, 5), (10, 10)})
+        self.assertEqual(g.state.to_rows()[5][6], "m")
+
+        # Quick load after re-clearing also brings the dense fog back.
+        _key(g, Qt.Key.Key_Right)
+        self.assertNotIn((6, 5), g.state.dense_fog)
+        _key(g, Qt.Key.Key_F9)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertEqual(g.state.dense_fog, {(6, 5), (10, 10)})
+        self.assertFalse(g.board.grab().isNull())
+
+    def test_dense_fog_is_cleared_by_sun_and_undo_restores_it(self):
+        rows = room((4, 4, 12, 12), {
+            (4, 5): "B", (5, 5): "*", (4, 8): "A", (9, 8): "G",
+        })
+        settings = LevelSettings(dense_fog=((10, 5), (10, 6)))
+        levels = [Level(n, f"Dense sun {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        self.assertEqual(g.state.dense_fog, {(10, 5), (10, 6)})
+        _key(g, Qt.Key.Key_Right)  # collect the little sun
+        self.assertTrue(g.state.sun_found)
+        self.assertEqual(g.state.dense_fog, set())
+        _key(g, Qt.Key.Key_Z)
+        self.assertFalse(g.state.sun_found)
+        self.assertEqual(g.state.dense_fog, {(10, 5), (10, 6)})
+        self.assertEqual(g.state.to_rows()[5][5], "*")
+        self.assertFalse(g.board.grab().isNull())
+
     def test_surprise_counter_and_custom_message_popups_do_not_overlap(self):
         import unittest.mock as mock
         rows = room((4, 4, 10, 10), {
@@ -625,7 +679,7 @@ class TestGameplayScreen(UITestCase):
         from PySide6.QtCore import QPoint
 
         win, g = self._game()
-        _key(g, Qt.Key.Key_X)  # zoom on
+        g.board.set_zoom_cells(8)  # 8x8 zoom on
         self.assertTrue(g.board.zoomed())
         board = g.board
 
@@ -1082,7 +1136,7 @@ class TestFieldTileVisuals(UITestCase):
         from xorclone import tiles
 
         new_chars = [char for char, *_ in LEGEND_NEW]
-        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzX"))
+        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzX~"))
         self.assertEqual(len(new_chars), len(set(new_chars)))
         old_chars = {char for char, *_ in LEGEND}
         self.assertFalse(old_chars & set(new_chars))

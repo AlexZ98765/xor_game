@@ -46,7 +46,8 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(set(config.SOUND_VOLUMES), set(audio.GENERATORS))
         self.assertGreater(config.FOG_REVEAL_RADIUS, 0)
         self.assertGreaterEqual(config.ZOOM_MARGIN, 0)
-        self.assertEqual(tuple(config.ZOOM_LEVELS), (8, 16))
+        self.assertEqual(set(config.ZOOM_LEVELS), {8, 16})
+        self.assertIn(config.ZOOM_CELLS, config.ZOOM_LEVELS)
 
     def test_modules_use_config_defaults(self):
         self.assertEqual(audio.SR, config.SOUND_SAMPLE_RATE)
@@ -55,6 +56,7 @@ class TestConfig(unittest.TestCase):
                                config.SOUND_VOLUMES["win"] * config.SOUND_MASTER_VOLUME)
         self.assertEqual(GameState.MAX_MOVES, config.MAX_MOVES)
         self.assertEqual(BoardView.ZOOM_LEVELS, tuple(config.ZOOM_LEVELS))
+        self.assertEqual(BoardView.ZOOM_CELLS, config.ZOOM_CELLS)
         self.assertEqual(BoardView.ZOOM_MARGIN, config.ZOOM_MARGIN)
         self.assertEqual(BoardView.ZOOM_EDGE_DISTANCE, config.ZOOM_EDGE_DISTANCE)
         for name, spec in animations.ANIMATIONS.items():

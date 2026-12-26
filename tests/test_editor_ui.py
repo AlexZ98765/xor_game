@@ -723,6 +723,120 @@ class TestEditorPage(QtCase):
         self.assertTrue(any("не имеет пары" in w
                             for w in editor.validation_of(0).warnings))
 
+    def test_dense_fog_overlay_palette_object_undo_and_roundtrip(self):
+        from PySide6.QtCore import QPoint
+        from xorclone.editor import PALETTE_NAMES, PALETTE_ORDER
+        from xorclone.levelkit import DENSE_FOG_CHAR
+
+        editor = self.make_editor()
+        rows = template_level("Fog").rows
+        editor.set_pack([Level(1, "Fog", rows)], 0)
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        editor.dirty = False
+
+        self.assertIn(DENSE_FOG_CHAR, PALETTE_ORDER)
+        self.assertEqual(PALETTE_NAMES[DENSE_FOG_CHAR], "Густой туман")
+        self.assertIn(DENSE_FOG_CHAR, [PALETTE_ORDER[i] for i in range(len(PALETTE_ORDER))])
+
+        def cell_pos(x: int, y: int) -> QPoint:
+            rect = editor.board.board_rect()
+            cs = rect.width() / 32.0
+            return QPoint(int(rect.x() + (x + 0.5) * cs),
+                          int(rect.y() + (y + 0.5) * cs))
+
+        # Select the dense-fog overlay brush in the palette.
+        editor.palette.set_tile(DENSE_FOG_CHAR)
+        editor._on_tile_changed(DENSE_FOG_CHAR)
+        self.assertEqual(editor.board._tile, DENSE_FOG_CHAR)
+        self.assertIn("Густой туман", editor.lbl_tile.text())
+
+        # Paint it over an existing object: the object's tile stays intact.
+        QTest.mouseClick(editor.board, Qt.MouseButton.LeftButton,
+                         pos=cell_pos(13, 15))
+        _pump(40)
+        self.assertEqual(editor.board.rows()[15][13], "m")
+        self.assertEqual(editor.current_level().settings.dense_fog, ((13, 15),))
+        self.assertEqual(editor.board.dense_fog(), ((13, 15),))
+        self.assertTrue(editor.dirty)
+        self.assertEqual(len(editor._undo_stack), 1)
+        self.assertFalse(editor.board.grab().isNull())
+
+        # RMB with the fog brush removes only the overlay, not the object.
+        QTest.mouseClick(editor.board, Qt.MouseButton.RightButton,
+                         pos=cell_pos(13, 15))
+        _pump(40)
+        self.assertEqual(editor.current_level().settings.dense_fog, ())
+        self.assertEqual(editor.board.rows()[15][13], "m")
+        self.assertEqual(editor.board.dense_fog(), ())
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.dense_fog, ((13, 15),))
+        self.assertEqual(editor.board.dense_fog(), ((13, 15),))
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.dense_fog, ())
+        self.assertEqual(editor.board.dense_fog(), ())
+
+        # Dragging paints several cells in one undo step.
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        editor.dirty = False
+        p1, p3 = cell_pos(11, 15), cell_pos(13, 15)
+        QTest.mousePress(editor.board, Qt.MouseButton.LeftButton, pos=p1)
+        _pump(15)
+        QTest.mouseMove(editor.board, cell_pos(12, 15))
+        _pump(15)
+        QTest.mouseMove(editor.board, p3)
+        _pump(15)
+        QTest.mouseRelease(editor.board, Qt.MouseButton.LeftButton, pos=p3)
+        _pump(30)
+        self.assertEqual(editor.current_level().settings.dense_fog,
+                         ((11, 15), (12, 15), (13, 15)))
+        self.assertEqual(len(editor._undo_stack), 1)
+        self.assertEqual(editor.board.rows()[15][13], "m")
+
+        # Editing the tile underneath (erase mask -> floor) keeps the overlay.
+        editor.palette.set_tile(".")
+        editor._on_tile_changed(".")
+        QTest.mouseClick(editor.board, Qt.MouseButton.LeftButton,
+                         pos=cell_pos(13, 15))
+        _pump(700)
+        self.assertEqual(editor.board.rows()[15][13], ".")
+        self.assertEqual(editor.current_level().settings.dense_fog,
+                         ((11, 15), (12, 15), (13, 15)))
+
+        # Save/load keeps dense fog in the separate settings block and
+        # restores the editor overlay.
+        expected = editor.current_level().settings
+        path = self._case_dir / "dense_fog.json"
+        editor.save_pack(path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["maps"][0]["settings"]["dense_fog"],
+                         [[11, 15], [12, 15], [13, 15]])
+        editor.set_pack([template_level("Other")], 0)
+        self.assertEqual(editor.board.dense_fog(), ())
+        loaded = editor.load_pack(path)
+        self.assertEqual(loaded[0].settings, expected)
+        self.assertEqual(editor.board.dense_fog(),
+                         ((11, 15), (12, 15), (13, 15)))
+
+        # Switching maps shows each map's own overlay; undo/redo restores it.
+        fog_settings = LevelSettings(dense_fog=((5, 5), (6, 5)))
+        editor.set_pack([
+            Level(1, "No fog", rows),
+            Level(2, "With fog", rows, fog_settings),
+        ], 0)
+        self.assertEqual(editor.board.dense_fog(), ())
+        editor.list_maps.setCurrentRow(1)
+        _pump(30)
+        self.assertEqual(editor.board.dense_fog(), ((5, 5), (6, 5)))
+        editor.list_maps.setCurrentRow(0)
+        _pump(30)
+        self.assertEqual(editor.board.dense_fog(), ())
+
     def test_double_click_opens_object_settings_and_undo_restores(self):
         from PySide6.QtCore import QPoint
 

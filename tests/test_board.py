@@ -14,6 +14,7 @@ from tests.helpers import room  # noqa: E402
 from xorclone import animations, config  # noqa: E402
 from xorclone.board import BoardView  # noqa: E402
 from xorclone.engine import DOWN, LEFT, RIGHT, UP, GameState  # noqa: E402
+from xorclone.maps import LevelSettings  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
 
 MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 7): "A"})
@@ -32,10 +33,10 @@ class BoardResizeTestCase(unittest.TestCase):
             apply_theme(app)
         cls.app = app
 
-    def make_board(self, rows, width=520, height=520) -> BoardView:
+    def make_board(self, rows, width=520, height=520, settings=None) -> BoardView:
         board = BoardView()
         board.resize(width, height)
-        board.set_state(GameState(rows), reset=True)
+        board.set_state(GameState(rows, settings=settings), reset=True)
         board.show()
         self.app.processEvents()
         self.addCleanup(board.close)
@@ -364,7 +365,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_zoom_camera_pan_is_smooth(self):
         board = self.make_board(MICRO_ROWS)
-        board.set_zoomed(True)
+        board.set_zoom_cells(8)
         self.app.processEvents()
         self.assertEqual((board._cam_x, board._cam_y), (0, 1))
         self.assertEqual((board._view_x, board._view_y), (0.0, 1.0))
@@ -405,7 +406,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_zoom_camera_pins_active_shield_on_screen(self):
         board = self.make_board(MICRO_ROWS)
-        board.set_zoomed(True)
+        board.set_zoom_cells(8)
         self.app.processEvents()
 
         def active_screen() -> tuple[float, float]:
@@ -450,7 +451,7 @@ class BoardResizeTestCase(unittest.TestCase):
         # pan/pin: the shield moves on screen normally.
         edge_board = self.make_board(
             room((0, 0, 12, 12), {(0, 1): "B", (2, 2): "A"}))
-        edge_board.set_zoomed(True)
+        edge_board.set_zoom_cells(8)
         self.app.processEvents()
         self.assertEqual((edge_board._cam_x, edge_board._cam_y), (0, 0))
         self.assertTrue(edge_board.state.do_move(DOWN))
@@ -464,9 +465,10 @@ class BoardResizeTestCase(unittest.TestCase):
             (15, 15): "B", (28, 28): "A", (2, 29): "G",
         })
         board = self.make_board(rows)
-        board.set_zoomed(True)
+        board.set_zoom_cells(8)
         self.app.processEvents()
         st = board.state
+        win = board.zoom_cells()
         # Default (no movement yet): centred at cell index 4 in both axes.
         self.assertEqual((board._cam_x, board._cam_y), (11, 11))
         self.assertEqual(st.active_pos()[0] - board._cam_x, 4)
@@ -490,7 +492,7 @@ class BoardResizeTestCase(unittest.TestCase):
         board.notify_events(list(st.events))
         self.assertEqual(st.active_pos(), (15, 15))
         self.assertEqual((board._cam_x, board._cam_y), (11, 11))
-        self.assertEqual(board._cam_x + board.ZOOM_CELLS - 1
+        self.assertEqual(board._cam_x + win - 1
                          - st.active_pos()[0], 3)
 
         # Moving up: 3 cells from the top edge, then camera follows.
@@ -510,7 +512,7 @@ class BoardResizeTestCase(unittest.TestCase):
         board.notify_events(list(st.events))
         self.assertEqual(st.active_pos(), (15, 15))
         self.assertEqual((board._cam_x, board._cam_y), (11, 11))
-        self.assertEqual(board._cam_y + board.ZOOM_CELLS - 1
+        self.assertEqual(board._cam_y + win - 1
                          - st.active_pos()[1], 3)
 
     def test_zoom_16_camera_uses_same_rules_as_8(self):
@@ -580,34 +582,35 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertEqual((board._cam_x, board._cam_y), (12, 12))
 
     def test_cycle_zoom_modes_and_invalidate_caches(self):
+        first, second = config.ZOOM_LEVELS
         board = self.make_board(CORNER_ROWS)
         board.grab()
         self.assertFalse(board.zoomed())
         self.assertEqual(board.zoom_cells(), 0)
         key_off = board._base_key
 
-        self.assertEqual(board.cycle_zoom(), 8)
-        self.assertEqual(board.zoom_cells(), 8)
+        self.assertEqual(board.cycle_zoom(), first)
+        self.assertEqual(board.zoom_cells(), first)
         self.assertTrue(board.zoomed())
         self.assertIsNone(board._base)
         self.assertIsNone(board._fog_main_pixmap)
         self.assertEqual((board._cam_x, board._cam_y), (0, 0))
         board.grab()
-        key_8 = board._base_key
-        self.assertNotEqual(key_8, key_off)
+        key_first = board._base_key
+        self.assertNotEqual(key_first, key_off)
         self.assertTrue(board._base_surface[2])
 
-        # Switching 8x8 -> 16x16 at the very same camera position must not
-        # reuse the 8x8 base or fog pixmaps.
-        self.assertEqual(board.cycle_zoom(), 16)
-        self.assertEqual(board.zoom_cells(), 16)
+        # Switching between zoom sizes at the very same camera position must
+        # not reuse the previous base or fog pixmaps.
+        self.assertEqual(board.cycle_zoom(), second)
+        self.assertEqual(board.zoom_cells(), second)
         self.assertTrue(board.zoomed())
         self.assertIsNone(board._base)
         self.assertIsNone(board._fog_main_key)
         board.grab()
-        key_16 = board._base_key
-        self.assertNotEqual(key_16, key_8)
-        self.assertIn(16, key_16)
+        key_second = board._base_key
+        self.assertNotEqual(key_second, key_first)
+        self.assertIn(second, key_second)
         self.assertEqual((board._cam_x, board._cam_y), (0, 0))
         self.assertEqual(board._base_surface[2], True)
 
@@ -619,12 +622,14 @@ class BoardResizeTestCase(unittest.TestCase):
         board.grab()
         self.assertFalse(board._base_surface[2])
 
-        # Boolean API selects the default 8x8 mode and is a no-op once zoomed.
+        # Boolean API selects the configured default zoom mode and is a
+        # no-op once zoomed.
         board.set_zoomed(True)
-        self.assertEqual(board.zoom_cells(), 8)
-        board.set_zoom_cells(16)
+        self.assertEqual(board.zoom_cells(), config.ZOOM_CELLS)
+        other = second if config.ZOOM_CELLS == first else first
+        board.set_zoom_cells(other)
         board.set_zoomed(True)
-        self.assertEqual(board.zoom_cells(), 16)
+        self.assertEqual(board.zoom_cells(), other)
         board.set_zoomed(False)
         self.assertFalse(board.zoomed())
         self.assertEqual(board.zoom_cells(), 0)
@@ -635,7 +640,7 @@ class BoardResizeTestCase(unittest.TestCase):
         })
         board = self.make_board(rows)
         board._time = 0.0
-        board.set_zoomed(True)
+        board.set_zoom_cells(8)
         self.app.processEvents()
         st = board.state
         old_cam = (board._cam_x, board._cam_y)
@@ -669,7 +674,7 @@ class BoardResizeTestCase(unittest.TestCase):
         from xorclone.engine import FISH
 
         board = self.make_board(MICRO_ROWS)
-        board.set_zoomed(True)
+        board.set_zoom_cells(8)
         self.app.processEvents()
         self.assertTrue(board.state.do_move(RIGHT))
         # Add a pushed-fish move so a shield slide effect exists as well.
@@ -815,6 +820,36 @@ class BoardResizeTestCase(unittest.TestCase):
         board._tick()
         self.assertEqual(board.active_popups(), [])
 
+    def test_dense_fog_renders_as_regular_fog_even_over_revealed_cells(self):
+        rows = room((1, 1, 20, 20), {
+            (2, 2): "B", (18, 18): "A", (19, 19): "G",
+        })
+        settings = LevelSettings(dense_fog=((6, 6), (10, 10)))
+        board = self.make_board(rows, settings=settings)
+        board._fog.reveal_all()  # regular fog of war fully lifted
+        self.assertFalse(board.grab().isNull())
+        rect = board.board_rect()
+        main, _stars = board._render_fog(rect.width(), board.devicePixelRatioF())
+        self.assertIsNotNone(main)
+        img = main.toImage()
+        cs = img.width() / 32.0
+
+        def alpha_at(gx: int, gy: int) -> int:
+            # near the cell centre, away from stars/edges
+            x = int((gx + 0.28) * cs)
+            y = int((gy + 0.28) * cs)
+            return img.pixelColor(x, y).alpha()
+
+        self.assertGreater(alpha_at(6, 6), 40)
+        self.assertGreater(alpha_at(10, 10), 40)
+        self.assertEqual(alpha_at(15, 15), 0)
+        # Once cleared from the engine state, with regular fog revealed there
+        # is nothing left to draw: it behaves like the usual fog layer.
+        board.state.dense_fog.clear()
+        main2, stars2 = board._render_fog(rect.width(), board.devicePixelRatioF())
+        self.assertIsNone(main2)
+        self.assertIsNone(stars2)
+
     def test_popups_never_overlap_each_other(self):
         board = self.make_board(MICRO_ROWS)
         board.show_popup("Количество масок выросло!",
@@ -833,7 +868,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_zoom_popup_clamps_to_edge_for_offscreen_object(self):
         board = self.make_board(MICRO_ROWS)
-        board.set_zoomed(True)  # 8x8 camera (0, 1): x 0..7, y 1..8
+        board.set_zoom_cells(8)  # 8x8 camera (0, 1): x 0..7, y 1..8
         self.app.processEvents()
         rect = board.board_rect()
         board.show_popup("Справа", "", 25, 20, kind="message")
@@ -859,7 +894,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_disabling_animations_finishes_zoom_pan_immediately(self):
         board = self.make_board(MICRO_ROWS)
-        board.set_zoomed(True)
+        board.set_zoom_cells(8)
         self.app.processEvents()
         self.assertTrue(board.state.do_move(RIGHT))
         with mock.patch("xorclone.board.time.monotonic", return_value=100.0):

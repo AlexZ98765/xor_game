@@ -1396,6 +1396,15 @@ class BoardView(QWidget):
 
     def _render_fog(self, side: float, dpr: float) -> tuple[QPixmap | None, QPixmap | None]:
         revealed = self._fog.revealed_bytes()
+        # Dense fog overlay: looks like normal fog clouds, but stays over the
+        # cell even where the ordinary fog-of-war has already been revealed.
+        dense = getattr(self.state, "dense_fog", None)
+        if dense:
+            mask = bytearray(revealed)
+            for gx, gy in dense:
+                if 0 <= gx < W and 0 <= gy < H:
+                    mask[gy * W + gx] = 0
+            revealed = bytes(mask)
         if all(revealed): return None, None
 
         if self._zoomed:
