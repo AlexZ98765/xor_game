@@ -13,30 +13,17 @@ import numpy as np
 
 from PySide6.QtCore import QIODevice
 
+from . import config
 from .storage import default_cache_dir
 
-SR = 44100
+SR = config.SOUND_SAMPLE_RATE
 CACHE_TAG = "v3"
 
-VOLUMES = {
-    "move": 0.02,
-    "blocked": 0.08,
-    "swap": 0.42,
-    "collect": 0.48,
-    "map": 0.48,
-    "explode": 0.58,
-    "death": 0.50,
-    "toggle": 0.42,
-    "teleport": 0.46,
-    "win": 0.52,
-    "fail": 0.46,
-    "click": 0.32,
-    "slide": 0.04,
-    "impact": 0.05,
-    "sizzle": 0.02,
-    "undo": 0.32,
-    "menu_click": 0.32,
-}
+VOLUMES = config.SOUND_VOLUMES
+
+
+def _default_volume(name: str) -> float:
+    return VOLUMES.get(name, 0.45) * float(config.SOUND_MASTER_VOLUME)
 
 A4 = 440.0
 
@@ -397,8 +384,7 @@ class SoundEngine:
             if self._use_qsound_fallback:
                 eff = self._qeffects.get(name)
                 if eff is not None:
-                    default_vol = VOLUMES.get(name, 0.45)
-                    eff.setVolume(default_vol * self.volumes[name])
+                    eff.setVolume(_default_volume(name) * self.volumes[name])
 
     def _init_sink(self) -> bool:
         try:
@@ -475,7 +461,7 @@ class SoundEngine:
             for name, path in paths.items():
                 eff = QSoundEffect()
                 eff.setSource(QUrl.fromLocalFile(str(path)))
-                default_vol = VOLUMES.get(name, 0.45)
+                default_vol = _default_volume(name)
                 user_vol = self.volumes.get(name, 1.0)
                 eff.setVolume(default_vol * user_vol)
                 self._qeffects[name] = eff
@@ -488,7 +474,7 @@ class SoundEngine:
             loaded: dict[str, np.ndarray] = {}
             for name, path in paths.items():
                 raw = _load_samples(path)
-                default_vol = VOLUMES.get(name, 0.45)
+                default_vol = _default_volume(name)
                 scaled = np.clip(raw * default_vol * 32767.0, -32768, 32767).astype(np.int32)
                 loaded[name] = scaled
             self._samples_i32 = loaded
@@ -503,8 +489,7 @@ class SoundEngine:
             eff = self._qeffects.get(name)
             if eff is not None:
                 try:
-                    default_vol = VOLUMES.get(name, 0.45)
-                    eff.setVolume(default_vol * self.volumes.get(name, 1.0))
+                    eff.setVolume(_default_volume(name) * self.volumes.get(name, 1.0))
                     eff.play()
                 except Exception:
                     pass

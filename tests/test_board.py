@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from tests.helpers import room  # noqa: E402
-from xorclone import animations  # noqa: E402
+from xorclone import animations, config  # noqa: E402
 from xorclone.board import BoardView  # noqa: E402
 from xorclone.engine import DOWN, LEFT, RIGHT, UP, GameState  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
@@ -183,7 +183,7 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertFalse(board.grab().isNull())
 
     def test_extended_tiles_render_on_the_board(self):
-        symbols = "*!ruhqfilLoNn><^vz"
+        symbols = "*!ruhqfeilLoNn><^vzX"
         placements = {(2, 2): "B", (29, 29): "A", (28, 28): "G"}
         for i, ch in enumerate(symbols):
             placements[(3 + i, 5)] = ch
@@ -780,6 +780,81 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertIsNone(board._base)
         for cell in ((3, 3), (4, 3), (5, 3)):
             self.assertNotIn(cell, board._animating_cells)
+        self.assertFalse(board.grab().isNull())
+
+    def test_popup_is_painted_above_fog_and_expires(self):
+        board = self.make_board(MICRO_ROWS)
+        board.grab()
+        order: list[str] = []
+        orig_fog = board._render_fog
+        orig_pop = board._paint_popups
+
+        def fog_spy(side, dpr):
+            order.append("fog")
+            return orig_fog(side, dpr)
+
+        def pop_spy(p, rect, cx, cy, cs):
+            order.append("popups")
+            return orig_pop(p, rect, cx, cy, cs)
+
+        board.show_popup("Над туманом", "", 20, 20, kind="message")
+        self.assertEqual(len(board.active_popups()), 1)
+        with mock.patch.object(board, "_render_fog", side_effect=fog_spy), \
+                mock.patch.object(board, "_paint_popups", side_effect=pop_spy):
+            self.assertFalse(board.grab().isNull())
+        # Popups are painted after the fog layer, so they stay readable even
+        # over an unrevealed object.
+        self.assertIn("fog", order)
+        self.assertIn("popups", order)
+        self.assertLess(order.index("fog"), order.index("popups"))
+
+        # The popup removes itself when its lifetime runs out.
+        board._time = 100.0
+        board._popups[0]["t0"] = 100.0
+        board._time = 100.0 + config.POPUP_DURATION_SEC + 0.01
+        board._tick()
+        self.assertEqual(board.active_popups(), [])
+
+    def test_popups_never_overlap_each_other(self):
+        board = self.make_board(MICRO_ROWS)
+        board.show_popup("Количество масок выросло!",
+                         "Теперь нужно собрать: 3", 5, 5, kind="surprise")
+        board.show_popup("Привет из Сюрприза", "", 5, 5, kind="message")
+        board.show_popup("Ещё сообщение", "", 5, 5, kind="message")
+        layouts = board.popup_layouts()
+        self.assertEqual(len(layouts), 3)
+        board_rect = board.board_rect()
+        for i, (_popup, box) in enumerate(layouts):
+            self.assertTrue(board_rect.contains(box))
+            for _other, other_box in layouts[:i]:
+                self.assertFalse(box.intersects(other_box),
+                                 f"popup {i} overlaps {other_box}")
+        self.assertFalse(board.grab().isNull())
+
+    def test_zoom_popup_clamps_to_edge_for_offscreen_object(self):
+        board = self.make_board(MICRO_ROWS)
+        board.set_zoomed(True)  # 8x8 camera (0, 1): x 0..7, y 1..8
+        self.app.processEvents()
+        rect = board.board_rect()
+        board.show_popup("Справа", "", 25, 20, kind="message")
+        box = board.popup_layout(board.active_popups()[0])
+        # Object is far to the bottom-right: the bubble sticks to that edge.
+        self.assertAlmostEqual(rect.right() - box.right(), 8.0, delta=0.8)
+        self.assertAlmostEqual(rect.bottom() - box.bottom(), 8.0, delta=0.8)
+        self.assertGreaterEqual(box.left(), rect.left() + 7.0)
+        self.assertGreaterEqual(box.top(), rect.top() + 7.0)
+        self.assertFalse(board.grab().isNull())
+
+        # Pan far away: an object in the top-left clamps to the top-left edge.
+        board.pan_to_map_cell(20, 20)
+        board._view_x, board._view_y = float(board._cam_x), float(board._cam_y)
+        board._cam_anim = None
+        self.app.processEvents()
+        board.clear_popups()
+        board.show_popup("Слева", "", 2, 2, kind="message")
+        box2 = board.popup_layout(board.active_popups()[0])
+        self.assertAlmostEqual(box2.left() - rect.left(), 8.0, delta=0.8)
+        self.assertAlmostEqual(box2.top() - rect.top(), 8.0, delta=0.8)
         self.assertFalse(board.grab().isNull())
 
     def test_disabling_animations_finishes_zoom_pan_immediately(self):

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import animations, theme, tiles
+from . import animations, config, theme, tiles
 from .audio import SoundEngine
 from .board import BoardView
 from .engine import (
@@ -57,9 +57,9 @@ AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
 ROUND_CAP = Qt.PenCapStyle.RoundCap
 
-MOVE_MODE = "continuous"
-HOLD_DELAY_MS = 280
-HOLD_REPEAT_MS = 55
+MOVE_MODE = config.MOVE_MODE
+HOLD_DELAY_MS = config.HOLD_DELAY_MS
+HOLD_REPEAT_MS = config.HOLD_REPEAT_MS
 
 MINI_SHIELD_ACTIVE = "#ffffff"
 MINI_SHIELD_INACTIVE = "#b8c0d0"
@@ -74,8 +74,9 @@ MINI_COLORS = {
     "u": "#9b7bff",   # puffer-fish "Ёж" (violet)
     "b": "#ff9a4d",
     "p": "#c9a8ff",
-    "h": "#ff6bcb",   # up-bomb ("хлопушка")
-    "q": "#a6e85a",   # right-bomb ("петарда")
+    "h": "#ff6bcb",   # balloon ("Баллон")
+    "q": "#a6e85a",   # reactive ("Реактив")
+    "e": "#ff5c5c",   # petarda ("Петарда")
     "d": "#ff7ad9",   # doll: pink
     "i": "#c3ccdf",   # stone idol
     "f": "#c89b6a",   # wattle fence
@@ -94,6 +95,7 @@ MINI_COLORS = {
     "x": "#8f7bff",
     "G": "#5dffa0",
     "T": "#3b82f6",   # teleport: blue
+    "X": "#f4f7ff",   # surprise: black box with white X
     "A": MINI_SHIELD_INACTIVE,
     "B": MINI_SHIELD_INACTIVE,
 }
@@ -358,10 +360,63 @@ class RadarCard(QWidget):
         super().__init__(parent)
         self.setFixedHeight(164)
         self.state: GameState | None = None
+        self._disp_masks = 0.0
+        self._disp_goal = 0.0
+        self._anim_from = (0.0, 0.0)
+        self._anim_to = (0.0, 0.0)
+        self._anim_start = 0.0
+        self._anim_dur = 0.0
+        self._initialized = False
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(config.BOARD_TICK_MS)
+        self._anim_timer.timeout.connect(self._tick_counter_anim)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def displayed_counts(self) -> tuple[int, int]:
+        """Numbers currently shown by the animated masks counter."""
+        return int(round(self._disp_masks)), int(round(self._disp_goal))
+
     def set_state(self, state: GameState | None) -> None:
+        prev = self.state
         self.state = state
+        if state is None:
+            self._anim_timer.stop()
+            self._disp_masks = self._disp_goal = 0.0
+            self._anim_to = (0.0, 0.0)
+            self._initialized = False
+            self.update()
+            return
+        target = (float(state.masks_collected), float(state.mask_goal))
+        if prev is not state or not self._initialized:
+            self._anim_timer.stop()
+            self._disp_masks, self._disp_goal = target
+            self._anim_from = target
+            self._anim_to = target
+            self._initialized = True
+        elif (abs(target[0] - self._anim_to[0]) > 1e-6
+              or abs(target[1] - self._anim_to[1]) > 1e-6):
+            self._anim_from = (self._disp_masks, self._disp_goal)
+            self._anim_to = target
+            self._anim_start = time.monotonic()
+            self._anim_dur = max(0.0, float(config.MASK_COUNTER_ANIM_SEC))
+            if self._anim_dur <= 0.0:
+                self._disp_masks, self._disp_goal = target
+                self._anim_timer.stop()
+            else:
+                self._anim_timer.start()
+        self.update()
+
+    def _tick_counter_anim(self) -> None:
+        k = 1.0 if self._anim_dur <= 0.0 else min(
+            1.0, (time.monotonic() - self._anim_start) / self._anim_dur
+        )
+        e = 1.0 - (1.0 - max(0.0, k)) ** 2.0
+        (f0, f1), (t0, t1) = self._anim_from, self._anim_to
+        self._disp_masks = f0 + (t0 - f0) * e
+        self._disp_goal = f1 + (t1 - f1) * e
+        if k >= 1.0:
+            self._disp_masks, self._disp_goal = self._anim_to
+            self._anim_timer.stop()
         self.update()
 
     def _mini_rect(self) -> QRectF:
@@ -395,13 +450,14 @@ class RadarCard(QWidget):
 
             _small_caps(p, QRectF(left_x, 12.0, left_w, 16.0), "МАСКИ", theme.MUTED)
             col = st.masks_collected
-            total = st.mask_total
+            total = st.mask_goal
+            disp_col, disp_total = self.displayed_counts()
             destroyed = st.masks_destroyed
             done = col >= total
             num_font = theme.mono_font(26, QFont.Weight.Bold)
             p.setFont(num_font)
             fm = p.fontMetrics()
-            num = str(col)
+            num = str(disp_col)
             num_w = fm.horizontalAdvance(num)
             base_y = 30.0
             p.setPen(QColor(theme.GREEN if done else theme.AMBER))
@@ -410,7 +466,7 @@ class RadarCard(QWidget):
             rest_font = theme.mono_font(16, QFont.Weight.DemiBold)
             p.setFont(rest_font)
             fm_rest = p.fontMetrics()
-            total_text = f"/ {total}"
+            total_text = f"/ {disp_total}"
             total_w = fm_rest.horizontalAdvance(total_text)
             x_after = left_x + num_w + 6.0
             p.setPen(QColor(theme.MUTED))
@@ -422,7 +478,7 @@ class RadarCard(QWidget):
                 p.setPen(QColor(theme.RED))
                 p.drawText(QRectF(x_after + total_w + 6.0, base_y, destroyed_w + 4.0, 32.0),
                            AMP.AlignLeft | AMP.AlignVCenter, destroyed_text)
-            frac = (col / total) if total else 0.0
+            frac = (disp_col / disp_total) if disp_total else 0.0
             _bar(p, QRectF(left_x, 68.0, left_w, 7.0), frac,
                  theme.AMBER, theme.GREEN)
 
@@ -775,7 +831,7 @@ class GamePage(QWidget):
             return
         level_number = max(1, min(len(self.levels), int(level_number)))
         self.level = self.levels[level_number - 1]
-        self.state = GameState(self.level.rows)
+        self.state = GameState(self.level.rows, settings=self.level.settings)
         self._overlay_token += 1
         self.overlay.hide()
         self.board.reset_fog()
@@ -892,10 +948,32 @@ class GamePage(QWidget):
         moved = st.moves_used > before
         slides = self.board.notify_events(events)
         self._play_action_sounds(events, slides, moved)
+        self._show_event_popups(events)
         self.update_hud()
         self.setFocus()
         self._after_action()
         return moved and st.status == STATUS_PLAYING
+
+    def _show_event_popups(self, events: list[tuple]) -> None:
+        """Show floating popups for Surprise activations and object messages."""
+        st = self.state
+        for ev in events:
+            if not ev:
+                continue
+            kind = ev[0]
+            if kind == "surprise":
+                _, x, y, count = ev
+                if count is not None:
+                    total = st.mask_total if st is not None else 0
+                    self.board.show_popup(
+                        "Количество масок выросло!",
+                        f"Теперь нужно собрать: {total}",
+                        x, y, kind="surprise",
+                    )
+            elif kind == "message":
+                _, x, y, text = ev
+                if text:
+                    self.board.show_popup(text, "", x, y, kind="message")
 
     def _play_action_sounds(self, events: list[tuple],
                             slides: list[dict], moved: bool) -> None:
@@ -1094,7 +1172,7 @@ class GamePage(QWidget):
         self._overlay_token += 1
         token = self._overlay_token
         state_ref = st
-        delay_ms = 700 if self._animation_on("win_overlay_delay") else 0
+        delay_ms = config.WIN_OVERLAY_DELAY_MS if self._animation_on("win_overlay_delay") else 0
         if self.board._effect_animation_on("burst"):
             # Always let the shield enter the exit door before the window.
             delay_ms = max(delay_ms,

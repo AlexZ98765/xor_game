@@ -90,6 +90,7 @@ def _state_key(st: GameState) -> bytes:
     data = bytearray(st.grid)
     data.append(st.cur)
     data.append(min(255, st.masks_collected))
+    data += int(getattr(st, "mask_goal", st.mask_total)).to_bytes(2, "little")
     data.append(1 if st.lever_on else 0)
     for idx, icon in sorted(st._underlay.items()):
         data += idx.to_bytes(2, "little")
@@ -115,7 +116,7 @@ def _move_possible(st: GameState, p: int, action: int) -> bool:
     cont = st._move_object_init(mv)
     if cont in (CT_BLOCK, CT_ERROR):
         return False
-    if cont == CT_EXIT and st.masks_collected < st.mask_total:
+    if cont == CT_EXIT and st.masks_collected < getattr(st, "mask_goal", st.mask_total):
         return False
     return True
 

@@ -8,12 +8,12 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath,
+    QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath,
     QPen, QPixmap, QRadialGradient,
 )
 from PySide6.QtWidgets import QWidget
 
-from . import animations, theme, tiles
+from . import animations, config, theme, tiles
 from .engine import (
     BALLOON, CHICKEN, DOLL, EXIT, FISH, H_BOMB, H_FIELD,
     ICON_TO_CHAR, MASK, PLAYER0, PLAYER1, RAM,
@@ -58,17 +58,18 @@ class BoardView(QWidget):
 
     ENABLE_PERFORMANCE_LOGGING = False
 
-    PAD = 8.0
-    SLIDE_PER_CELL = 0.05
-    SLIDE_MIN_DUR = 0.05
-    ZOOM_CELLS = 8
-    ZOOM_LEVELS = (8, 16)
-    ZOOM_MARGIN = 1
-    ZOOM_PAN_PER_CELL = 0.16
-    ZOOM_PAN_MAX = 0.28
-    ANIM_CACHE_INTERVAL = 0.3
-    DEATH_CAM_HOLD = 0.65
-    EXIT_ENTRY_DUR = 0.42
+    PAD = config.BOARD_PAD
+    SLIDE_PER_CELL = config.SLIDE_PER_CELL
+    SLIDE_MIN_DUR = config.SLIDE_MIN_DUR
+    ZOOM_CELLS = config.ZOOM_CELLS
+    ZOOM_LEVELS = config.ZOOM_LEVELS
+    ZOOM_MARGIN = config.ZOOM_MARGIN
+    ZOOM_EDGE_DISTANCE = config.ZOOM_EDGE_DISTANCE
+    ZOOM_PAN_PER_CELL = config.ZOOM_PAN_PER_CELL
+    ZOOM_PAN_MAX = config.ZOOM_PAN_MAX
+    ANIM_CACHE_INTERVAL = config.ANIM_CACHE_INTERVAL
+    DEATH_CAM_HOLD = config.DEATH_CAM_HOLD
+    EXIT_ENTRY_DUR = config.EXIT_ENTRY_DUR
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -100,13 +101,14 @@ class BoardView(QWidget):
         self._teleports: list[tuple[int, int]] = []
         self._exits: list[tuple[int, int]] = []
         self._effects: list[dict] = []
+        self._popups: list[dict] = []
         self._time = 0.0
         self._last_wall = time.monotonic()
         self._seed = 1
         self._win_exit_active = False
         self._win_exit_player: int | None = None
         self._timer = QTimer(self)
-        self._timer.setInterval(16)  # 60 FPS
+        self._timer.setInterval(config.BOARD_TICK_MS)  # ~60 FPS
         self._timer.timeout.connect(self._tick)
         self._animating_cells: set[tuple[int, int]] = set()
 
@@ -231,7 +233,7 @@ class BoardView(QWidget):
         if not self.isVisible():
             return
         need = (self._ambient_clock_needed() or bool(self._effects)
-                or self._cam_anim is not None)
+                or self._cam_anim is not None or bool(self._popups))
         if need:
             if not self._timer.isActive():
                 self._last_wall = time.monotonic()
@@ -339,9 +341,17 @@ class BoardView(QWidget):
         if self.state is not None:
             lead_x, lead_y = self._player_leads[self.state.cur]
         # Lead the camera in the direction the active shield is moving:
-        # 3 cells from the edge it moves towards, 4 cells from the other one.
-        off_x = win // 2 - 1 if lead_x < 0 else win // 2
-        off_y = win // 2 - 1 if lead_y < 0 else win // 2
+        # by default the shield stays near the window centre, one cell closer
+        # to the edge it moves towards (3 cells from that edge in 8x8, 7 in
+        # 16x16).  ``ZOOM_EDGE_DISTANCE`` overrides the distance explicitly.
+        edge = self.ZOOM_EDGE_DISTANCE
+        if edge is None:
+            off_x = win // 2 - 1 if lead_x < 0 else win // 2
+            off_y = win // 2 - 1 if lead_y < 0 else win // 2
+        else:
+            edge = max(0, min(win - 1, int(edge)))
+            off_x = win - 1 - edge if lead_x >= 0 else edge
+            off_y = win - 1 - edge if lead_y >= 0 else edge
         cx = max(0, min(W - win, px - off_x))
         cy = max(0, min(H - win, py - off_y))
         m = self.ZOOM_MARGIN
@@ -498,6 +508,7 @@ class BoardView(QWidget):
             self._last_cur = state.cur
         if reset:
             self._effects.clear()
+            self._popups.clear()
             self._animating_cells.clear()
             self._fog_history.clear()
             self._manual_camera = False
@@ -534,6 +545,7 @@ class BoardView(QWidget):
 
     def clear_effects(self) -> None:
         self._effects.clear()
+        self._popups.clear()
         self._animating_cells.clear()
         self._death_cam_hold = None
         self._win_exit_active = False
@@ -597,7 +609,8 @@ class BoardView(QWidget):
         for p in range(2):
             if st.alive[p]:
                 pos = st.player_pos(p)
-                if pos is not None and self._fog.reveal_around(pos[0], pos[1], 3):
+                if pos is not None and self._fog.reveal_around(
+                        pos[0], pos[1], config.FOG_REVEAL_RADIUS):
                     changed = True
         if changed:
             self._fog_main_pixmap = self._fog_main_key = None
@@ -649,9 +662,14 @@ class BoardView(QWidget):
                 and self._time >= self._death_cam_hold[2]):
             self._death_cam_hold = None
             self._update_camera()
+        if self._popups:
+            alive = [p for p in self._popups
+                     if self._time - p["t0"] <= p["dur"]]
+            if len(alive) != len(self._popups):
+                self._popups = alive
         self.update()
         if (not self._effects and not self._ambient_clock_needed()
-                and self._cam_anim is None):
+                and self._cam_anim is None and not self._popups):
             self._timer.stop()
 
     def _rebuild_animating_cells(self) -> None:
@@ -739,7 +757,7 @@ class BoardView(QWidget):
                 _, bomb, bx, by, cells, _detdir = ev
                 cell_xy = [(c[0], c[1]) for c in cells]
                 if not cell_xy and 0 < bx < W and 0 < by < H: cell_xy = [(bx, by)]
-                self._effects.append({"kind": "explosion", "t0": t0, "dur": 0.60, "cells": cell_xy,
+                self._effects.append({"kind": "explosion", "t0": t0, "dur": config.BOARD_EFFECT_DUR, "cells": cell_xy,
                                       "bx": bx, "by": by, "has_mask": any(c[2] == MASK for c in cells),
                                       "embers": _particles(seed, 16, 2.0, 6.2, 1.4, 3.4, ["#fff1b8", "#ffd166", "#ff9a4d", "#ff6b3d"])})
             elif kind == "collect":
@@ -750,6 +768,9 @@ class BoardView(QWidget):
                 elif what == "sun":
                     color, label, pal = ("#ffe08a", "СВЕТ",
                                          ["#ffffff", "#fff3b0", "#ffe08a", "#ffd166"])
+                elif what == "surprise":
+                    color, label, pal = ("#f4f7ff", "X",
+                                         ["#ffffff", "#dfe6ff", "#8f9bc4", "#3ee6ff"])
                 else:
                     color, label, pal = ("#a892ff", "MAP",
                                          ["#ffffff", "#d1c5ff", "#8f7bff", "#3ee6ff"])
@@ -919,12 +940,243 @@ class BoardView(QWidget):
         path.addRoundedRect(rect, radius, radius)
         return path
 
+    # ------------------------------------------------------------------
+    # Floating popups (Surprise activation / custom object messages)
+    # ------------------------------------------------------------------
+    def show_popup(self, text: str, subtitle: str = "", gx: float = 0.0,
+                   gy: float = 0.0, kind: str = "info") -> None:
+        text = str(text or "").strip()
+        subtitle = str(subtitle or "").strip()
+        if not text and not subtitle:
+            return
+        self._popups.append({
+            "text": text,
+            "subtitle": subtitle,
+            "gx": float(gx),
+            "gy": float(gy),
+            "kind": kind,
+            "t0": self._time,
+            "dur": max(0.3, float(config.POPUP_DURATION_SEC)),
+            "fade": max(0.0, float(config.POPUP_FADE_SEC)),
+        })
+        if len(self._popups) > 4:
+            self._popups = self._popups[-4:]
+        self._sync_timer()
+        self.update()
+
+    def clear_popups(self) -> None:
+        if self._popups:
+            self._popups.clear()
+            self.update()
+
+    def active_popups(self) -> list[dict]:
+        return list(self._popups)
+
+    def _popup_metrics(self, popup: dict, rect: QRectF) -> dict:
+        font_t = theme.ui_font(12, QFont.Weight.Bold)
+        font_s = theme.ui_font(10, QFont.Weight.DemiBold)
+        fm_t = QFontMetricsF(font_t)
+        fm_s = QFontMetricsF(font_s)
+        max_text_w = min(250.0, max(110.0, rect.width() * 0.42))
+        flags_wrap = (Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+                      | Qt.TextFlag.TextWordWrap)
+
+        def measure(text: str, fm: QFontMetricsF) -> tuple[float, float]:
+            if not text:
+                return 0.0, 0.0
+            br = fm.boundingRect(QRectF(0.0, 0.0, max_text_w, 1000.0),
+                                 int(flags_wrap), text)
+            return float(br.width()), float(br.height()) + 2.0
+
+        text = popup.get("text", "")
+        subtitle = popup.get("subtitle", "")
+        tw, th = measure(text, fm_t)
+        sw, sh = measure(subtitle, fm_s) if subtitle else (0.0, 0.0)
+        pad_x, pad_y, gap = 12.0, 8.0, 3.0
+        w = max(70.0, max(tw, sw) + 2.0 * pad_x)
+        h = pad_y * 2.0 + th + (gap + sh if subtitle else 0.0)
+        return {
+            "font_t": font_t, "font_s": font_s, "th": th, "sh": sh,
+            "w": w, "h": h, "flags": flags_wrap,
+            "pad_x": pad_x, "pad_y": pad_y, "gap": gap,
+        }
+
+    def _layout_popups(self, rect: QRectF, cam_x: float, cam_y: float,
+                       cs: float) -> list[tuple[dict, dict, QRectF, float, float]]:
+        """Place active popup bubbles without overlapping each other."""
+        items: list[tuple[dict, dict, QRectF, float, float]] = []
+        placed: list[QRectF] = []
+        margin = 8.0
+        bubble_gap = 6.0
+        for popup in self._popups:
+            age = self._time - popup["t0"]
+            if age < 0.0 or age > popup["dur"]:
+                continue
+            m = self._popup_metrics(popup, rect)
+            w, h = m["w"], m["h"]
+            ax = rect.x() + (popup.get("gx", 0.0) + 0.5 - cam_x) * cs
+            ay = rect.y() + (popup.get("gy", 0.0) + 0.5 - cam_y) * cs
+            bx = ax - w / 2.0
+            by = ay - h - cs * 0.55 - 5.0
+            min_bx = rect.left() + margin
+            max_bx = max(min_bx, rect.right() - margin - w)
+            min_by = rect.top() + margin
+            max_by = max(min_by, rect.bottom() - margin - h)
+            x = max(min_bx, min(bx, max_bx))
+            y = max(min_by, min(by, max_by))
+
+            def overlaps(cx: float, cy: float) -> bool:
+                return any(
+                    cx < b.right() + bubble_gap
+                    and cx + w > b.left() - bubble_gap
+                    and cy < b.bottom() + bubble_gap
+                    and cy + h > b.top() - bubble_gap
+                    for b in placed
+                )
+
+            if overlaps(x, y):
+                candidates: list[tuple[float, float]] = []
+                for b in placed:
+                    candidates.extend([
+                        (b.left(), b.top() - bubble_gap - h),
+                        (b.left(), b.bottom() + bubble_gap),
+                        (b.right() + bubble_gap, y),
+                        (b.left() - bubble_gap - w, y),
+                        (x, b.top() - bubble_gap - h),
+                        (x, b.bottom() + bubble_gap),
+                    ])
+                chosen = None
+                for cx, cy in candidates:
+                    if (min_bx <= cx <= max_bx and min_by <= cy <= max_by
+                            and not overlaps(cx, cy)):
+                        chosen = (cx, cy)
+                        break
+                if chosen is None:
+                    # Very tight board: keep the first in-board candidate
+                    # even if it touches another bubble.
+                    for cx, cy in candidates:
+                        if min_bx <= cx <= max_bx and min_by <= cy <= max_by:
+                            chosen = (cx, cy)
+                            break
+                if chosen is not None:
+                    x, y = chosen
+            box = QRectF(x, y, w, h)
+            placed.append(box)
+            items.append((popup, m, box, ax, ay))
+        return items
+
+    def popup_layout(self, popup: dict, rect: QRectF | None = None,
+                     cam_x: float | None = None, cam_y: float | None = None,
+                     cs: float | None = None) -> QRectF:
+        """Base bubble rectangle for ``popup`` (clamped to the board edge)."""
+        if rect is None:
+            rect = self.board_rect()
+        if cam_x is None or cam_y is None:
+            cam_x, cam_y = self._camera_view()
+        if cs is None:
+            cs = self._cell_size(rect.width())
+        m = self._popup_metrics(popup, rect)
+        w, h = m["w"], m["h"]
+        ax = rect.x() + (popup.get("gx", 0.0) + 0.5 - cam_x) * cs
+        ay = rect.y() + (popup.get("gy", 0.0) + 0.5 - cam_y) * cs
+        bx = ax - w / 2.0
+        by = ay - h - cs * 0.55 - 5.0
+        margin = 8.0
+        min_bx = rect.left() + margin
+        max_bx = max(min_bx, rect.right() - margin - w)
+        min_by = rect.top() + margin
+        max_by = max(min_by, rect.bottom() - margin - h)
+        x = max(min_bx, min(bx, max_bx))
+        y = max(min_by, min(by, max_by))
+        return QRectF(x, y, w, h)
+
+    def popup_layouts(self) -> list[tuple[dict, QRectF]]:
+        """Final non-overlapping rectangles for all active popups."""
+        rect = self.board_rect()
+        cam_x, cam_y = self._camera_view()
+        cs = self._cell_size(rect.width())
+        return [(popup, box) for popup, _m, box, _ax, _ay
+                in self._layout_popups(rect, cam_x, cam_y, cs)]
+
+    def _paint_popups(self, p: QPainter, rect: QRectF, cam_x: float,
+                      cam_y: float, cs: float) -> None:
+        if not self._popups:
+            return
+        for popup, m, box, ax, ay in self._layout_popups(rect, cam_x, cam_y, cs):
+            age = self._time - popup["t0"]
+            dur = popup["dur"]
+            fade = popup["fade"]
+            alpha = 1.0 if fade <= 0.0 or age <= dur - fade else max(
+                0.0, (dur - age) / fade
+            )
+            if alpha <= 0.0:
+                continue
+            text = popup["text"]
+            subtitle = popup["subtitle"]
+            accent = "#ffd166" if popup["kind"] == "surprise" else theme.CYAN
+            x, y, w, h = box.x(), box.y(), box.width(), box.height()
+            th, sh = m["th"], m["sh"]
+            pad_x, pad_y, gap = m["pad_x"], m["pad_y"], m["gap"]
+            flags_wrap = m["flags"]
+
+            # Small pointer towards the object (or the screen edge side when
+            # the object is outside the zoomed viewport).
+            pointer = QPainterPath()
+            cx, cy = x + w / 2.0, y + h / 2.0
+            if ay > y + h + 2.0 and abs(ax - cx) < w / 2.0 + 12.0:
+                tx = max(x + 10.0, min(ax, x + w - 10.0))
+                pointer.moveTo(tx - 5.0, y + h - 0.5)
+                pointer.lineTo(tx, y + h + 6.0)
+                pointer.lineTo(tx + 5.0, y + h - 0.5)
+            elif ay < y - 2.0 and abs(ax - cx) < w / 2.0 + 12.0:
+                tx = max(x + 10.0, min(ax, x + w - 10.0))
+                pointer.moveTo(tx - 5.0, y + 0.5)
+                pointer.lineTo(tx, y - 6.0)
+                pointer.lineTo(tx + 5.0, y + 0.5)
+            elif ax > x + w + 2.0:
+                ty = max(y + 8.0, min(ay, y + h - 8.0))
+                pointer.moveTo(x + w - 0.5, ty - 5.0)
+                pointer.lineTo(x + w + 6.0, ty)
+                pointer.lineTo(x + w - 0.5, ty + 5.0)
+            elif ax < x - 2.0:
+                ty = max(y + 8.0, min(ay, y + h - 8.0))
+                pointer.moveTo(x + 0.5, ty - 5.0)
+                pointer.lineTo(x - 6.0, ty)
+                pointer.lineTo(x + 0.5, ty + 5.0)
+            pointer.closeSubpath()
+
+            if not pointer.isEmpty():
+                p.setPen(NO_PEN)
+                p.setBrush(_c(accent, 0.92 * alpha))
+                p.drawPath(pointer)
+            shadow = QPainterPath()
+            shadow.addRoundedRect(box.adjusted(-1.5, 1.5, 1.5, 3.5), 11.0, 11.0)
+            p.setPen(NO_PEN)
+            p.setBrush(_c("#02050c", 0.45 * alpha))
+            p.drawPath(shadow)
+            path = QPainterPath()
+            path.addRoundedRect(box, 10.0, 10.0)
+            p.setBrush(_c("#0a1326", 0.95 * alpha))
+            p.setPen(QPen(_c(accent, 0.85 * alpha), 1.4))
+            p.drawPath(path)
+            p.setFont(m["font_t"])
+            p.setPen(_c(theme.TEXT, alpha))
+            ty = y + pad_y
+            p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, th),
+                       flags_wrap, text)
+            if subtitle:
+                ty += th + gap
+                p.setFont(m["font_s"])
+                p.setPen(_c(accent, alpha))
+                p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, sh),
+                           flags_wrap, subtitle)
+
     def _render_base(self, side: float, dpr: float) -> QPixmap:
         """Рендерит базу — кэшируется до изменения карты."""
         st = self.state
         grid_bytes = bytes(st.grid) if st is not None else b""
         wall_vis = st.wall_vis if st is not None else True
-        exit_open = bool(st is not None and st.masks_collected >= st.mask_total)
+        exit_open = bool(st is not None and st.masks_collected >= st.mask_goal)
         cam = self._camera_view() if self._zoomed else (0.0, 0.0)
         surface = (round(side, 2), round(dpr, 3), self._zoomed)
         expected_px = max(1, int(round(side * dpr)))
@@ -1268,7 +1520,7 @@ class BoardView(QWidget):
         p.drawPixmap(QPointF(bx, by), self._render_base(side, dpr))
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["base"] += time.perf_counter() - t0
 
-        exit_open = st.masks_collected >= st.mask_total
+        exit_open = st.masks_collected >= st.mask_goal
         cam_x, cam_y = self._camera_view()
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
@@ -1327,6 +1579,7 @@ class BoardView(QWidget):
         p.drawPixmap(QPointF(bx - 3, by - 3), self._border_cache)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["border"] += time.perf_counter() - t0
 
+        self._paint_popups(p, rect, cam_x, cam_y, cs)
         p.end()
 
         if self.ENABLE_PERFORMANCE_LOGGING:

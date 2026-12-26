@@ -15,13 +15,14 @@ from __future__ import annotations
 
 from typing import Any
 
-# Keys are stable identifiers used by the widgets; values are metadata shown
-# in docs/tests and the mandatory ``always_on`` flag.
+from . import config
+
+# Ключи стабильные; флаги always_on задаются в xorclone/config.py.
 ANIMATIONS: dict[str, dict[str, Any]] = {
     "menu_backdrop": {
         "title": "Фон главного меню",
         "description": "Плавающие световые пятна и медленное движение фона меню.",
-        "always_on": True,
+        "always_on": config.ANIMATION_ALWAYS_ON["menu_backdrop"],
     },
     "board_tiles": {
         "title": "Фоновая анимация тайлов",
@@ -29,12 +30,12 @@ ANIMATIONS: dict[str, dict[str, Any]] = {
             "Волны H-поля, покачивание ромбов V-поля, телепорты, выход, "
             "маски, рыбы, курицы, бомбы, куклы и фрагменты карты."
         ),
-        "always_on": False,
+        "always_on": config.ANIMATION_ALWAYS_ON["board_tiles"],
     },
     "board_shield": {
         "title": "Пульсация щита",
         "description": "Мягкое свечение активного щита на игровом поле.",
-        "always_on": True,
+        "always_on": config.ANIMATION_ALWAYS_ON["board_shield"],
     },
     "board_slide": {
         "title": "Скольжение объектов",
@@ -42,7 +43,7 @@ ANIMATIONS: dict[str, dict[str, Any]] = {
             "Плавное перемещение рыб, куриц, бомб, кукол и щита между клетками "
             "после хода."
         ),
-        "always_on": False,
+        "always_on": config.ANIMATION_ALWAYS_ON["board_slide"],
     },
     "board_camera": {
         "title": "Переезд зума",
@@ -50,12 +51,12 @@ ANIMATIONS: dict[str, dict[str, Any]] = {
             "Плавное перемещение окна зума (8×8 и 16×16) за активным щитом "
             "на соседнюю клетку вместо рывка."
         ),
-        "always_on": False,
+        "always_on": config.ANIMATION_ALWAYS_ON["board_camera"],
     },
     "board_explosion": {
         "title": "Взрывы",
         "description": "Ударная волна, пламя и искры при взрыве бомбы.",
-        "always_on": True,
+        "always_on": config.ANIMATION_ALWAYS_ON["board_explosion"],
     },
     "board_effects": {
         "title": "Эффекты событий",
@@ -63,7 +64,7 @@ ANIMATIONS: dict[str, dict[str, Any]] = {
             "Вспышки сбора масок и фрагментов, лучи телепорта, кольца смерти, "
             "разрушения полей, смены щита и победы."
         ),
-        "always_on": True,
+        "always_on": config.ANIMATION_ALWAYS_ON["board_effects"],
     },
     "win_overlay_delay": {
         "title": "Задержка окна победы",
@@ -71,7 +72,7 @@ ANIMATIONS: dict[str, dict[str, Any]] = {
             "Пауза 700 мс перед показом окна победы, чтобы успел проиграть "
             "победный эффект."
         ),
-        "always_on": True,
+        "always_on": config.ANIMATION_ALWAYS_ON["win_overlay_delay"],
     },
 }
 

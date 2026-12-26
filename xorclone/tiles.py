@@ -482,7 +482,7 @@ def _draw_hbomb(p: QPainter, t: float) -> None:
 
 
 def _draw_vbomb(p: QPainter, t: float) -> None:
-    """V-бомба: компактная связка динамитных шашек, взрывается вверх-вниз."""
+    """Динамит: компактная связка динамитных шашек, взрывается вверх-вниз."""
     _glow(p, 12.0, 12.0, 12.2, "#ff6b7a", 0.30)
     # vertical blast arrows (up and down)
     p.setPen(NO_PEN)
@@ -1110,7 +1110,7 @@ def _draw_dynamite_bundle(p: QPainter, t: float, light: str, dark: str,
 
 
 def _draw_hydrogen_balloon(p: QPainter, t: float) -> None:
-    """Хлопушка: маджентовый шарик с водородом и химической формулой H₂."""
+    """Баллон: маджентовый шарик с водородом и химической формулой H₂."""
     bob = 0.5 * math.sin(t * 3.0)
     _glow(p, 12.0, 9.0 + bob, 12.0, "#ff5ac8", 0.26)
     # horizontal blast markers (explodes left/right)
@@ -1176,7 +1176,7 @@ def _draw_hydrogen_balloon(p: QPainter, t: float) -> None:
 
 
 def _draw_chemical_flask(p: QPainter, t: float) -> None:
-    """Петарда: чуть наклонённая колба с ядовитой жёлто-зелёной жидкостью."""
+    """Реактив: чуть наклонённая колба с ядовитой жёлто-зелёной жидкостью."""
     pulse = 0.5 + 0.5 * math.sin(t * 3.0)
     _glow(p, 12.0, 12.0, 12.2, "#c8f23a", 0.24 + 0.08 * pulse)
     # vertical blast markers on the left margin
@@ -1671,6 +1671,46 @@ def _draw_black_hole(p: QPainter, t: float) -> None:
         p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
 
 
+def _draw_petarda(p: QPainter, t: float) -> None:
+    """Петарда ``e``: красная дымовая шашка со шнуром, аналог куклы."""
+    tt = t or 0.0
+    # искра на конце шнура
+    sx, sy = 18.2, 6.2 + 0.35 * math.sin(tt * 9.0)
+    _glow(p, sx, sy, 5.0, "#ffb347", 0.45 + 0.12 * math.sin(tt * 13.0))
+    # корпус шашки (слегка наклонён)
+    p.save()
+    p.translate(11.4, 13.6)
+    p.rotate(-18.0)
+    grad = QLinearGradient(-4.6, 0.0, 4.6, 0.0)
+    grad.setColorAt(0.0, QColor("#ff8a5c"))
+    grad.setColorAt(0.42, QColor("#d92b45"))
+    grad.setColorAt(1.0, QColor("#7c1024"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#ffb894", 1.0, 0.85))
+    p.drawRoundedRect(QRectF(-4.6, -6.3, 9.2, 13.2), 3.4, 3.4)
+    # золотые обручи
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffd166", 0.90))
+    p.drawRoundedRect(QRectF(-4.6, -2.7, 9.2, 1.9), 0.9, 0.9)
+    p.drawRoundedRect(QRectF(-4.6, 1.5, 9.2, 1.9), 0.9, 0.9)
+    # тёмный колпачок
+    p.setBrush(_c("#2c1a21", 0.96))
+    p.setPen(_pen("#7d5a66", 0.8, 0.85))
+    p.drawRoundedRect(QRectF(-2.9, -8.3, 5.8, 2.7), 1.2, 1.2)
+    # блик
+    p.setPen(_pen("#ffd2c0", 0.9, 0.5))
+    p.drawLine(QPointF(-2.8, -5.6), QPointF(-2.8, 4.8))
+    p.restore()
+    # шнур и искра
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#e8d8b0", 1.3, 0.92))
+    fuse = QPainterPath()
+    fuse.moveTo(13.2, 5.8)
+    fuse.cubicTo(15.4, 4.2, 15.1, 7.4, 17.4, 6.5)
+    p.drawPath(fuse)
+    _spark(p, sx, sy, 1.8 + 0.25 * math.sin(tt * 11.0), "#ffe08a")
+
+
 def _draw_sun(p: QPainter, t: float) -> None:
     """Little sun: picking it up permanently lifts the whole fog of war."""
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
@@ -1722,6 +1762,33 @@ def _draw_sun(p: QPainter, t: float) -> None:
     p.drawArc(QRectF(9.9, 12.4, 4.2, 3.4), 195 * 16, 150 * 16)
 
 
+def _draw_surprise(p: QPainter, t: float) -> None:
+    """Black mystery box with a white X (the Surprise counter object)."""
+    # soft outer shadow
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#000000", 0.50))
+    p.drawRoundedRect(QRectF(2.6, 3.4, 19.0, 18.4), 3.6, 3.6)
+    # black glossy body
+    grad = QLinearGradient(0.0, 2.4, 0.0, 21.6)
+    grad.setColorAt(0.0, QColor("#242a36"))
+    grad.setColorAt(0.22, QColor("#0b0d13"))
+    grad.setColorAt(1.0, QColor("#020305"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#596174", 1.0, 0.90))
+    p.drawRoundedRect(QRectF(2.2, 2.6, 19.6, 18.8), 3.8, 3.8)
+    # bevel highlight
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#9aa3b8", 0.8, 0.55))
+    p.drawLine(QPointF(4.6, 4.0), QPointF(19.2, 4.0))
+    p.setPen(_pen("#000000", 1.0, 0.65))
+    p.drawLine(QPointF(4.6, 20.1), QPointF(19.4, 20.1))
+    # white X with a faint glow
+    for width, color, alpha in ((3.4, "#ffffff", 0.20), (2.0, "#ffffff", 0.98)):
+        p.setPen(_pen(color, width, alpha, cap=ROUND_CAP, join=ROUND_JOIN))
+        p.drawLine(QPointF(7.6, 7.6), QPointF(16.4, 16.4))
+        p.drawLine(QPointF(16.4, 7.6), QPointF(7.6, 16.4))
+
+
 # ---------------------------------------------------------------------------
 # Public dispatcher
 # ---------------------------------------------------------------------------
@@ -1757,6 +1824,8 @@ HANDLERS = {
     "^": lambda p, t, **k: _draw_turnstile(p, t, -90.0),
     "v": lambda p, t, **k: _draw_turnstile(p, t, 90.0),
     "z": lambda p, t, **k: _draw_black_hole(p, t),
+    "X": lambda p, t, **k: _draw_surprise(p, t),
+    "e": lambda p, t, **k: _draw_petarda(p, t),
 }
 
 

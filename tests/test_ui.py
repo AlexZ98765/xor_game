@@ -19,10 +19,10 @@ from PySide6.QtTest import QSignalSpy, QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from tests.helpers import room  # noqa: E402
-from xorclone import animations  # noqa: E402
+from xorclone import animations, config  # noqa: E402
 from xorclone.app import MainWindow  # noqa: E402
 from xorclone.audio import SoundEngine  # noqa: E402
-from xorclone.maps import LEVEL_COUNT, Level, extract_levels  # noqa: E402
+from xorclone.maps import LEVEL_COUNT, Level, LevelSettings, extract_levels  # noqa: E402
 from xorclone.menu import LevelCard  # noqa: E402
 from xorclone.storage import SaveData  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
@@ -485,6 +485,137 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.moves_used, before_moves + 1)
         self.assertEqual(board.zoom_cells(), 16)
 
+    def test_surprise_hud_counter_animation_popup_and_undo(self):
+        import unittest.mock as mock
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "A", (9, 9): "m",
+        })
+        settings = LevelSettings(min_masks=((4, 6, 2),))
+        levels = [Level(n, f"Surprise {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        self.assertEqual(g.state.mask_total, 3)
+        self.assertEqual(g.state.mask_goal, 2)
+        self.assertEqual(g.radar_card.displayed_counts(), (0, 2))
+
+        with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
+             mock.patch.object(config, "POPUP_FADE_SEC", 0.05), \
+             mock.patch.object(config, "MASK_COUNTER_ANIM_SEC", 0.22):
+            # Collected-mask counter rolls up smoothly on pickup.
+            _key(g, Qt.Key.Key_Right)
+            self.assertEqual(g.state.masks_collected, 1)
+            self.assertTrue(g.radar_card._anim_timer.isActive())
+            _pump(380)
+            self.assertEqual(g.radar_card.displayed_counts(), (1, 2))
+            _key(g, Qt.Key.Key_Z)
+            self.assertEqual(g.state.masks_collected, 0)
+            _pump(380)
+            self.assertEqual(g.radar_card.displayed_counts(), (0, 2))
+
+            # Stepping on the configured Surprise raises the goal to 3 and
+            # shows the self-disappearing popup above the box.
+            _key(g, Qt.Key.Key_Down)
+            self.assertEqual(g.state.active_pos(), (4, 6))
+            self.assertEqual(g.state.mask_goal, 3)
+            popups = g.board.active_popups()
+            self.assertEqual(len(popups), 1)
+            self.assertEqual(popups[0]["text"], "Количество масок выросло!")
+            self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (4.0, 6.0))
+            self.assertIn("3", popups[0]["subtitle"])
+            self.assertTrue(g.radar_card._anim_timer.isActive())
+            _pump(380)
+            self.assertEqual(g.radar_card.displayed_counts(), (0, 3))
+            self.assertEqual(g.board.active_popups(), [])
+
+            # Undo restores the counter, the X tile and the untriggered state.
+            _key(g, Qt.Key.Key_Z)
+            self.assertEqual(g.state.mask_goal, 2)
+            self.assertEqual(g.state.to_rows()[6][4], "X")
+            self.assertEqual(g.board.active_popups(), [])
+            _pump(380)
+            self.assertEqual(g.radar_card.displayed_counts(), (0, 2))
+
+            # The popup appears again when the Surprise is activated again.
+            _key(g, Qt.Key.Key_Down)
+            self.assertEqual(g.state.mask_goal, 3)
+            self.assertEqual(len(g.board.active_popups()), 1)
+            self.assertEqual(g.board.active_popups()[0]["text"],
+                             "Количество масок выросло!")
+
+    def test_surprise_lowers_masks_needed_to_open_exit_in_ui(self):
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "A", (9, 9): "m",
+        })
+        settings = LevelSettings(min_masks=((4, 6, 2),))
+        levels = [Level(n, f"Surprise {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        _key(g, Qt.Key.Key_Right)  # mask 1
+        _key(g, Qt.Key.Key_Right)  # mask 2 -> exit opens despite mask 3
+        self.assertEqual(g.state.masks_collected, 2)
+        self.assertEqual(g.state.mask_total, 3)
+        self.assertEqual(g.state.status, "playing")
+        g.board.grab()
+        self.assertTrue(g.board._prev_exit_open)
+        _key(g, Qt.Key.Key_Right)  # enter the open exit
+        self.assertEqual(g.state.status, "won")
+        self.assertEqual(g.state.masks_collected, 2)
+        _pump(850)  # let the delayed win overlay fire before teardown
+
+    def test_surprise_counter_and_custom_message_popups_do_not_overlap(self):
+        import unittest.mock as mock
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "A", (9, 9): "m",
+        })
+        settings = LevelSettings(
+            messages=((4, 6, "Секрет Сюрприза"),),
+            min_masks=((4, 6, 2),),
+        )
+        levels = [Level(n, f"Surprise msg {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        with mock.patch.object(config, "POPUP_DURATION_SEC", 1.0), \
+             mock.patch.object(config, "POPUP_FADE_SEC", 0.1):
+            _key(g, Qt.Key.Key_Down)
+            popups = g.board.active_popups()
+            self.assertEqual({p["text"] for p in popups},
+                             {"Количество масок выросло!", "Секрет Сюрприза"})
+            layouts = g.board.popup_layouts()
+            self.assertEqual(len(layouts), 2)
+            self.assertFalse(layouts[0][1].intersects(layouts[1][1]))
+            self.assertFalse(g.board.grab().isNull())
+
+    def test_object_message_popup_once_and_undo_restores_it(self):
+        import unittest.mock as mock
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G", (4, 8): "A",
+        })
+        settings = LevelSettings(messages=((5, 5, "Первая маска!"),))
+        levels = [Level(n, f"Message {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        with mock.patch.object(config, "POPUP_DURATION_SEC", 0.18), \
+             mock.patch.object(config, "POPUP_FADE_SEC", 0.05):
+            _key(g, Qt.Key.Key_Right)
+            self.assertEqual(g.state.masks_collected, 1)
+            popups = g.board.active_popups()
+            self.assertEqual(len(popups), 1)
+            self.assertEqual(popups[0]["text"], "Первая маска!")
+            self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (5.0, 5.0))
+            _pump(380)
+            self.assertEqual(g.board.active_popups(), [])
+            _key(g, Qt.Key.Key_Right)  # second mask has no message
+            self.assertEqual(g.board.active_popups(), [])
+            _key(g, Qt.Key.Key_Z)
+            _key(g, Qt.Key.Key_Z)  # undo first pickup: message is restored
+            self.assertEqual(g.state.masks_collected, 0)
+            _key(g, Qt.Key.Key_Right)
+            self.assertEqual([p["text"] for p in g.board.active_popups()],
+                             ["Первая маска!"])
+
     def test_minimap_click_navigates_zoom_and_any_key_recenters_only(self):
         from PySide6.QtCore import QPoint
 
@@ -851,7 +982,7 @@ class TestFieldTileVisuals(UITestCase):
         from xorclone.engine import GameState
         from xorclone.game import MINI_COLORS, MINI_GATE_OPEN, paint_minimap
 
-        for ch in "*ruhqfilLoNn><^vz":
+        for ch in "*ruhqfeilLoNn><^vzX":
             self.assertIn(ch, MINI_COLORS)
         rows = room((1, 1, 30, 30), {
             (2, 2): "B", (29, 29): "A",
@@ -946,7 +1077,7 @@ class TestFieldTileVisuals(UITestCase):
         from xorclone import tiles
 
         new_chars = [char for char, *_ in LEGEND_NEW]
-        self.assertEqual(set(new_chars), set("*!ruhqfilLoNn><^vz"))
+        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzX"))
         self.assertEqual(len(new_chars), len(set(new_chars)))
         old_chars = {char for char, *_ in LEGEND}
         self.assertFalse(old_chars & set(new_chars))

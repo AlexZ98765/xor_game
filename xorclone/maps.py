@@ -23,7 +23,7 @@ to the characters understood by :mod:`xorclone.engine`.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
@@ -93,10 +93,165 @@ class MapImageError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class LevelSettings:
+    """Необязательные настройки объектов карты (хранятся отдельно от rows).
+
+    ``messages``: ``(x, y, text)`` — сообщения, всплывающие при ударе/уничтожении
+    неподвижного объекта в клетке.
+    ``min_masks``: ``(x, y, counter)`` — счётчик минимального количества масок
+    для выхода у объекта «Сюрприз» (``X``); 0/отсутствие — не настроен.
+    """
+
+    messages: tuple[tuple[int, int, str], ...] = ()
+    min_masks: tuple[tuple[int, int, int], ...] = ()
+
+    def __post_init__(self) -> None:
+        msgs = tuple(sorted(
+            (int(x), int(y), str(text).strip())
+            for x, y, text in self.messages if str(text).strip()
+        ))
+        mins = tuple(sorted(
+            (int(x), int(y), int(count))
+            for x, y, count in self.min_masks if int(count) > 0
+        ))
+        object.__setattr__(self, "messages", msgs)
+        object.__setattr__(self, "min_masks", mins)
+
+    def __bool__(self) -> bool:
+        return bool(self.messages or self.min_masks)
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.messages or self.min_masks)
+
+    def message_at(self, x: int, y: int) -> str | None:
+        for mx, my, text in self.messages:
+            if mx == x and my == y:
+                return text
+        return None
+
+    def min_masks_at(self, x: int, y: int) -> int | None:
+        for mx, my, count in self.min_masks:
+            if mx == x and my == y:
+                return count
+        return None
+
+    def message_map(self) -> dict[tuple[int, int], str]:
+        return {(x, y): text for x, y, text in self.messages}
+
+    def min_masks_map(self) -> dict[tuple[int, int], int]:
+        return {(x, y): count for x, y, count in self.min_masks}
+
+    def with_message(self, x: int, y: int, text: str | None) -> "LevelSettings":
+        data = self.message_map()
+        x, y = int(x), int(y)
+        text = "" if text is None else str(text).strip()
+        if text:
+            data[(x, y)] = text
+        else:
+            data.pop((x, y), None)
+        msgs = tuple((mx, my, t) for (mx, my), t in sorted(data.items()))
+        return LevelSettings(messages=msgs, min_masks=self.min_masks)
+
+    def with_min_masks(self, x: int, y: int, count: int | None) -> "LevelSettings":
+        data = self.min_masks_map()
+        x, y = int(x), int(y)
+        try:
+            n = 0 if count is None else int(count)
+        except (TypeError, ValueError):
+            n = 0
+        if n > 0:
+            data[(x, y)] = n
+        else:
+            data.pop((x, y), None)
+        mins = tuple((mx, my, c) for (mx, my), c in sorted(data.items()))
+        return LevelSettings(messages=self.messages, min_masks=mins)
+
+    def to_dict(self) -> dict:
+        """Сериализация в отдельный блок ``settings`` карты."""
+        out: dict = {}
+        if self.messages:
+            out["message"] = [
+                {"obj_coords": [x, y], "message_text": text}
+                for x, y, text in self.messages
+            ]
+        if self.min_masks:
+            out["min_mask_count"] = [
+                {"obj_coords": [x, y], "counter": count}
+                for x, y, count in self.min_masks
+            ]
+        return out
+
+    @classmethod
+    def from_data(cls, data) -> "LevelSettings":
+        """Разобрать настройки из JSON/Python-словаря.
+
+        Принимает как одиночный объект (как в примере формата), так и список
+        объектов для нескольких клеток; координаты — ``[x, y]`` или ``(x, y)``.
+        """
+        if not data:
+            return cls()
+        if not isinstance(data, dict):
+            raise ValueError("Блок настроек карты должен быть объектом")
+        messages: dict[tuple[int, int], str] = {}
+        mins: dict[tuple[int, int], int] = {}
+
+        def _coords(raw) -> tuple[int, int]:
+            if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+                raise ValueError("obj_coords должен быть парой координат (x, y)")
+            x, y = int(raw[0]), int(raw[1])
+            if not (0 <= x < GRID and 0 <= y < GRID):
+                raise ValueError(f"координаты объекта вне карты: ({x}, {y})")
+            return x, y
+
+        def _entries(value):
+            if isinstance(value, list):
+                return value
+            if isinstance(value, tuple):
+                return list(value)
+            if isinstance(value, dict):
+                return [value]
+            if value is None:
+                return []
+            raise ValueError("Настройки объекта должны быть объектом или списком")
+
+        msg_raw = data.get("message", data.get("messages"))
+        for entry in _entries(msg_raw):
+            if not isinstance(entry, dict):
+                raise ValueError("Запись message должна быть объектом")
+            x, y = _coords(entry.get("obj_coords", entry.get("coords")))
+            text = entry.get("message_text", entry.get("text", entry.get("message", "")))
+            text = "" if text is None else str(text).strip()
+            if text:
+                messages[(x, y)] = text
+
+        min_raw = data.get("min_mask_count", data.get("min_masks"))
+        for entry in _entries(min_raw):
+            if not isinstance(entry, dict):
+                raise ValueError("Запись min_mask_count должна быть объектом")
+            x, y = _coords(entry.get("obj_coords", entry.get("coords")))
+            raw_count = entry.get(
+                "counter", entry.get("count", entry.get("min_masks", entry.get("min_mask_count", 0)))
+            )
+            try:
+                count = int(raw_count or 0)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("counter должен быть целым числом") from exc
+            if count > 0:
+                mins[(x, y)] = count
+
+        return cls(
+            messages=tuple((x, y, text) for (x, y), text in sorted(messages.items())),
+            min_masks=tuple((x, y, count) for (x, y), count in sorted(mins.items())),
+        )
+
+
+@dataclass(frozen=True)
 class Level:
     number: int          # 1..15
     title: str
     rows: tuple[str, ...]
+    settings: LevelSettings = field(default_factory=LevelSettings)
 
     @property
     def letter(self) -> str:

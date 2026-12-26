@@ -26,6 +26,7 @@ from xorclone.engine import (
     PLATE,
     PLATE_GATE,
     PLAYER0,
+    PETARDA,
     RIGHT,
     RIGHT_BOMB,
     RAM,
@@ -36,6 +37,7 @@ from xorclone.engine import (
     STATUS_PLAYING,
     STATUS_WON,
     SUN,
+    SURPRISE,
     SWIFT,
     UP,
     UP_BOMB,
@@ -44,6 +46,7 @@ from xorclone.engine import (
     WALL,
     GameState,
 )
+from xorclone.maps import LevelSettings
 
 SOLUTIONS_PATH = Path(__file__).parent / "data" / "solutions.json"
 
@@ -1008,6 +1011,225 @@ class TestRealLevelReplays(unittest.TestCase):
         self.assertGreaterEqual(len(first[4]), 2)
         self.assertIn(st.status, (STATUS_PLAYING, STATUS_WON, STATUS_DEAD, STATUS_OUT_OF_MOVES))
         self.assertGreater(st.moves_used, 0)
+
+
+class TestSurpriseAndMessages(unittest.TestCase):
+    def _surprise_rows(self):
+        return room((1, 1, 15, 12), {
+            (4, 6): "B", (5, 6): "m", (6, 6): "m", (7, 6): "G",
+            (10, 10): "m", (4, 7): "X", (2, 10): "A",
+        })
+
+    def test_configured_surprise_lowers_exit_goal(self):
+        rows = self._surprise_rows()
+        st = GameState(rows, settings=LevelSettings(min_masks=((4, 7, 2),)))
+        self.assertEqual((st.mask_total, st.mask_goal, st.mask_count), (3, 2, 2))
+        self.assertEqual(st.masks_required, 2)
+        st.do_move(RIGHT)  # mask 1
+        st.do_move(RIGHT)  # mask 2 -> exit open before all masks
+        self.assertEqual(st.masks_collected, 2)
+        self.assertEqual(st.status, STATUS_PLAYING)
+        st.do_move(RIGHT)  # enter the open exit
+        self.assertEqual(st.status, STATUS_WON)
+        self.assertEqual(st.masks_collected, 2)
+        self.assertEqual(st.masks_left(), 1)
+
+        # Without a configured box the same map needs all three masks.
+        normal = GameState(rows)
+        self.assertEqual((normal.mask_total, normal.mask_goal), (3, 3))
+        normal.do_move(RIGHT)
+        normal.do_move(RIGHT)
+        normal.do_move(RIGHT)  # closed exit: remains playing
+        self.assertEqual(normal.status, STATUS_PLAYING)
+        self.assertEqual(normal.active_pos(), (6, 6))
+
+    def test_unconfigured_surprise_behaves_like_a_plain_pickup(self):
+        rows = self._surprise_rows()
+        st = GameState(rows)
+        self.assertEqual(st.mask_goal, 3)
+        st.do_move(DOWN)  # step onto X from (4, 6) -> (4, 7)
+        self.assertEqual(st.active_pos(), (4, 7))
+        self.assertEqual(st.mask_goal, 3)
+        self.assertNotIn("surprise", [e[0] for e in st.events])
+        self.assertIn(("collect", "surprise", 4, 7), st.events)
+        self.assertEqual(char_at(st, 4, 7), "B")
+
+    def test_configured_surprise_activation_raises_goal_and_undo_restores(self):
+        rows = self._surprise_rows()
+        settings = LevelSettings(min_masks=((4, 7, 2),))
+        st = GameState(rows, settings=settings)
+        self.assertEqual(st.mask_goal, 2)
+        st.do_move(DOWN)
+        self.assertEqual(st.mask_goal, 3)
+        self.assertEqual(st.mask_count, 3)
+        self.assertIn(("surprise", 4, 7, 2), st.events)
+        self.assertTrue(any(e[0] == "collect" and e[1] == "surprise"
+                            for e in st.events))
+        # Clones/quick-saves keep the raised goal and triggered state.
+        clone = st.clone()
+        self.assertEqual(clone.mask_goal, 3)
+        self.assertEqual(st.icon_at(4, 7), PLAYER0)
+
+        self.assertTrue(st.undo())
+        self.assertEqual(st.mask_goal, 2)
+        self.assertEqual(st.mask_count, 2)
+        self.assertEqual(char_at(st, 4, 7), "X")
+        self.assertEqual(st.active_pos(), (4, 6))
+        # The surprise can be activated again after the undo.
+        st.do_move(DOWN)
+        self.assertIn(("surprise", 4, 7, 2), st.events)
+        self.assertEqual(st.mask_goal, 3)
+
+    def test_petarda_slides_like_doll_when_pushed_by_shield(self):
+        rows = room((2, 2, 14, 14), {
+            (3, 5): "B", (4, 5): "e", (8, 5): "#",
+            (12, 12): "A", (13, 13): "G",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.moves_used, 1)
+        self.assertEqual(char_at(st, 7, 5), "e")  # stopped by wall at (8, 5)
+        self.assertEqual(char_at(st, 8, 5), "#")
+        self.assertNotIn("explode", [e[0] for e in st.events])
+        self.assertEqual(st.status, STATUS_PLAYING)
+        self.assertTrue(st.undo())
+        self.assertEqual(char_at(st, 4, 5), "e")
+        self.assertEqual(st.active_pos(), (3, 5))
+
+    def test_doll_does_not_activate_petarda(self):
+        rows = room((2, 2, 14, 14), {
+            (3, 5): "B", (4, 5): "d", (6, 5): "e",
+            (12, 12): "A", (13, 13): "G",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(char_at(st, 5, 5), "d")  # doll stops before petarda
+        self.assertEqual(char_at(st, 6, 5), "e")
+        self.assertNotIn("explode", [e[0] for e in st.events])
+        self.assertEqual(st.status, STATUS_PLAYING)
+
+    def test_fish_hitting_petarda_destroys_only_itself_and_petarda(self):
+        rows = room((1, 1, 15, 15), {
+            (9, 5): "B", (9, 4): "s", (9, 6): "e",
+            (8, 6): "m", (10, 6): "m", (2, 12): "A", (13, 13): "G",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)  # B vacates (9, 5): fish falls onto petarda
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(explode[1], PETARDA)
+        self.assertEqual((explode[2], explode[3]), (9, 6))
+        self.assertEqual(explode[4], ((9, 6, PETARDA),))
+        self.assertEqual(st.icon_at(9, 6), SPACE)
+        self.assertEqual(st.icon_at(9, 5), SPACE)  # attacker consumed too
+        self.assertEqual(st.grid.count(FISH), 0)
+        self.assertEqual(st.grid.count(PETARDA), 0)
+        # The adjacent masks are untouched: blast was only in its own cell.
+        self.assertEqual(char_at(st, 8, 6), "m")
+        self.assertEqual(char_at(st, 10, 6), "m")
+        self.assertEqual(st.masks_destroyed, 0)
+        self.assertEqual(st.status, STATUS_PLAYING)
+        self.assertTrue(st.undo())
+        self.assertEqual(char_at(st, 9, 4), "s")
+        self.assertEqual(char_at(st, 9, 6), "e")
+
+    def test_chicken_and_bomb_hitting_petarda_explode_only_themselves(self):
+        # Chicken runs left into the petarda after the shield removes its
+        # support on the right (wall at (9, 5) keeps the row closed).
+        rows = room((1, 1, 15, 15), {
+            (7, 5): "B", (8, 5): "c", (9, 5): "#", (5, 5): "e",
+            (5, 4): "m", (5, 6): "m", (2, 12): "A", (13, 13): "G",
+        })
+        st = GameState(rows)
+        st.do_move(UP)
+        self.assertEqual(st.grid.count(CHICKEN), 0)
+        self.assertEqual(st.grid.count(PETARDA), 0)
+        self.assertEqual(char_at(st, 5, 4), "m")
+        self.assertEqual(char_at(st, 5, 6), "m")
+        self.assertEqual(st.masks_destroyed, 0)
+        self.assertIn(("explode", PETARDA, 5, 5, ((5, 5, PETARDA),), LEFT),
+                      st.events)
+
+        # A falling Bomb (H-bomb) hits the petarda below: no horizontal
+        # blast, both the bomb and the petarda are gone, neighbours survive.
+        rows = room((1, 1, 15, 15), {
+            (10, 10): "B", (10, 9): "b", (10, 12): "e",
+            (9, 12): "m", (11, 12): "m", (2, 2): "A", (14, 14): "G",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.grid.count(H_BOMB), 0)
+        self.assertEqual(st.grid.count(PETARDA), 0)
+        self.assertEqual(char_at(st, 9, 12), "m")
+        self.assertEqual(char_at(st, 11, 12), "m")
+        self.assertEqual(st.masks_destroyed, 0)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(explode[1], PETARDA)
+        self.assertEqual(explode[4], ((10, 12, PETARDA),))
+
+    def test_explosion_activates_configured_surprise_and_undo_rolls_back(self):
+        rows = room((1, 1, 15, 15), {
+            (10, 10): "B", (10, 9): "b", (10, 12): "b", (11, 12): "X",
+            (5, 14): "m", (6, 14): "m", (7, 14): "m", (2, 2): "A",
+        })
+        settings = LevelSettings(min_masks=((11, 12, 2),))
+        st = GameState(rows, settings=settings)
+        self.assertEqual((st.mask_total, st.mask_goal), (3, 2))
+        st.do_move(RIGHT)  # falling H-bomb explodes and clears (11, 12)
+        self.assertIn(("surprise", 11, 12, 2), st.events)
+        self.assertEqual(st.mask_goal, 3)
+        self.assertEqual(st.icon_at(11, 12), SPACE)
+        self.assertTrue(st.undo())
+        self.assertEqual(st.mask_goal, 2)
+        self.assertEqual(st.icon_at(11, 12), SURPRISE)
+
+    def test_message_on_mask_fires_once_and_undo_restores_it(self):
+        rows = room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G", (2, 12): "A",
+        })
+        settings = LevelSettings(messages=((5, 5, "Первая маска"),))
+        st = GameState(rows, settings=settings)
+        st.do_move(RIGHT)
+        self.assertEqual(st.masks_collected, 1)
+        self.assertEqual([e for e in st.events if e[0] == "message"],
+                         [("message", 5, 5, "Первая маска")])
+        self.assertTrue(st.undo())
+        st.do_move(RIGHT)
+        self.assertEqual([e for e in st.events if e[0] == "message"],
+                         [("message", 5, 5, "Первая маска")])
+        # An unrelated second mask has no message and does not repeat it.
+        st.do_move(RIGHT)
+        self.assertEqual([e for e in st.events if e[0] == "message"], [])
+
+    def test_message_on_wall_fires_once_on_bump(self):
+        rows = room((4, 4, 8, 8), {
+            (4, 4): "B", (5, 4): "G", (4, 7): "A",
+        })
+        st = GameState(rows, settings=LevelSettings(messages=((3, 4, "Стена!"),)))
+        st.do_move(LEFT)
+        self.assertEqual(st.active_pos(), (4, 4))
+        self.assertEqual(st.moves_used, 0)
+        self.assertEqual([e for e in st.events if e[0] == "message"],
+                         [("message", 3, 4, "Стена!")])
+        st.do_move(LEFT)
+        self.assertEqual([e for e in st.events if e[0] == "message"], [])
+
+    def test_message_on_broken_fence_restores_with_undo(self):
+        rows = room((1, 1, 10, 10), {
+            (4, 5): "B", (5, 5): "f", (6, 5): "G", (2, 8): "A",
+        })
+        st = GameState(rows, settings=LevelSettings(messages=((5, 5, "Хрусь"),)))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(char_at(st, 5, 5), "B")
+        self.assertEqual([e for e in st.events if e[0] == "message"],
+                         [("message", 5, 5, "Хрусь")])
+        self.assertTrue(st.undo())
+        self.assertEqual(char_at(st, 5, 5), "f")
+        st.do_move(RIGHT)
+        self.assertEqual([e for e in st.events if e[0] == "message"],
+                         [("message", 5, 5, "Хрусь")])
 
 
 if __name__ == "__main__":

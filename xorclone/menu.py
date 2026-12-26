@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import animations, theme
+from . import animations, config, theme
 from .audio import SoundEngine
 from .maps import (
     FINAL_WORD,
@@ -191,7 +191,7 @@ class MenuPage(QWidget):
         root.addStretch(1)
 
         self._timer = QTimer(self)
-        self._timer.setInterval(33)
+        self._timer.setInterval(config.MENU_BACKDROP_TICK_MS)
         self._timer.timeout.connect(self._tick)
         self._backdrop_anim_on = self._backdrop_animation_on()
 

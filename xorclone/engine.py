@@ -14,6 +14,9 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
+from . import config
+from .maps import LevelSettings
+
 W = 32
 H = 32
 SIZE = W * H
@@ -41,8 +44,8 @@ PLAYER1 = 15
 CRACKED_WALL = 16   # "!" — damaged wall, one more ram hit breaks it
 SWIFT = 17          # "r" — swift: rises upward (beak up)
 BALLOON = 18        # "u" — "Ёж": puffer-fish with spines, flies right
-UP_BOMB = 19        # "h" — "хлопушка": rises up, explodes horizontally
-RIGHT_BOMB = 20     # "q" — "петарда": flies right, explodes vertically
+UP_BOMB = 19        # "h" — "баллон": rises up, explodes horizontally
+RIGHT_BOMB = 20     # "q" — "реактив": flies right, explodes vertically
 FENCE = 21          # "f" — wattle fence: stops only dolls, breaks from anything else
 GLASS = 22          # "l" — glass fence: breaks only from self-moving objects/explosion
 RAM = 23            # "i" — stone idol: slides like a doll, breaks walls
@@ -56,6 +59,8 @@ TURN_U = 30         # "^" — upward
 TURN_D = 31         # "v" — downward
 SPIKES = 32         # "z" — hedgehog: destroys pushed/moving objects, kills shield
 SUN = 33            # "*" — little sun: permanently clears the whole fog of war
+SURPRISE = 34       # "X" — surprise box: configurable minimum masks for the exit
+PETARDA = 35        # "e" — petarda: slides like a doll, explodes in its own cell on an active hit
 
 PLAYER_NAMES = {0: "Questor", 1: "Magus"}
 
@@ -94,6 +99,8 @@ CHAR_TO_ICON = {
     "v": TURN_D,
     "z": SPIKES,
     "*": SUN,
+    "X": SURPRISE,
+    "e": PETARDA,
 }
 
 ICON_TO_CHAR = {
@@ -131,6 +138,8 @@ ICON_TO_CHAR = {
     TURN_D: "v",
     SPIKES: "z",
     SUN: "*",
+    SURPRISE: "X",
+    PETARDA: "e",
 }
 
 # ---------------------------------------------------------------------------
@@ -216,6 +225,8 @@ ACTIONS = {
     TURN_D: (MVI_NONE, CT_BLOCK, 0, 0),
     SPIKES: (MVI_NONE, CT_BLOCK, 0, 0),
     SUN: (MVI_NONE, CT_PICKUP, 0, 0),
+    SURPRISE: (MVI_NONE, CT_PICKUP, 0, 0),
+    PETARDA: (MVI_NONE, CT_HARDPUSH, 0, 0),
 }
 
 STATUS_PLAYING = "playing"
@@ -353,15 +364,19 @@ def grid_to_rows(grid: bytearray) -> list[str]:
 
 
 class GameState:
-    MAX_MOVES = 2000
+    MAX_MOVES = config.MAX_MOVES
 
-    def __init__(self, rows: Iterable[str], max_moves: int = MAX_MOVES):
+    def __init__(self, rows: Iterable[str], max_moves: int = MAX_MOVES,
+                 settings: LevelSettings | None = None):
         self.initial_rows = list(rows)
         self.grid = rows_to_grid(self.initial_rows)
         self.max_moves = max_moves
+        self.settings = settings if isinstance(settings, LevelSettings) else LevelSettings()
 
         grid = self.grid
         self.mask_total = grid.count(MASK)
+        self.mask_goal = self._initial_mask_goal()
+        self._triggered_messages: set[tuple[int, int]] = set()
         self.players: list[Optional[tuple[int, int]]] = [None, None]
         self.teleports: list[tuple[int, int]] = []
         self.map_pieces: list[tuple[int, int]] = []
@@ -385,7 +400,7 @@ class GameState:
         if self.players[0] is None or self.players[1] is None:
             raise ValueError("map must contain both shields (A and B)")
 
-        self.mask_count = self.mask_total
+        self.mask_count = self.mask_goal
         self.masks_collected = 0
         self.moves_remaining = max_moves
         self.cur = 0
@@ -420,8 +435,11 @@ class GameState:
         other._open_gates = set(self._open_gates)
         other._pending_open_gates = []
         other.max_moves = self.max_moves
+        other.settings = self.settings
         other.mask_total = self.mask_total
+        other.mask_goal = self.mask_goal
         other.mask_count = self.mask_count
+        other._triggered_messages = set(self._triggered_messages)
         other.players = list(self.players)
         other.masks_collected = self.masks_collected
         other.moves_remaining = self.moves_remaining
@@ -448,6 +466,24 @@ class GameState:
             Move(self._pmv[1].from_x, self._pmv[1].from_y, PLAYER1, 0),
         ]
         return other
+
+    def _initial_mask_goal(self) -> int:
+        """Exit goal before any surprise is triggered.
+
+        A configured Surprise (``X`` tile with a positive ``min_masks``
+        entry) lowers the required mask count to the smallest such counter.
+        Unconfigured boxes do not change the usual "all masks" goal.
+        """
+        counters: list[int] = []
+        for x, y, count in self.settings.min_masks:
+            if 0 <= x < W and 0 <= y < H and count > 0:
+                if self.grid[y * W + x] == SURPRISE:
+                    counters.append(int(count))
+        return min(counters) if counters else self.mask_total
+
+    @property
+    def masks_required(self) -> int:
+        return self.mask_goal
 
     def icon_at(self, x: int, y: int) -> int:
         return self.grid[y * W + x]
@@ -506,6 +542,8 @@ class GameState:
             dict(self._underlay),
             self.lever_on,
             self.sun_found,
+            self.mask_goal,
+            tuple(sorted(self._triggered_messages)),
         )
 
     def _restore(self, snap: tuple) -> None:
@@ -522,10 +560,15 @@ class GameState:
             underlay,
             lever_on,
             sun_found,
+            mask_goal,
+            triggered_messages,
         ) = snap
         self.grid = bytearray(grid_bytes)
         self._underlay = dict(underlay)
         self.lever_on = lever_on
+        self.mask_goal = int(mask_goal)
+        self.mask_count = self.mask_goal
+        self._triggered_messages = set(triggered_messages)
         # Undo restores the gate baseline without triggering gravity: an
         # opened gate must not start moving objects just because time went
         # backwards.
@@ -663,13 +706,19 @@ class GameState:
         if to in (WALL, CRACKED_WALL):
             return CT_BLOCK
         if to == FENCE:
-            return CT_BLOCK if from_obj == DOLL else CT_PASS
+            return CT_BLOCK if from_obj in (DOLL, PETARDA) else CT_PASS
         if to == GLASS:
             if from_obj == RAM:
                 return CT_PASS
             return CT_PASS if (mv.gravity and from_obj in GRAVITY_MOVERS) else CT_BLOCK
         if to == SPIKES:
             return CT_DESTROY
+        if to == PETARDA:
+            if from_obj in (PLAYER0, PLAYER1):
+                return CT_HARDPUSH
+            if from_obj in GRAVITY_MOVERS:
+                return CT_EXPLODE
+            return CT_BLOCK
         if to in TURN_DIR:
             return CT_PASS if TURN_DIR[to] == mv.dir else CT_BLOCK
         if to in (LEVER, PLATE):
@@ -684,7 +733,7 @@ class GameState:
         _, cont, _, cont_dir = ACTIONS[to]
         if cont == CT_BLOCK or cont == CT_PASS:
             return cont
-        if from_obj == DOLL:
+        if from_obj in (DOLL, PETARDA):
             return CT_BLOCK
         if cont == CT_FILTER:
             return CT_PASS if (cont_dir & mv.dir) else CT_BLOCK
@@ -807,7 +856,10 @@ class GameState:
                             cmv = xmv = None
                         ml.unlink(tmplnk)
                 elif cont == CT_EXPLODE:
-                    self._explode_process_detonator(ml.current)
+                    if cmv.to_obj == PETARDA:
+                        self._explode_petarda(ml.current, cmv)
+                    else:
+                        self._explode_process_detonator(ml.current)
                     cmv = cmv_next
                 elif cont == CT_PASS:
                     tmpx, tmpy = cmv.from_x, cmv.from_y
@@ -866,6 +918,27 @@ class GameState:
         self.events.append(("toggle", self.wall_vis, x, y))
 
     # ------------------------------------------------------------------
+    def _explode_petarda(self, detlnk: _Link, detmv: Move) -> None:
+        """Petarda blast: only its own cell and the object that hit it."""
+        px, py = detmv.to_x, detmv.to_y
+        ax, ay = detmv.from_x, detmv.from_y
+        attacker = detmv.from_obj
+        # The attacking moving object is consumed (not left behind).
+        self._vacate_cell(ax, ay)
+        pidx = py * W + px
+        self._destroy_device(pidx)
+        self.grid[pidx] = SPACE
+        self.events.append((
+            "explode", PETARDA, px, py, ((px, py, PETARDA),), detmv.dir,
+        ))
+        if detmv.chain is not None:
+            detlnk.xmv = detmv.chain
+        else:
+            self._mvlist.unlink(detlnk)
+        # Sanity: the attacker tile is gone from the origin cell as well.
+        if self.icon_at(ax, ay) == attacker and attacker not in (PLAYER0, PLAYER1):
+            self.grid[ay * W + ax] = SPACE
+
     def _explode_process_detonator(self, detlnk: _Link) -> None:
         detmv = detlnk.xmv
         bombx, bomby = detmv.to_x, detmv.to_y
@@ -915,6 +988,8 @@ class GameState:
                 self._toggle_walls(x, y)
             elif icon == MASK:
                 self.events.append(("mask_destroyed", x, y))
+            elif icon == SURPRISE:
+                self._activate_surprise(x, y)
 
         self.events.append(("explode", bomb, bombx, bomby, tuple(cells), detdir))
 
@@ -970,28 +1045,38 @@ class GameState:
 
     # ------------------------------------------------------------------
     def _slide_doll(self, omv: Move) -> None:
-        """Continue sliding a pushed doll until blocked (or destroyed by spikes)."""
+        """Continue sliding a pushed doll/petarda until blocked (or spikes)."""
         grid = self.grid
+        obj = omv.from_obj
         while True:
             res = self._move_object_init(omv)
             if res == CT_PASS:
                 nx, ny = omv.to_x, omv.to_y
                 destroyed = omv.to_obj
                 self._vacate_cell(omv.from_x, omv.from_y)
-                grid[ny * W + nx] = DOLL
-                self.events.append(("move", DOLL, omv.from_x, omv.from_y, nx, ny))
+                grid[ny * W + nx] = obj
+                self.events.append(("move", obj, omv.from_x, omv.from_y, nx, ny))
                 if destroyed == FENCE:
                     self.events.append(("fence_destroyed", nx, ny))
                 self._enter_cell(nx, ny)
                 omv.from_x, omv.from_y = nx, ny
             elif res == CT_DESTROY:
-                self.events.append(("spikes_destroy", DOLL, omv.from_x, omv.from_y,
+                self.events.append(("spikes_destroy", obj, omv.from_x, omv.from_y,
                                     omv.to_x, omv.to_y))
-                self._vacate_cell(omv.from_x, omv.from_y)
-                self._wake_perpendicular_movers(omv.from_x, omv.from_y, omv.dir)
+                old_x, old_y = omv.from_x, omv.from_y
+                self._vacate_cell(old_x, old_y)
+                if obj == PETARDA:
+                    self._petarda_fizzle(old_x, old_y, omv.dir)
+                self._wake_perpendicular_movers(old_x, old_y, omv.dir)
                 return
             else:
                 return
+
+    def _petarda_fizzle(self, x: int, y: int, direction: int) -> None:
+        """Petarda destroyed without an attacker (e.g. pushed into spikes)."""
+        self.events.append((
+            "explode", PETARDA, x, y, ((x, y, PETARDA),), direction,
+        ))
 
     def _is_border_cell(self, x: int, y: int) -> bool:
         return x <= 0 or y <= 0 or x >= W - 1 or y >= H - 1
@@ -1060,10 +1145,10 @@ class GameState:
         return True
 
     def _pushed_process_new_pos(self, omv: Move) -> None:
-        if omv.from_obj != DOLL:
+        if omv.from_obj not in (DOLL, PETARDA):
             omv.dir = ACTIONS[omv.from_obj][2]
         omv.from_x, omv.from_y = omv.to_x, omv.to_y
-        if omv.from_obj == DOLL:
+        if omv.from_obj in (DOLL, PETARDA):
             self._slide_doll(omv)
             return
         if omv.from_obj == RAM:
@@ -1091,6 +1176,8 @@ class GameState:
             # Pushed object is destroyed by spikes; the shield steps into its cell.
             self.events.append(("spikes_destroy", obj, omv.from_x, omv.from_y,
                                 omv.to_x, omv.to_y))
+            if obj == PETARDA:
+                self._petarda_fizzle(omv.from_x, omv.from_y, omv.dir)
             self._vacate_cell(omv.from_x, omv.from_y)
             self._vacate_cell(pmv.from_x, pmv.from_y)
             grid[pmv.to_y * W + pmv.to_x] = pmv.from_obj
@@ -1150,6 +1237,60 @@ class GameState:
                     self._move_gravity_process(chain)
 
     # ------------------------------------------------------------------
+    def _activate_surprise(self, x: int, y: int) -> None:
+        """Configured Surprise raises the exit goal back to all level masks."""
+        count = self.settings.min_masks_at(x, y)
+        if count is not None and int(count) > 0:
+            self.mask_goal = self.mask_total
+            self.mask_count = self.mask_goal
+            self.events.append(("surprise", x, y, int(count)))
+
+    def _trigger_message(self, x: int, y: int) -> None:
+        if not (0 <= x < W and 0 <= y < H):
+            return
+        key = (x, y)
+        if key in self._triggered_messages:
+            return
+        text = self.settings.message_at(x, y)
+        if not text:
+            return
+        self._triggered_messages.add(key)
+        self.events.append(("message", x, y, text))
+
+    def _trigger_messages_from_events(self) -> None:
+        """Convert hit/destruction events into one-shot popup messages."""
+        for ev in list(self.events):
+            if not ev:
+                continue
+            kind = ev[0]
+            if kind in ("mask_destroyed", "wall_cracked", "wall_broken",
+                        "fence_destroyed", "glass_destroyed", "field_destroyed"):
+                self._trigger_message(ev[1], ev[2])
+            elif kind == "toggle":
+                self._trigger_message(ev[2], ev[3])
+            elif kind == "lever":
+                self._trigger_message(ev[1], ev[2])
+            elif kind == "collect":
+                self._trigger_message(ev[2], ev[3])
+            elif kind == "surprise":
+                self._trigger_message(ev[1], ev[2])
+            elif kind == "move":
+                self._trigger_message(ev[4], ev[5])
+            elif kind == "teleport":
+                self._trigger_message(ev[2], ev[3])
+                self._trigger_message(ev[4], ev[5])
+            elif kind == "teleport_fail":
+                self._trigger_message(ev[2], ev[3])
+            elif kind == "spikes_destroy":
+                self._trigger_message(ev[4], ev[5])
+            elif kind == "death":
+                self._trigger_message(ev[2], ev[3])
+            elif kind == "won":
+                self._trigger_message(ev[4], ev[5])
+            elif kind == "explode":
+                for cell in ev[4]:
+                    self._trigger_message(cell[0], cell[1])
+
     def _process_collect(self, pmv: Move) -> None:
         to = pmv.to_obj
         x, y = pmv.to_x, pmv.to_y
@@ -1169,6 +1310,10 @@ class GameState:
             self.sun_found = True
             self.grid[y * W + x] = SPACE
             self.events.append(("collect", "sun", x, y))
+        elif to == SURPRISE:
+            self.grid[y * W + x] = SPACE
+            self.events.append(("collect", "surprise", x, y))
+            self._activate_surprise(x, y)
 
     def _teleport_index(self, x: int, y: int) -> int:
         for i, pos in enumerate(self.teleports):
@@ -1224,6 +1369,9 @@ class GameState:
         cont = self._move_object_init(pmv)
 
         if cont == CT_BLOCK or cont == CT_ERROR:
+            if cont == CT_BLOCK:
+                self._trigger_message(pmv.to_x, pmv.to_y)
+            self._trigger_messages_from_events()
             return self.status
 
         if cont == CT_DESTROY:
@@ -1234,15 +1382,20 @@ class GameState:
             self.moves_remaining -= 1
             self._resolve_opened_gates()
             self._finish_action()
+            self._trigger_message(pmv.to_x, pmv.to_y)
+            self._trigger_messages_from_events()
             return self.status
 
         if cont == CT_EXIT:
-            if self.masks_collected == self.mask_total:
+            if self.masks_collected >= self.mask_goal:
                 self.moves_remaining -= 1
                 self.status = STATUS_WON
                 self.events.append(
                     ("won", p, pmv.from_x, pmv.from_y, pmv.to_x, pmv.to_y, direction)
                 )
+            else:
+                self._trigger_message(pmv.to_x, pmv.to_y)
+                self._trigger_messages_from_events()
             return self.status
 
         recorded = False
@@ -1277,6 +1430,7 @@ class GameState:
             self.moves_remaining -= 1
             self._resolve_opened_gates()
             self._finish_action()
+            self._trigger_messages_from_events()
         return self.status
 
     def swap(self) -> bool:

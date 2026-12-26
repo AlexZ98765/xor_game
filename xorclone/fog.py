@@ -8,6 +8,7 @@ import random
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QRadialGradient
 
+from . import config
 from .engine import W, H
 
 class FogOfWar:
@@ -34,7 +35,9 @@ class FogOfWar:
         self._revealed = bytearray(b"\x01" * (self.width * self.height))
         return True
 
-    def reveal_around(self, x: int, y: int, radius: int = 1) -> bool:
+    def reveal_around(self, x: int, y: int, radius: int | None = None) -> bool:
+        if radius is None:
+            radius = config.FOG_DEFAULT_RADIUS
         changed = False
         for dy in range(-radius, radius + 1):
             for dx in range(-radius, radius + 1):

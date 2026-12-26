@@ -31,7 +31,7 @@ from xorclone.levelkit import (  # noqa: E402
     save_map_file,
     template_level,
 )
-from xorclone.maps import LEVEL_COUNT, Level, embedded_levels  # noqa: E402
+from xorclone.maps import LEVEL_COUNT, Level, LevelSettings, embedded_levels  # noqa: E402
 from xorclone.solver import SWAP, parse_solution  # noqa: E402
 from xorclone.storage import SaveData  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
@@ -633,6 +633,194 @@ class TestEditorPage(QtCase):
         editor.set_pack([template_level("Solo")], 0)
         self.assertFalse(editor.move_level(0, 0))
 
+    def test_double_click_opens_object_settings_and_undo_restores(self):
+        from PySide6.QtCore import QPoint
+
+        editor = self.make_editor()
+        rows = [list(r) for r in template_level("Settings").rows]
+        rows[10][10] = "X"     # Surprise
+        rows[10][12] = "f"     # fence
+        rows = tuple("".join(r) for r in rows)
+        editor.set_pack([Level(1, "Settings", rows)], 0)
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        editor.dirty = False
+
+        def cell_pos(x: int, y: int) -> QPoint:
+            rect = editor.board.board_rect()
+            cs = rect.width() / 32.0
+            return QPoint(int(rect.x() + (x + 0.5) * cs),
+                          int(rect.y() + (y + 0.5) * cs))
+
+        # A different brush is active: double click must not overwrite the X.
+        editor.palette.set_tile("m")
+        editor._on_tile_changed("m")
+        QTest.mouseDClick(editor.board, Qt.MouseButton.LeftButton,
+                          pos=cell_pos(10, 10))
+        _pump(60)
+        self.assertEqual(editor.board.rows()[10][10], "X")
+        self.assertEqual(len(editor._undo_stack), 0)
+        dlg = editor._settings_dialog
+        self.assertIsNotNone(dlg)
+        self.assertTrue(dlg.isVisible())
+        self.assertEqual(dlg.char, "X")
+        self.assertIsNotNone(dlg.spin_min_masks)
+        dlg.spin_min_masks.setValue(2)
+        dlg.edit_message.setPlainText("Секрет!")
+        dlg.accept()
+        _pump(60)
+        settings = editor.current_level().settings
+        self.assertEqual(settings.messages, ((10, 10, "Секрет!"),))
+        self.assertEqual(settings.min_masks, ((10, 10, 2),))
+        self.assertTrue(editor.dirty)
+        self.assertEqual(len(editor._undo_stack), 1)
+        self.assertTrue(editor.validation_of(0).ok)
+        self.assertTrue(editor.btn_play.isEnabled())
+        self.assertIsNone(editor._settings_dialog)
+
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.messages, ())
+        self.assertEqual(editor.current_level().settings.min_masks, ())
+        self.assertFalse(editor.dirty)
+        self.assertTrue(editor.redo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.min_masks, ((10, 10, 2),))
+
+        # Double click on a fence edits its message only (no counter field).
+        QTest.mouseDClick(editor.board, Qt.MouseButton.LeftButton,
+                          pos=cell_pos(12, 10))
+        _pump(60)
+        self.assertEqual(editor.board.rows()[10][12], "f")
+        dlg = editor._settings_dialog
+        self.assertIsNotNone(dlg)
+        self.assertEqual(dlg.char, "f")
+        self.assertIsNone(dlg.spin_min_masks)
+        dlg.edit_message.setPlainText("Не трогать!")
+        dlg.accept()
+        _pump(60)
+        settings = editor.current_level().settings
+        self.assertEqual(settings.message_at(12, 10), "Не трогать!")
+        self.assertEqual(settings.min_masks, ((10, 10, 2),))
+
+        # A single click that overwrites a configured object still paints it
+        # after the double-click delay and drops its stale settings.
+        editor.palette.set_tile(".")
+        editor._on_tile_changed(".")
+        QTest.mouseClick(editor.board, Qt.MouseButton.LeftButton,
+                         pos=cell_pos(10, 10))
+        _pump(30)
+        self.assertEqual(editor.board.rows()[10][10], "X")  # still deferred
+        self.assertEqual(editor.current_level().settings.min_masks, ((10, 10, 2),))
+        _pump(700)
+        self.assertEqual(editor.board.rows()[10][10], ".")
+        self.assertEqual(editor.current_level().settings.min_masks, ())
+        self.assertEqual(editor.current_level().settings.message_at(12, 10),
+                         "Не трогать!")
+
+    def test_only_one_surprise_can_be_placed_or_pasted(self):
+        editor = self.make_editor()
+        editor.set_pack([template_level("One X")], 0)
+        self.assertTrue(editor.board.apply_cell(10, 10, "X"))
+        self.assertEqual(editor.board.count_char("X"), 1)
+        self.assertFalse(editor.board.apply_cell(11, 10, "X"))
+        self.assertEqual(editor.board.count_char("X"), 1)
+        # Pasting a block with two X's places only the first one.
+        editor.set_pack([template_level("Paste X")], 0)
+        rect = editor.board.apply_block(("XX",), 10, 10)
+        self.assertIsNotNone(rect)
+        self.assertEqual(editor.board.count_char("X"), 1)
+        self.assertEqual(editor.board.rows()[10][10:12], "X.")
+        # The validation error also blocks a loaded map with two X's.
+        rows = [list(r) for r in template_level("Two X").rows]
+        rows[10][10] = "X"
+        rows[10][12] = "X"
+        editor.set_pack([Level(1, "Two X", tuple("".join(r) for r in rows))], 0)
+        self.assertFalse(editor.btn_play.isEnabled())
+        self.assertTrue(any("Сюрпризов" in e
+                            for e in editor.validation_of(0).errors))
+
+    def test_object_settings_validation_rejections_and_pack_roundtrip(self):
+        editor = self.make_editor()
+        rows = [list(r) for r in template_level("Pack").rows]
+        rows[10][10] = "X"
+        rows[10][12] = "f"
+        rows[10][5] = "s"
+        rows = tuple("".join(r) for r in rows)
+        editor.set_pack([Level(1, "Pack", rows)], 0)
+        # Fish (movable) cannot carry a message; non-Surprise cannot store a counter.
+        self.assertFalse(editor.edit_object_settings(5, 10, message="Нет"))
+        self.assertFalse(editor.edit_object_settings(12, 10, min_masks=2))
+        self.assertTrue(editor.edit_object_settings(10, 10, min_masks=1))
+        self.assertTrue(editor.edit_object_settings(12, 10, message="Забор"))
+        settings = editor.current_level().settings
+        self.assertEqual(settings.min_masks, ((10, 10, 1),))
+        self.assertEqual(settings.messages, ((12, 10, "Забор"),))
+        # Clearing one property keeps the other ones intact.
+        self.assertTrue(editor.edit_object_settings(12, 10, message=""))
+        self.assertEqual(editor.current_level().settings.messages, ())
+        self.assertEqual(editor.current_level().settings.min_masks, ((10, 10, 1),))
+        self.assertTrue(editor.undo())
+        self.assertEqual(editor.current_level().settings.message_at(12, 10), "Забор")
+        editor.edit_object_settings(10, 10, message="Тут счётчик")
+        self.assertTrue(editor.edit_object_settings(10, 10, min_masks=2))
+        expected_settings = editor.current_level().settings
+
+        # Duplicating a map keeps its settings attached to the copy.
+        editor._on_duplicate()
+        self.assertEqual(editor.levels[-1].settings.min_masks, ((10, 10, 2),))
+        self.assertEqual(editor.levels[-1].settings.messages,
+                         ((10, 10, "Тут счётчик"), (12, 10, "Забор")))
+        editor._on_delete()
+
+        # Saving/exporting keeps settings in a separate block and reloads them.
+        path = self._case_dir / "settings.json"
+        editor.save_pack(path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["maps"][0]["settings"]["min_mask_count"][0],
+                         {"obj_coords": [10, 10], "counter": 2})
+        self.assertEqual(payload["maps"][0]["rows"], list(rows))
+        editor.set_pack([template_level("Other")], 0)
+        loaded = editor.load_pack(path)
+        self.assertEqual(loaded[0].settings, expected_settings)
+        self.assertEqual(editor.current_level().settings.min_masks, ((10, 10, 2),))
+        self.assertIn("settings.json", editor.lbl_sub.text())
+
+        # Reordering maps keeps each map's settings with it.
+        editor.set_pack([
+            Level(1, "A", rows, LevelSettings(min_masks=((10, 10, 1),))),
+            Level(2, "B", template_level("B").rows,
+                  LevelSettings(messages=((12, 10, "B-забор"),))),
+        ], 0)
+        self.assertTrue(editor.move_level(0, 1))
+        self.assertEqual([lv.title for lv in editor.levels], ["B", "A"])
+        self.assertEqual(editor.levels[0].settings.message_at(12, 10), "B-забор")
+        self.assertEqual(editor.levels[1].settings.min_masks, ((10, 10, 1),))
+
+        # Loaded invalid settings block Play and explain the problem.
+        bad = Level(1, "Bad", rows,
+                    LevelSettings(messages=((5, 10, "Рыба"),),
+                                  min_masks=((10, 10, 99),)))
+        editor.set_pack([bad], 0)
+        self.assertFalse(editor.btn_play.isEnabled())
+        self.assertFalse(editor.validation_of(0).ok)
+        self.assertIn("неподвижн", editor.lbl_notes.text().lower()
+                      + editor.validation_of(0).summary().lower()
+                      + " ".join(editor.validation_of(0).errors))
+        # Double click on a movable object only warns, no settings dialog.
+        self.assertIsNone(editor.open_object_settings(5, 10))
+        with mock.patch("xorclone.editor.dialogs.show_warning") as warn:
+            editor._on_board_double_click(5, 10, "s")
+            self.assertEqual(warn.call_count, 1)
+        self.assertIsNone(editor._settings_dialog)
+        # The Surprise dialog opens directly and can be dismissed with reject.
+        dlg = editor.open_object_settings(10, 10)
+        self.assertIsNotNone(dlg)
+        dlg.reject()
+        _pump(40)
+        self.assertIsNone(editor._settings_dialog)
+
     def test_save_load_export_embeddable_formats(self):
         editor = self.make_editor()
         editor.set_pack(_custom_pack(), 0)
@@ -749,7 +937,7 @@ class TestEditorPage(QtCase):
         self.assertTrue(editor.validation_of(0).ok)
         # the cracked wall and every extended object are offered as brushes
         editor.palette.set_tile("m")
-        for ch in "*!ruhqfiloLnN><^vz":
+        for ch in "*!ruhqfeilLoNn><^vzX":
             editor.palette.set_tile(ch)
             self.assertEqual(editor.palette.tile, ch)
         editor.palette.set_tile("m")

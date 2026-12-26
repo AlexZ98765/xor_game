@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -26,8 +28,10 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -37,7 +41,10 @@ from .audio import SoundEngine
 from .engine import H, W
 from .levelkit import (
     MAX_MAP_PIECES,
+    MAX_SURPRISES,
     MAX_TELEPORTS,
+    MESSAGE_STATIC_CHARS,
+    SURPRISE_CHAR,
     TILE_NAMES,
     TILE_ORDER,
     MapFileError,
@@ -50,9 +57,10 @@ from .levelkit import (
     renumber,
     save_map_file,
     template_level,
+    validate_level,
     validate_rows,
 )
-from .maps import LEVEL_COUNT, Level, embedded_levels
+from .maps import LEVEL_COUNT, Level, LevelSettings, embedded_levels
 from .menu import paint_backdrop
 
 AMP = Qt.AlignmentFlag
@@ -85,6 +93,9 @@ LIST_STYLE = (
     f"color: {theme.TEXT}; border: 1px solid rgba(62, 230, 255, 0.45); }}"
     "QListWidget::item:hover { background: rgba(44, 66, 122, 0.45); }"
 )
+
+
+_UNSET = object()
 
 
 def _label(text: str, color: str = theme.MUTED, size: int = 12,
@@ -239,6 +250,88 @@ class MapListWidget(QListWidget):
         super().mouseReleaseEvent(event)
 
 
+class ObjectSettingsDialog(QDialog):
+    """Non-blocking modal dialog for per-cell message / Surprise counter."""
+
+    def __init__(self, x: int, y: int, ch: str, settings: LevelSettings,
+                 total_masks: int, parent=None):
+        super().__init__(parent)
+        self.x = int(x)
+        self.y = int(y)
+        self.char = ch
+        self.setWindowTitle("Настройки объекта")
+        self.setModal(True)
+        self.resize(440, 300)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {theme.BG}; color: {theme.TEXT}; }}"
+            f"QLabel {{ color: {theme.TEXT}; font-size: 12px; }}"
+            + INPUT_STYLE
+            + f"QSpinBox {{ color: {theme.TEXT}; background: rgba(7, 12, 25, 0.9); "
+              f"border: 1px solid {theme.BORDER}; border-radius: 9px; padding: 6px 9px; "
+              "font-size: 13px; font-weight: 600; }"
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(10)
+        title = QLabel(f"Клетка ({x + 1}, {y + 1})  ·  {TILE_NAMES.get(ch, ch)}")
+        title.setStyleSheet(f"color: {theme.TEXT}; font-size: 16px; font-weight: 800;")
+        lay.addWidget(title)
+
+        self.is_surprise = (ch == SURPRISE_CHAR)
+        if self.is_surprise:
+            cap = QLabel(
+                "Минимальное количество масок для выхода (0 — не настроено). "
+                f"На карте масок: {int(total_masks)}. "
+                "При активации счётчик вырастет до полного количества масок."
+            )
+            cap.setWordWrap(True)
+            cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
+            lay.addWidget(cap)
+            self.spin_min_masks = QSpinBox()
+            self.spin_min_masks.setRange(0, 999)
+            self.spin_min_masks.setSpecialValueText("не настроено")
+            self.spin_min_masks.setSuffix(" масок")
+            self.spin_min_masks.setValue(int(settings.min_masks_at(x, y) or 0))
+            lay.addWidget(self.spin_min_masks)
+        else:
+            self.spin_min_masks = None
+
+        msg_cap = QLabel("Сообщение при ударе или уничтожении объекта")
+        msg_cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 700;")
+        lay.addWidget(msg_cap)
+        self.edit_message = QPlainTextEdit()
+        self.edit_message.setPlaceholderText(
+            "Пусто — без сообщения. Всплывёт над объектом при активации."
+        )
+        self.edit_message.setFixedHeight(78)
+        self.edit_message.setPlainText(settings.message_at(x, y) or "")
+        lay.addWidget(self.edit_message)
+        lay.addStretch(1)
+
+        box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        ok = box.button(QDialogButtonBox.StandardButton.Ok)
+        cancel = box.button(QDialogButtonBox.StandardButton.Cancel)
+        if ok is not None:
+            ok.setText("Сохранить")
+            ok.setProperty("kind", "primary")
+            ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        if cancel is not None:
+            cancel.setText("Отмена")
+            cancel.setProperty("kind", "ghost")
+            cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def values(self) -> tuple[str, int | None]:
+        message = self.edit_message.toPlainText().strip()
+        count = int(self.spin_min_masks.value()) if self.spin_min_masks is not None else None
+        return message, count
+
+
 # ---------------------------------------------------------------------------
 # Palette
 # ---------------------------------------------------------------------------
@@ -351,6 +444,7 @@ class EditorBoard(QWidget):
     selection_changed = Signal()
     edit_started = Signal()
     edit_finished = Signal()
+    cell_double_clicked = Signal(int, int, str)
 
     PAD = 8.0
 
@@ -376,9 +470,46 @@ class EditorBoard(QWidget):
         self._pix_grid: bytes | None = None
         self._stroke_edit = False
         self._issue_cells: set[tuple[int, int]] = set()
+        # A click that overwrites an existing object is delayed briefly so a
+        # double click can open the object settings without painting first.
+        self._mouse_down = False
+        self._pending: tuple[int, int, str] | None = None
+        self._pending_timer = QTimer(self)
+        self._pending_timer.setSingleShot(True)
+        self._pending_timer.timeout.connect(self._on_pending_timeout)
 
     # -- model -------------------------------------------------------------
+    def _cancel_pending(self) -> None:
+        self._pending_timer.stop()
+        self._pending = None
+
+    def _flush_pending(self, *, as_stroke: bool) -> None:
+        pending = self._pending
+        self._pending_timer.stop()
+        self._pending = None
+        if pending is None or self._read_only:
+            return
+        x, y, ch = pending
+        if as_stroke:
+            self._stroke_edit = True
+            self.edit_started.emit()
+            self._painting = True
+            self._paint_char = ch
+            self._apply_cell_raw(x, y, ch)
+        else:
+            self.edit_started.emit()
+            self._apply_cell_raw(x, y, ch)
+            self._painting = False
+            self.edit_finished.emit()
+
+    def _on_pending_timeout(self) -> None:
+        if self._pending is None:
+            return
+        self._flush_pending(as_stroke=self._mouse_down)
+
     def set_rows(self, rows) -> None:
+        self._cancel_pending()
+        self._mouse_down = False
         raw = [list(str(r)) for r in rows]
         while len(raw) < H:
             raw.append(["#"] * W)
@@ -408,6 +539,9 @@ class EditorBoard(QWidget):
 
     def set_read_only(self, on: bool) -> None:
         self._read_only = bool(on)
+        if self._read_only:
+            self._cancel_pending()
+            self._mouse_down = False
         self._painting = False
         self._selecting = False
         self._sel_anchor = None
@@ -477,8 +611,9 @@ class EditorBoard(QWidget):
         src = [str(r) for r in block]
         changes: list[tuple[int, int, str]] = []
         counts = {"T": sum(row.count("T") for row in self._rows),
-                  "t": sum(row.count("t") for row in self._rows)}
-        limits = {"T": MAX_TELEPORTS, "t": MAX_MAP_PIECES}
+                  "t": sum(row.count("t") for row in self._rows),
+                  "X": sum(row.count("X") for row in self._rows)}
+        limits = {"T": MAX_TELEPORTS, "t": MAX_MAP_PIECES, "X": MAX_SURPRISES}
         min_x = min_y = 10 ** 6
         max_x = max_y = -1
         for dy, row in enumerate(src):
@@ -566,6 +701,8 @@ class EditorBoard(QWidget):
             limit = MAX_TELEPORTS
         elif ch == "t":
             limit = MAX_MAP_PIECES
+        elif ch == "X":
+            limit = MAX_SURPRISES
         else:
             return True
         if self._rows[y][x] == ch:
@@ -779,6 +916,9 @@ class EditorBoard(QWidget):
     def mousePressEvent(self, event):
         if self._read_only:
             return
+        if self._pending is not None:
+            self._flush_pending(as_stroke=False)
+            self._stroke_edit = False
         cell = self.cell_at(QPointF(event.position()))
         if cell is None:
             super().mousePressEvent(event)
@@ -793,11 +933,21 @@ class EditorBoard(QWidget):
             self._painting = False
             self.set_selection((ax, ay, ax, ay))
         elif left:
-            self._stroke_edit = True
-            self.edit_started.emit()
-            self._painting = True
-            self._paint_char = self._tile
-            self._apply_cell_raw(cell[0], cell[1], self._tile)
+            self._mouse_down = True
+            x, y = cell
+            old = self._rows[y][x]
+            if (not is_border_cell(x, y) and old != "."
+                    and old != self._tile):
+                # Defer the overwrite: a double click must reach the original
+                # object untouched and open its settings.
+                self._pending = (x, y, self._tile)
+                self._pending_timer.start(max(40, QApplication.doubleClickInterval()))
+            else:
+                self._stroke_edit = True
+                self.edit_started.emit()
+                self._painting = True
+                self._paint_char = self._tile
+                self._apply_cell_raw(x, y, self._tile)
         elif right:
             if self._selection_mode:
                 self.clear_selection()
@@ -812,6 +962,13 @@ class EditorBoard(QWidget):
     def mouseMoveEvent(self, event):
         pos = QPointF(event.position())
         cell = self.cell_at(pos)
+        if (self._pending is not None
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            if cell == (self._pending[0], self._pending[1]):
+                super().mouseMoveEvent(event)
+                return
+            # Dragging away starts the deferred paint as one continuous stroke.
+            self._flush_pending(as_stroke=True)
         if cell != self._hover:
             self._hover = cell
             self._update_cursor()
@@ -826,6 +983,7 @@ class EditorBoard(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        self._mouse_down = False
         self._painting = False
         self._selecting = False
         self._sel_anchor = None
@@ -834,10 +992,38 @@ class EditorBoard(QWidget):
             self.edit_finished.emit()
         super().mouseReleaseEvent(event)
 
+    def mouseDoubleClickEvent(self, event):
+        if self._read_only:
+            return
+        cell = self.cell_at(QPointF(event.position()))
+        if cell is None or event.button() != Qt.MouseButton.LeftButton:
+            super().mouseDoubleClickEvent(event)
+            return
+        x, y = cell
+        if self._pending is not None:
+            if (x, y) == (self._pending[0], self._pending[1]):
+                # The first click was deferred: discard it, the object stays.
+                self._cancel_pending()
+                self._mouse_down = False
+                self._painting = False
+                self._stroke_edit = False
+                ch = self._rows[y][x]
+                self.cell_double_clicked.emit(x, y, ch)
+                event.accept()
+                return
+            self._flush_pending(as_stroke=False)
+            self._stroke_edit = False
+        self._mouse_down = False
+        self._painting = False
+        ch = self._rows[y][x]
+        if ch != ".":
+            self.cell_double_clicked.emit(x, y, ch)
+        event.accept()
+
     def leaveEvent(self, event):
         self._hover = None
         self._painting = False
-        if self._stroke_edit:
+        if self._stroke_edit and self._pending is None:
             self._stroke_edit = False
             self.edit_finished.emit()
         self._update_cursor()
@@ -850,7 +1036,7 @@ class EditorBoard(QWidget):
 # ---------------------------------------------------------------------------
 DEFAULT_EDITOR_HINT = (
     "32×32 · рамка заблокирована · ЛКМ — рисовать, ПКМ — стирать · "
-    "Shift+ЛКМ — выделить · Ctrl+C/X/V — буфер"
+    "Shift+ЛКМ — выделить · Ctrl+C/X/V — буфер · двойной клик по объекту — настройки"
 )
 
 
@@ -875,6 +1061,7 @@ class EditorPage(QWidget):
         self._in_board_edit = False
         self._title_edit_open = False
         self._max_history = 120
+        self._settings_dialog: ObjectSettingsDialog | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.setStyleSheet(CARD_STYLE)
@@ -961,9 +1148,9 @@ class EditorPage(QWidget):
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
         tip = _label("ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
-                     "Опора: рыба и H-бомба — снизу,\n"
-                     "курица и V-бомба — слева, ёж и петарда — справа,\n"
-                     "стриж и хлопушка — сверху.",
+                     "Опора: рыба и Бомба — снизу,\n"
+                     "курица и Динамит — слева, ёж и Реактив — справа,\n"
+                     "стриж и Баллон — сверху.",
                      theme.DIM, 11, 500)
         tip.setWordWrap(True)
         left.addWidget(tip)
@@ -1049,6 +1236,11 @@ class EditorPage(QWidget):
         self.board.selection_changed.connect(self._on_selection_changed)
         self.board.edit_started.connect(self._on_board_edit_started)
         self.board.edit_finished.connect(self._on_board_edit_finished)
+        self.board.cell_double_clicked.connect(self._on_board_double_click)
+        self.board.setToolTip(
+            "ЛКМ — рисовать, ПКМ — стереть. Двойной клик по объекту — "
+            "настроить сообщение или счётчик Сюрприза."
+        )
         self.btn_copy.clicked.connect(self._on_copy_clicked)
         self.btn_cut.clicked.connect(self._on_cut_clicked)
         self.btn_paste.clicked.connect(self._on_paste_clicked)
@@ -1164,7 +1356,7 @@ class EditorPage(QWidget):
         if sync:
             self._sync_current()
         return {
-            "levels": [(lv.title, tuple(lv.rows)) for lv in self.levels],
+            "levels": [(lv.title, tuple(lv.rows), lv.settings) for lv in self.levels],
             "current": self.current,
             "dirty": self.dirty,
         }
@@ -1203,10 +1395,15 @@ class EditorPage(QWidget):
     def _restore_snapshot(self, snap: dict) -> None:
         self._syncing = True
         self._title_edit_open = False
-        self.levels = [
-            Level(number=i + 1, title=title, rows=tuple(rows))
-            for i, (title, rows) in enumerate(snap["levels"])
-        ]
+        self.levels = []
+        for i, entry in enumerate(snap["levels"]):
+            if len(entry) >= 3:
+                title, rows, settings = entry[0], entry[1], entry[2]
+            else:
+                title, rows = entry[0], entry[1]
+                settings = LevelSettings()
+            self.levels.append(Level(number=i + 1, title=title,
+                                     rows=tuple(rows), settings=settings))
         if not self.levels:
             self.levels = [template_level()]
         self.current = max(0, min(len(self.levels) - 1, int(snap["current"])))
@@ -1272,10 +1469,14 @@ class EditorPage(QWidget):
         return title or f"Карта {self.current + 1}"
 
     def _draft_from_ui(self) -> Level:
+        settings = LevelSettings()
+        if self.levels and 0 <= self.current < len(self.levels):
+            settings = self.levels[self.current].settings
         return Level(
             number=self.current + 1,
             title=self._current_title(),
             rows=self.board.rows(),
+            settings=settings,
         )
 
     def _sync_current(self) -> None:
@@ -1343,6 +1544,7 @@ class EditorPage(QWidget):
         if self._syncing:
             return
         self._sync_current()
+        self._prune_current_settings()
         self._mark_dirty()
         self._refresh_validation()
 
@@ -1350,9 +1552,122 @@ class EditorPage(QWidget):
         if self._syncing:
             return
         self._sync_current()
+        self._prune_current_settings()
         self._mark_dirty()
         self._refresh_validation()
         self._update_selection_ui()
+
+    def _prune_current_settings(self) -> None:
+        """Drop settings whose object was overwritten, moved or erased."""
+        if not self.levels or not (0 <= self.current < len(self.levels)):
+            return
+        rows = self.board.rows()
+        lv = self.levels[self.current]
+        settings = lv.settings
+        for x, y, _text in settings.messages:
+            ch = rows[y][x] if 0 <= x < W and 0 <= y < H else "."
+            if ch not in MESSAGE_STATIC_CHARS:
+                settings = settings.with_message(x, y, None)
+        for x, y, _count in settings.min_masks:
+            ch = rows[y][x] if 0 <= x < W and 0 <= y < H else "."
+            if ch != SURPRISE_CHAR:
+                settings = settings.with_min_masks(x, y, None)
+        if settings != lv.settings:
+            self.levels[self.current] = Level(
+                lv.number, lv.title, lv.rows, settings
+            )
+
+    def _on_board_double_click(self, x: int, y: int, ch: str) -> None:
+        if self.board.read_only():
+            return
+        if ch == ".":
+            return
+        if ch != SURPRISE_CHAR and ch not in MESSAGE_STATIC_CHARS:
+            dialogs.show_warning(
+                self, "Настройки объекта",
+                "Сообщение можно привязать только к неподвижному объекту "
+                "(стена, забор, телепорт, маска, сюрприз и т. п.).\n"
+                "Курица, рыба, бомбы, кукла, петарда, истукан и щиты перемещаются — "
+                "для них сообщение недоступно.",
+            )
+            return
+        self.open_object_settings(x, y)
+
+    def open_object_settings(self, x: int, y: int) -> ObjectSettingsDialog | None:
+        """Open the per-cell settings dialog (double click in the editor)."""
+        self._sync_current()
+        if not (0 <= x < W and 0 <= y < H) or not self.levels:
+            return None
+        lv = self.levels[self.current]
+        ch = lv.rows[y][x]
+        if ch == ".":
+            return None
+        if ch != SURPRISE_CHAR and ch not in MESSAGE_STATIC_CHARS:
+            return None
+        if self._settings_dialog is not None:
+            try:
+                self._settings_dialog.close()
+                self._settings_dialog.deleteLater()
+            except RuntimeError:
+                pass
+            self._settings_dialog = None
+        total_masks = sum(row.count("m") for row in lv.rows)
+        dlg = ObjectSettingsDialog(x, y, ch, lv.settings, total_masks, self)
+        dlg.accepted.connect(lambda d=dlg: self._apply_object_dialog(d))
+        dlg.finished.connect(lambda _result, d=dlg: self._clear_settings_dialog(d))
+        self._settings_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
+
+    def _clear_settings_dialog(self, dlg) -> None:
+        if self._settings_dialog is dlg:
+            self._settings_dialog = None
+            self.setFocus()
+
+    def _apply_object_dialog(self, dlg: ObjectSettingsDialog) -> None:
+        message, count = dlg.values()
+        if dlg.char == SURPRISE_CHAR:
+            self.edit_object_settings(dlg.x, dlg.y, message=message,
+                                      min_masks=count)
+        else:
+            self.edit_object_settings(dlg.x, dlg.y, message=message)
+
+    def edit_object_settings(self, x: int, y: int, *, message=_UNSET,
+                             min_masks=_UNSET) -> bool:
+        """Set/clear a cell's popup message and/or Surprise mask counter.
+
+        Implemented as one undo step.  Returns False when nothing changed or
+        the target cell cannot carry the requested property.
+        """
+        if not self.levels or not (0 <= x < W and 0 <= y < H):
+            return False
+        snap = self._take_snapshot()
+        self._title_edit_open = False
+        lv = self.levels[self.current]
+        ch = lv.rows[y][x]
+        settings = lv.settings
+        if message is not _UNSET:
+            text = "" if message is None else str(message).strip()
+            if text and ch not in MESSAGE_STATIC_CHARS:
+                return False
+            settings = settings.with_message(x, y, text)
+        if min_masks is not _UNSET:
+            try:
+                count = 0 if min_masks is None else int(min_masks)
+            except (TypeError, ValueError):
+                count = 0
+            if count > 0 and ch != SURPRISE_CHAR:
+                return False
+            settings = settings.with_min_masks(x, y, count)
+        if settings == lv.settings:
+            return False
+        self.levels[self.current] = Level(lv.number, lv.title, lv.rows, settings)
+        self._mark_dirty()
+        self._refresh_validation()
+        self._commit_page_edit(snap)
+        return True
 
     def _on_selection_changed(self) -> None:
         self._update_selection_ui()
@@ -1527,7 +1842,7 @@ class EditorPage(QWidget):
         lv = self._draft_from_ui()
         problems = gravity_support_problems(lv.rows)
         self.board.set_issue_cells([(x, y) for x, y, _msg in problems])
-        v: Validation = validate_rows(lv.rows, check_gravity=True)
+        v: Validation = validate_level(lv, check_gravity=True)
         c = v.counts
         if v.ok:
             self.lbl_status.setText("✓ Карта корректна — можно играть")
@@ -1561,7 +1876,9 @@ class EditorPage(QWidget):
         return renumber(self.levels)
 
     def validation_of(self, index: int) -> Validation:
-        return validate_rows(self.levels[index].rows, check_gravity=True)
+        if index == self.current:
+            return validate_level(self._draft_from_ui(), check_gravity=True)
+        return validate_level(self.levels[index], check_gravity=True)
 
     # ------------------------------------------------------------------ public API
     def set_pack(self, levels, index: int = 0, source: str = "", *,
@@ -1574,7 +1891,8 @@ class EditorPage(QWidget):
         snap = self._take_snapshot() if record else None
         self._title_edit_open = False
         lvls = renumber([Level(number=i + 1, title=lv.title,
-                               rows=enforce_border_walls(lv.rows))
+                               rows=enforce_border_walls(lv.rows),
+                               settings=lv.settings)
                          for i, lv in enumerate(levels)])
         if not lvls:
             lvls = [template_level()]
@@ -1709,7 +2027,8 @@ class EditorPage(QWidget):
         snap = self._take_snapshot()
         self._title_edit_open = False
         src = self.levels[self.current]
-        copy = Level(number=len(self.levels) + 1, title=f"{src.title} (копия)", rows=src.rows)
+        copy = Level(number=len(self.levels) + 1, title=f"{src.title} (копия)",
+                     rows=src.rows, settings=src.settings)
         self.levels.insert(self.current + 1, copy)
         self._refresh_list()
         self._load_into_ui(self.current + 1)
@@ -1798,7 +2117,7 @@ class EditorPage(QWidget):
 
     def _on_play(self) -> None:
         self._sync_current()
-        v = validate_rows(self.levels[self.current].rows, check_gravity=True)
+        v = validate_level(self.levels[self.current], check_gravity=True)
         if not v.ok:
             dialogs.show_warning(self, "Карта не готова", "\n".join(v.errors))
             return
@@ -1809,7 +2128,7 @@ class EditorPage(QWidget):
         self._sync_current()
         broken = []
         for i in range(len(self.levels)):
-            validation = validate_rows(self.levels[i].rows, check_gravity=True)
+            validation = validate_level(self.levels[i], check_gravity=True)
             if not validation.ok:
                 broken.append(f"{i + 1}. {self.levels[i].title}: {validation.errors[0]}")
         if broken:

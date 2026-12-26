@@ -26,9 +26,10 @@ from xorclone.levelkit import (
     renumber,
     save_map_file,
     template_level,
+    validate_level,
     validate_rows,
 )
-from xorclone.maps import LEVEL_COUNT, Level, embedded_levels
+from xorclone.maps import LEVEL_COUNT, Level, LevelSettings, embedded_levels
 
 
 class TestValidate(unittest.TestCase):
@@ -212,9 +213,9 @@ class TestValidate(unittest.TestCase):
     def test_palette_covers_every_editor_character(self):
         # Every tile (including the cracked wall and all extended objects) is
         # available as an editor brush, in palette order.
-        self.assertEqual(len(TILE_ORDER), 34)
+        self.assertEqual(len(TILE_ORDER), 36)
         self.assertEqual(set(TILE_ORDER), set(TILE_NAMES))
-        expected = set(".mscgwbpdxt*GTAB#!ruhqfilLoNn><^vz")
+        expected = set(".mscgwbpdxt*GTAB#!ruhqfeilLoNn><^vzX")
         self.assertEqual(set(TILE_ORDER), expected)
         self.assertIn("!", TILE_ORDER)
         self.assertIn("!", TILE_NAMES)
@@ -222,6 +223,77 @@ class TestValidate(unittest.TestCase):
         rows = [list(r) for r in template_level().rows]
         rows[15][12] = "!"
         self.assertTrue(validate_rows(["".join(r) for r in rows]).ok)
+
+    def test_surprise_and_object_settings_validation(self):
+        base = [list(r) for r in template_level().rows]
+        base[15][15] = "X"
+        base[15][14] = "f"
+        base[15][13] = "#"
+        base[15][12] = "s"
+        rows = tuple("".join(r) for r in base)
+        total = sum(r.count("m") for r in rows)
+        self.assertGreaterEqual(total, 2)
+        settings = LevelSettings(
+            messages=((14, 15, "Забор!"), (13, 15, "Стена!")),
+            min_masks=((15, 15, 2),),
+        )
+        lv = Level(1, "Settings", rows, settings)
+        v = validate_level(lv)
+        self.assertTrue(v.ok, v.errors)
+
+        bad_msg = Level(1, "Bad", rows,
+                        LevelSettings(messages=((12, 15, "Рыба"),)))
+        v = validate_level(bad_msg)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("неподвижн" in e or "перемещаем" in e for e in v.errors))
+
+        floor_msg = Level(1, "Floor", rows,
+                          LevelSettings(messages=((20, 15, "Пол"),)))
+        v = validate_level(floor_msg)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("пустая клетка" in e for e in v.errors))
+
+        wrong_obj = Level(1, "Wrong", rows,
+                          LevelSettings(min_masks=((14, 15, 1),)))
+        v = validate_level(wrong_obj)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Сюрприз" in e for e in v.errors))
+
+        too_many = Level(1, "TooMany", rows,
+                         LevelSettings(min_masks=((15, 15, total + 1),)))
+        v = validate_level(too_many)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("всего" in e for e in v.errors))
+
+        # Only one Surprise tile is allowed on a map.
+        with_extra_x = [list(r) for r in rows]
+        with_extra_x[15][16] = "X"
+        v = validate_rows(["".join(r) for r in with_extra_x])
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Сюрпризов" in e and "больше 1" in e
+                            for e in v.errors))
+
+        # Data parser accepts the compact single-object shape from the docs
+        # as well as lists for several cells.
+        parsed = LevelSettings.from_data({
+            "message": {"obj_coords": (4, 12), "message_text": "text!!!"},
+            "min_mask_count": {"obj_coords": (7, 22), "counter": 10},
+        })
+        self.assertEqual(parsed.messages, ((4, 12, "text!!!"),))
+        self.assertEqual(parsed.min_masks, ((7, 22, 10),))
+        self.assertEqual(LevelSettings.from_data(parsed.to_dict()), parsed)
+        multi = LevelSettings.from_data({
+            "messages": [
+                {"obj_coords": [3, 4], "text": "one"},
+                {"obj_coords": [5, 6], "message_text": "two"},
+            ],
+            "min_masks": [{"obj_coords": [7, 8], "counter": 2},
+                          {"obj_coords": [9, 10], "count": 0}],
+        })
+        self.assertEqual(multi.messages, ((3, 4, "one"), (5, 6, "two")))
+        self.assertEqual(multi.min_masks, ((7, 8, 2),))
+        with self.assertRaises(ValueError):
+            LevelSettings.from_data({"message": {"obj_coords": [1], "text": "x"}})
 
     def test_extended_objects_validate_and_obey_support_rules(self):
         from tests.helpers import make_rows
@@ -232,7 +304,7 @@ class TestValidate(unittest.TestCase):
             return make_rows(((1, 1, 30, 30),), base)
 
         # Every new symbol is accepted by validation and the engine.
-        symbols = "*!ruhqfilLoNn><^vz"
+        symbols = "*!ruhqfeilLoNn><^vzX"
         placements = {}
         x = 3
         for ch in symbols:
@@ -270,8 +342,8 @@ class TestValidate(unittest.TestCase):
             ("u", "g", "опора справа"),
             ("q", ">", "опора справа"),
         ]
-        names = {"r": "Стриж", "q": "Петарда",
-                 "u": "Ёж", "h": "Хлопушка"}
+        names = {"r": "Стриж", "q": "Реактив",
+                 "u": "Ёж", "h": "Баллон"}
         for ch, support, needle in cases:
             with self.subTest(ch=ch, support=support):
                 if ch in ("r", "h"):
@@ -408,6 +480,68 @@ class TestFormats(unittest.TestCase):
         short.write_text("###\n###\n", encoding="utf-8")
         with self.assertRaises(MapFileError):
             load_map_file(short)
+
+    def test_level_settings_roundtrip_json_and_python(self):
+        rows = [list(r) for r in template_level("X").rows]
+        rows[15][15] = "X"
+        rows[15][14] = "f"
+        rows = tuple("".join(r) for r in rows)
+        settings = LevelSettings(
+            messages=((14, 15, "Привет!"), (13, 15, "Стена")),
+            min_masks=((15, 15, 2),),
+        )
+        pack = [Level(1, "With settings", rows, settings)]
+        text = pack_to_json(pack)
+        payload = json.loads(text)
+        entry = payload["maps"][0]
+        self.assertEqual(entry["rows"], list(rows))
+        msgs = {tuple(m["obj_coords"]): m["message_text"]
+                for m in entry["settings"]["message"]}
+        self.assertEqual(msgs, {(13, 15): "Стена", (14, 15): "Привет!"})
+        self.assertEqual(entry["settings"]["min_mask_count"][0],
+                         {"obj_coords": [15, 15], "counter": 2})
+        loaded = levels_from_json(text)
+        self.assertEqual(loaded[0].settings, settings)
+        self.assertEqual(loaded[0].rows, rows)
+        # Empty settings leave the map JSON untouched.
+        plain_payload = json.loads(pack_to_json([template_level("Plain")]))
+        self.assertNotIn("settings", plain_payload["maps"][0])
+
+        py_text = render_python_module(pack, "Mod")
+        self.assertIn("LEVEL_MAPS", py_text)
+        self.assertIn("LEVEL_SETTINGS", py_text)
+        py_loaded = load_map_text(py_text, ".py")
+        self.assertEqual(py_loaded[0].settings, settings)
+        self.assertEqual(py_loaded[0].rows, rows)
+
+        json_path = self.dir / "with_settings.json"
+        save_map_file(json_path, pack)
+        self.assertEqual(load_map_file(json_path)[0].settings, settings)
+        py_path = self.dir / "with_settings.py"
+        save_map_file(py_path, pack)
+        self.assertEqual(load_map_file(py_path)[0].settings, settings)
+        with self.assertRaises(MapFileError):
+            save_map_file(self.dir / "with_settings.txt", pack)
+
+        # The compact example shape (single dicts under level_settings) loads.
+        compact = {
+            "format": MAP_FORMAT, "version": 1, "title": "Compact",
+            "maps": [{
+                "title": "One", "rows": list(rows),
+                "level_settings": {
+                    "message": {"obj_coords": [14, 15], "message_text": "Hi"},
+                    "min_mask_count": {"obj_coords": [15, 15], "counter": 2},
+                },
+            }],
+        }
+        loaded = levels_from_data(compact)
+        self.assertEqual(loaded[0].settings.messages, ((14, 15, "Hi"),))
+        self.assertEqual(loaded[0].settings.min_masks, ((15, 15, 2),))
+
+        # renumber keeps each level's settings attached.
+        moved = renumber([template_level("A"), Level(2, "B", rows, settings)])
+        self.assertEqual(moved[0].settings, LevelSettings())
+        self.assertEqual(moved[1].settings, settings)
 
     def test_export_embedded_maps_json_and_python(self):
         embedded = embedded_levels()

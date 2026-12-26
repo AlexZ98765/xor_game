@@ -13,7 +13,7 @@ from .editor import EditorPage
 from .game import GamePage
 from .help import HelpPage
 from .icon import make_app_icon
-from .levelkit import MapFileError, load_map_file, renumber, validate_rows
+from .levelkit import MapFileError, load_map_file, renumber, validate_level
 from .maps import MapImageError, load_levels
 from .menu import LevelSelectPage, MenuPage
 from .storage import SaveData
@@ -205,7 +205,7 @@ class MainWindow(QMainWindow):
         if not pack:
             return False
         for i, lv in enumerate(pack):
-            v = validate_rows(lv.rows, check_gravity=True)
+            v = validate_level(lv, check_gravity=True)
             if not v.ok:
                 dialogs.show_warning(
                     self, "Карта не готова",
@@ -280,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
         for i, lv in enumerate(custom_levels):
-            v = validate_rows(lv.rows, check_gravity=True)
+            v = validate_level(lv, check_gravity=True)
             if not v.ok:
                 dialogs.show_error(
                     None, "XOR — карта не готова",

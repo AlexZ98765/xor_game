@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from .engine import GameState, H, W
-from .maps import Level
+from .maps import Level, LevelSettings
 
 MAP_FORMAT = "xorclone-map-pack"
 MAP_VERSION = 1
@@ -32,9 +32,9 @@ MAP_VERSION = 1
 # Characters in the order they are shown in the editor palette.
 TILE_ORDER: tuple[str, ...] = (
     ".", "#", "!", "m", "x", "t", "*", "G", "g", "w",
-    "s", "c", "r", "u", "b", "p", "h", "q", "d", "i",
+    "s", "c", "r", "u", "b", "p", "h", "q", "e", "d", "i",
     "L", "o", "n", "N", ">", "<", "^", "v", "z", "f", "l",
-    "T", "A", "B",
+    "T", "A", "B", "X",
 )
 
 TILE_NAMES: dict[str, str] = {
@@ -52,10 +52,11 @@ TILE_NAMES: dict[str, str] = {
     "c": "Курица",
     "r": "Стриж",
     "u": "Ёж",
-    "b": "H-бомба",
-    "p": "V-бомба",
-    "h": "Хлопушка",
-    "q": "Петарда",
+    "b": "Бомба",
+    "p": "Динамит",
+    "h": "Баллон",
+    "q": "Реактив",
+    "e": "Петарда",
     "d": "Кукла",
     "i": "Каменный истукан",
     "L": "Рычаг",
@@ -72,10 +73,17 @@ TILE_NAMES: dict[str, str] = {
     "T": "Телепорт",
     "A": "Магус (A)",
     "B": "Квестор (B)",
+    "X": "Сюрприз (чёрный ящик)",
 }
 
 VALID_CHARS = frozenset(TILE_NAMES)
 WALL_CHARS = frozenset("#!")
+SURPRISE_CHAR = "X"
+# Chars of stationary objects that may carry a custom popup message.  Moving
+# objects (fish, chicken, bombs, swift, hedgehog, doll, idol, shields) and
+# empty floor are excluded.
+MOVING_OBJECT_CHARS = frozenset("scbprhuqediAB")
+MESSAGE_STATIC_CHARS = frozenset(TILE_NAMES) - MOVING_OBJECT_CHARS - {"."}
 
 # World rule for resting gravity objects (editor/generator authoring rule;
 # embedded maps from the original game are validated without it by default):
@@ -105,6 +113,7 @@ LEFT_UNSUPPORTED = frozenset({".", "g"})
 # Hard limits for special tiles on a map.
 MAX_TELEPORTS = 2
 MAX_MAP_PIECES = 4
+MAX_SURPRISES = 1
 
 
 class MapFileError(ValueError):
@@ -155,7 +164,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             if ch in DOWN_GRAVITY_CHARS:
                 below = row_list[y + 1][x]
                 if below in _FIELD_PASS_DOWN:
-                    name = "Рыба" if ch == "s" else "H-бомба"
+                    name = "Рыба" if ch == "s" else "Бомба"
                     if below == ".":
                         what = "висит в воздухе"
                     elif below == "w":
@@ -170,7 +179,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             elif ch in UP_GRAVITY_CHARS:
                 above = row_list[y - 1][x]
                 if above in _FIELD_PASS_UP:
-                    name = "Стриж" if ch == "r" else "Хлопушка"
+                    name = "Стриж" if ch == "r" else "Баллон"
                     if above == ".":
                         what = "висит в воздухе"
                     elif above == "w":
@@ -185,7 +194,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             elif ch in LEFT_GRAVITY_CHARS:
                 left = row_list[y][x - 1]
                 if left in _FIELD_PASS_LEFT:
-                    name = "Курица" if ch == "c" else "V-бомба"
+                    name = "Курица" if ch == "c" else "Динамит"
                     if left == ".":
                         what = "не упирается слева"
                     elif left == "g":
@@ -200,7 +209,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             elif ch in RIGHT_GRAVITY_CHARS:
                 right = row_list[y][x + 1]
                 if right in _FIELD_PASS_RIGHT:
-                    name = "Ёж" if ch == "u" else "Петарда"
+                    name = "Ёж" if ch == "u" else "Реактив"
                     if right == ".":
                         what = "не упирается справа"
                     elif right == "g":
@@ -285,6 +294,11 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
         v.warnings.append(
             f"Фрагментов карты обычно {MAX_MAP_PIECES} — они открывают четыре четверти миникарты"
         )
+    surprises = counts.get("X", 0)
+    if surprises > MAX_SURPRISES:
+        v.errors.append(
+            f"Сюрпризов не может быть больше {MAX_SURPRISES}, а сейчас {surprises}"
+        )
 
     if not v.errors:
         try:
@@ -294,8 +308,43 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
     return v
 
 
-def validate_level(level: Level) -> Validation:
-    return validate_rows(level.rows)
+def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
+    v = validate_rows(level.rows, check_gravity=check_gravity)
+    rows = tuple(level.rows)
+    if len(rows) == H and all(len(r) == W for r in rows):
+        total_masks = sum(r.count("m") for r in rows)
+        for x, y, text in level.settings.messages:
+            if not (0 <= x < W and 0 <= y < H):
+                v.errors.append(f"Сообщение в ({x}, {y}) вне карты")
+                continue
+            ch = rows[y][x]
+            if ch not in MESSAGE_STATIC_CHARS:
+                if ch == ".":
+                    what = "пустая клетка"
+                elif ch in ("A", "B"):
+                    what = "щит"
+                else:
+                    what = "перемещаемый объект"
+                v.errors.append(
+                    f"Сообщение в ({x + 1}, {y + 1}): {what} ({ch}) — "
+                    "сообщение можно привязать только к неподвижному объекту"
+                )
+        for x, y, count in level.settings.min_masks:
+            if not (0 <= x < W and 0 <= y < H):
+                v.errors.append(f"Счётчик масок в ({x}, {y}) вне карты")
+                continue
+            ch = rows[y][x]
+            if ch != SURPRISE_CHAR:
+                v.errors.append(
+                    f"Счётчик масок в ({x + 1}, {y + 1}) привязан к клетке "
+                    f"«{ch}», а не к объекту Сюрприз (X)"
+                )
+            elif count > total_masks:
+                v.errors.append(
+                    f"Сюрприз в ({x + 1}, {y + 1}): нужно {count} масок, "
+                    f"а на карте всего {total_masks}"
+                )
+    return v
 
 
 # ---------------------------------------------------------------------------
@@ -400,12 +449,18 @@ def levels_from_data(data, default_title: str = "Карта") -> list[Level]:
             if raw is None:
                 raise MapFileError(f"Карта {i}: нет поля rows")
             rows = _coerce_rows(raw, f"Карта {i}")
+            settings_raw = entry.get("settings", entry.get("level_settings"))
+            try:
+                settings = LevelSettings.from_data(settings_raw)
+            except ValueError as exc:
+                raise MapFileError(f"Карта {i}: {exc}") from exc
         elif isinstance(entry, (list, tuple, str)):
             title = f"{default_title} {i}"
             rows = _coerce_rows(entry, f"Карта {i}")
+            settings = LevelSettings()
         else:
             raise MapFileError(f"Карта {i}: неожиданный формат записи")
-        levels.append(Level(number=i, title=title, rows=rows))
+        levels.append(Level(number=i, title=title, rows=rows, settings=settings))
     return levels
 
 
@@ -418,13 +473,17 @@ def levels_from_json(text: str, default_title: str = "Карта") -> list[Level
 
 
 def pack_to_json(levels: Sequence[Level], title: str = "") -> str:
+    maps = []
+    for lv in levels:
+        entry = {"title": lv.title, "rows": list(lv.rows)}
+        if not lv.settings.is_empty:
+            entry["settings"] = lv.settings.to_dict()
+        maps.append(entry)
     payload = {
         "format": MAP_FORMAT,
         "version": MAP_VERSION,
         "title": title,
-        "maps": [
-            {"title": lv.title, "rows": list(lv.rows)} for lv in levels
-        ],
+        "maps": maps,
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
@@ -449,6 +508,14 @@ def render_python_module(levels: Sequence[Level], title: str = "") -> str:
             lines.append(f"        {row!r},")
         lines.append("    ),")
     lines.append("}")
+    if any(not lv.settings.is_empty for lv in levels):
+        lines.append("")
+        lines.append("# Дополнительные настройки объектов по уровням (не меняют карту)")
+        lines.append("LEVEL_SETTINGS = {")
+        for number, lv in enumerate(levels, start=1):
+            if not lv.settings.is_empty:
+                lines.append(f"    {number}: {lv.settings.to_dict()!r},")
+        lines.append("}")
     lines.append("")
     return "\n".join(lines)
 
@@ -468,6 +535,10 @@ def _levels_from_python_source(text: str, default_title: str = "Карта") -> 
     except Exception:
         keys = list(maps.keys())
     levels: list[Level] = []
+    settings_by_key = (namespace.get("LEVEL_SETTINGS")
+                       or namespace.get("level_settings") or {})
+    if not isinstance(settings_by_key, dict):
+        raise MapFileError("LEVEL_SETTINGS должен быть словарём")
     for i, key in enumerate(keys, start=1):
         rows = _coerce_rows(maps[key], f"Карта {i}")
         if isinstance(titles, dict):
@@ -476,7 +547,12 @@ def _levels_from_python_source(text: str, default_title: str = "Карта") -> 
             title = str(titles[i - 1])
         else:
             title = f"{default_title} {i}"
-        levels.append(Level(number=i, title=title, rows=rows))
+        raw_settings = settings_by_key.get(key, settings_by_key.get(str(key)))
+        try:
+            settings = LevelSettings.from_data(raw_settings)
+        except ValueError as exc:
+            raise MapFileError(f"Карта {i}: {exc}") from exc
+        levels.append(Level(number=i, title=title, rows=rows, settings=settings))
     return levels
 
 
@@ -503,6 +579,10 @@ def dump_map_text(levels: Sequence[Level], suffix: str = ".json",
     if suffix in (".txt", ".map"):
         if len(levels) != 1:
             raise MapFileError("В текстовый файл можно сохранить только одну карту")
+        if not levels[0].settings.is_empty:
+            raise MapFileError(
+                "Настройки объектов сохраняются только в JSON или Python-модуль"
+            )
         return "\n".join(levels[0].rows) + "\n"
     return pack_to_json(levels, title)
 
@@ -557,7 +637,8 @@ def export_embedded_maps(path: str | os.PathLike, levels: Sequence[Level] | None
 
 
 def renumber(levels: Sequence[Level]) -> list[Level]:
-    return [Level(number=i, title=lv.title, rows=tuple(lv.rows))
+    return [Level(number=i, title=lv.title, rows=tuple(lv.rows),
+                  settings=lv.settings)
             for i, lv in enumerate(levels, start=1)]
 
 
