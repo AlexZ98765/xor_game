@@ -488,6 +488,7 @@ class EditorBoard(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._rows: list[list[str]] = [list(r) for r in template_level().rows]
         self._dense_fog: set[tuple[int, int]] = set()
+        self._fog_hidden = False
         self._fog_paint_value: bool | None = None
         self._tile = "."
         self._read_only = False
@@ -571,6 +572,17 @@ class EditorBoard(QWidget):
 
     def dense_fog(self) -> tuple[tuple[int, int], ...]:
         return tuple(sorted(self._dense_fog))
+
+    def fog_hidden(self) -> bool:
+        return self._fog_hidden
+
+    def set_fog_hidden(self, hidden: bool) -> None:
+        """Toggle only the editor's dense-fog overlay visibility."""
+        hidden = bool(hidden)
+        if hidden != self._fog_hidden:
+            self._fog_hidden = hidden
+            self._invalidate()
+            self.update()
 
     def set_dense_fog(self, cells) -> None:
         """Set the editor's dense-fog overlay cells (independent of rows)."""
@@ -867,7 +879,7 @@ class EditorBoard(QWidget):
         tiles.draw_floor_cell(p, x, y, cs, gx, gy)
         if ch not in (".",):
             tiles.draw_tile(p, x, y, cs, ch, t=0.0, wall_vis=True, exit_open=True)
-        if (gx, gy) in self._dense_fog:
+        if not self._fog_hidden and (gx, gy) in self._dense_fog:
             # Semi-transparent overlay: the object underneath stays visible
             # in the editor, even though in game the fog hides it.
             tiles.draw_tile(p, x, y, cs, DENSE_FOG_CHAR,
@@ -1284,6 +1296,21 @@ class EditorPage(QWidget):
                      theme.DIM, 11, 500)
         tip.setWordWrap(True)
         left.addWidget(tip)
+
+        self.chk_hide_fog = QCheckBox("Скрыть туман")
+        self.chk_hide_fog.setToolTip(
+            "Скрыть полупрозрачный слой густого тумана на поле редактора, "
+            "чтобы удобнее редактировать объекты под ним. Сами клетки тумана "
+            "сохраняются."
+        )
+        self.chk_hide_fog.setStyleSheet(
+            f"color: {theme.TEXT}; font-size: 12px; font-weight: 600; "
+            "spacing: 8px; background: transparent;"
+        )
+        self.chk_hide_fog.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_hide_fog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.chk_hide_fog.toggled.connect(self._on_hide_fog_toggled)
+        left.addWidget(self.chk_hide_fog)
 
         left.addSpacing(4)
         left.addWidget(_caps("ВЫДЕЛЕНИЕ И БУФЕР"))
@@ -1856,6 +1883,10 @@ class EditorPage(QWidget):
             self.btn_paste.setEnabled(bool(self.clipboard))
             self.btn_match.setEnabled(sel is not None)
 
+    def _on_hide_fog_toggled(self, hidden: bool) -> None:
+        self.board.set_fog_hidden(bool(hidden))
+        self.audio.play("menu_click")
+
     def _on_select_mode_toggled(self, on: bool) -> None:
         self.board.set_selection_mode(bool(on))
         self.btn_select.setStyleSheet(
@@ -2116,6 +2147,8 @@ class EditorPage(QWidget):
 
     def _on_tile_changed(self, ch: str) -> None:
         self.board.set_tile(ch)
+        if ch == DENSE_FOG_CHAR and self.chk_hide_fog.isChecked():
+            self.chk_hide_fog.setChecked(False)
         self.lbl_tile.setText(f"Кисть: {PALETTE_NAMES.get(ch, ch)}")
         self.audio.play("menu_click")
 

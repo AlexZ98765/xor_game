@@ -837,6 +837,60 @@ class TestEditorPage(QtCase):
         _pump(30)
         self.assertEqual(editor.board.dense_fog(), ())
 
+    def test_hide_fog_checkbox_only_hides_editor_overlay(self):
+        from xorclone.levelkit import DENSE_FOG_CHAR
+
+        editor = self.make_editor()
+        rows = template_level("Hide fog").rows
+        editor.set_pack([
+            Level(1, "Hide fog", rows,
+                  LevelSettings(dense_fog=((13, 15), (14, 15))))
+        ], 0)
+        board = editor.board
+        editor.dirty = False
+        self.assertFalse(editor.chk_hide_fog.isChecked())
+        self.assertFalse(board.fog_hidden())
+        _pump(20)
+
+        def cell_color(gx: int, gy: int):
+            rect = board.board_rect()
+            cs = rect.width() / 32.0
+            img = board.grab().toImage()
+            scale = img.width() / float(max(1, board.width()))
+            px = int(round((rect.x() + (gx + 0.5) * cs) * scale))
+            py = int(round((rect.y() + (gy + 0.5) * cs) * scale))
+            return img.pixelColor(px, py).getRgb()
+
+        shown = cell_color(13, 15)
+        editor.chk_hide_fog.click()
+        _pump(30)
+        self.assertTrue(editor.chk_hide_fog.isChecked())
+        self.assertTrue(board.fog_hidden())
+        hidden = cell_color(13, 15)
+        self.assertNotEqual(shown, hidden)
+        # The layer is only hidden visually: data, dirty flag and fog count
+        # are unchanged.
+        self.assertEqual(editor.current_level().settings.dense_fog,
+                         ((13, 15), (14, 15)))
+        self.assertEqual(board.dense_fog(), ((13, 15), (14, 15)))
+        self.assertFalse(editor.dirty)
+
+        editor.chk_hide_fog.click()
+        _pump(30)
+        self.assertFalse(editor.chk_hide_fog.isChecked())
+        self.assertFalse(board.fog_hidden())
+        self.assertEqual(cell_color(13, 15), shown)
+
+        # Picking the dense-fog brush brings the overlay back for editing.
+        editor.chk_hide_fog.click()
+        _pump(20)
+        self.assertTrue(board.fog_hidden())
+        editor.palette.set_tile(DENSE_FOG_CHAR)
+        editor._on_tile_changed(DENSE_FOG_CHAR)
+        _pump(20)
+        self.assertFalse(editor.chk_hide_fog.isChecked())
+        self.assertFalse(board.fog_hidden())
+
     def test_double_click_opens_object_settings_and_undo_restores(self):
         from PySide6.QtCore import QPoint
 
