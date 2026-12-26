@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<title>V-поле — варианты насыщенного зелёного</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: #050913; color: #eaf0ff;
+         font-family: "Segoe UI", Arial, sans-serif; }
+  h1 { margin: 0 0 6px; font-size: 24px; }
+  .lead { margin: 0 0 20px; color: #93a7d4; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(420px, 1fr)); gap: 18px; }
+  .card { background: #0b1327; border: 1px solid #263b6b; border-radius: 16px;
+           padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .card.current { grid-column: 1 / -1; border-color: #40598f; }
+  .card.current .row { max-width: 980px; }
+  .head h2 { margin: 0 0 4px; font-size: 19px; color: #8dffbe; }
+  .card.current .head h2 { color: #a9c4ff; }
+  .head p { margin: 0 0 12px; color: #aab9db; font-size: 13px; }
+  .row { display: flex; gap: 14px; align-items: stretch; }
+  .side { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+  .shot { position: relative; background: #071022; border: 1px solid #1c2e56;
+           border-radius: 12px; padding: 8px; display: flex; flex-direction: column;
+           align-items: center; justify-content: center; }
+  .shot img { display: block; border-radius: 8px; max-width: 100%; }
+  .row > .shot img { width: 240px; height: 240px; object-fit: cover; }
+  .side .shot img { width: 100%; max-width: 330px; height: auto; }
+  .shot span { margin-top: 6px; font-size: 11px; color: #8298c8; letter-spacing: .02em; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chips span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+                 border-radius: 999px; background: #0e1a36; border: 1px solid #22365f;
+                 color: #b9c8e8; font-size: 11px; }
+  .chips i { width: 12px; height: 12px; border-radius: 50%; display: inline-block;
+              border: 1px solid rgba(255,255,255,.35); }
+</style></head>
+<body>
+  <h1>V-поле (w) — варианты насыщенного зелёного</h1>
+  <p class="lead">Рендер настоящей геометрией тайла из <code>xorclone/tiles.py</code>. На каждой карточке: крупный план, три фазы анимации и соседство с голубым H-полем (g).</p>
+  <div class="grid">
+    <section class="card ">
+      <div class="head">
+        <h2>1. Изумруд</h2>
+        <p>Чистый насыщенный зелёный, хорошо отделяется от голубого H-поля.</p>
+      </div>
+      <div class="row">
+        <div class="shot"><img src="emerald_big.png" alt=""><span>Крупно</span></div>
+        <div class="side">
+          <div class="shot"><img src="emerald_frames.png" alt=""><span>3 фазы анимации</span></div>
+          <div class="shot"><img src="emerald_scene.png" alt=""><span>Рядом с H-полем (g)</span></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span><i style="background:#18e878"></i>свечение #18e878</span>
+        <span><i style="background:#7cffb2"></i>верх #7cffb2</span>
+        <span><i style="background:#00a651"></i>низ #00a651</span>
+        <span><i style="background:#a8ffd0"></i>контур #a8ffd0</span>
+      </div>
+    </section>
+    <section class="card ">
+      <div class="head">
+        <h2>2. Неоновый лайм</h2>
+        <p>Самый яркий, кислотно-жёлто-зелёный; заметнее всех на тёмном фоне.</p>
+      </div>
+      <div class="row">
+        <div class="shot"><img src="lime_big.png" alt=""><span>Крупно</span></div>
+        <div class="side">
+          <div class="shot"><img src="lime_frames.png" alt=""><span>3 фазы анимации</span></div>
+          <div class="shot"><img src="lime_scene.png" alt=""><span>Рядом с H-полем (g)</span></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span><i style="background:#7cff1a"></i>свечение #7cff1a</span>
+        <span><i style="background:#d4ff7a"></i>верх #d4ff7a</span>
+        <span><i style="background:#35c51a"></i>низ #35c51a</span>
+        <span><i style="background:#c8ff8a"></i>контур #c8ff8a</span>
+      </div>
+    </section>
+    <section class="card ">
+      <div class="head">
+        <h2>3. Матрица</h2>
+        <p>Глубокий тёмно-зелёный с ярким неоновым контуром и контрастом.</p>
+      </div>
+      <div class="row">
+        <div class="shot"><img src="matrix_big.png" alt=""><span>Крупно</span></div>
+        <div class="side">
+          <div class="shot"><img src="matrix_frames.png" alt=""><span>3 фазы анимации</span></div>
+          <div class="shot"><img src="matrix_scene.png" alt=""><span>Рядом с H-полем (g)</span></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span><i style="background:#00ff66"></i>свечение #00ff66</span>
+        <span><i style="background:#5cffa0"></i>верх #5cffa0</span>
+        <span><i style="background:#006b3a"></i>низ #006b3a</span>
+        <span><i style="background:#39ff8f"></i>контур #39ff8f</span>
+      </div>
+    </section>
+    <section class="card ">
+      <div class="head">
+        <h2>4. Малахит</h2>
+        <p>Плотный глубокий зелёный без кислотности, мягче и спокойнее.</p>
+      </div>
+      <div class="row">
+        <div class="shot"><img src="malachite_big.png" alt=""><span>Крупно</span></div>
+        <div class="side">
+          <div class="shot"><img src="malachite_frames.png" alt=""><span>3 фазы анимации</span></div>
+          <div class="shot"><img src="malachite_scene.png" alt=""><span>Рядом с H-полем (g)</span></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span><i style="background:#00c853"></i>свечение #00c853</span>
+        <span><i style="background:#6bffa8"></i>верх #6bffa8</span>
+        <span><i style="background:#007a45"></i>низ #007a45</span>
+        <span><i style="background:#9cffc8"></i>контур #9cffc8</span>
+      </div>
+    </section>
+    <section class="card current">
+      <div class="head">
+        <h2>Сейчас (для сравнения)</h2>
+        <p>Текущее V-поле: в яркой фазе уходит в бирюзу и голубой.</p>
+      </div>
+      <div class="row">
+        <div class="shot"><img src="current_big.png" alt=""><span>Крупно</span></div>
+        <div class="side">
+          <div class="shot"><img src="current_frames.png" alt=""><span>3 фазы анимации</span></div>
+          <div class="shot"><img src="current_scene.png" alt=""><span>Рядом с H-полем (g)</span></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span><i style="background:#5dffa0"></i>свечение #5dffa0</span>
+        <span><i style="background:#6afff4"></i>верх #6afff4</span>
+        <span><i style="background:#5dffa0"></i>низ #5dffa0</span>
+        <span><i style="background:#b6ffd9"></i>контур #b6ffd9</span>
+      </div>
+    </section></div>
+</body></html>

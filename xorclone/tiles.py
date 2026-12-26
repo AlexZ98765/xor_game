@@ -176,10 +176,10 @@ def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
 # Force fields
 # ---------------------------------------------------------------------------
 # H-field (g): horizontal cyan waves — passes horizontal movement.
-# V-field (w): vertical green diamond threads — passes vertical movement.
+# V-field (w): vertical neon-lime diamond threads — passes vertical movement.
 def _draw_vfield(p: QPainter, t: float) -> None:
     pulse = 0.5 + 0.5 * math.sin(t * 3.0)
-    _glow(p, 12.0, 12.0, 11.6, "#5dffa0", 0.16 + 0.12 * pulse)
+    _glow(p, 12.0, 12.0, 11.6, "#7cff1a", 0.16 + 0.12 * pulse)
 
     # Три вертикальные «нити» из вытянутых по вертикали ромбов.
     # Каждая колонна покачивается по вертикали своей фазой —
@@ -198,11 +198,11 @@ def _draw_vfield(p: QPainter, t: float) -> None:
             # фаза по вертикали — перелив бежит сверху вниз вдоль «нити»
             phase = t * 1.8 + j * 0.9 + i * 0.15
             s = 0.5 + 0.5 * math.sin(phase)
-            c_hi = QColor(int(0x8a + (0x6a - 0x8a) * s), 255,
-                          int(0xbf + (0xf4 - 0xbf) * s))
-            c_lo = QColor(int(0x5d + (0x30 - 0x5d) * s),
-                          int(0xff + (0xd6 - 0xff) * s),
-                          int(0xa0 + (0xdc - 0xa0) * s))
+            c_hi = QColor(int(0x9e + (0xd4 - 0x9e) * s), 255,
+                          int(0x3d + (0x7a - 0x3d) * s))
+            c_lo = QColor(int(0x35 + (0x6f - 0x35) * s),
+                          int(0xc5 + (0xea - 0xc5) * s),
+                          int(0x1a + (0x2c - 0x1a) * s))
             bright = 1.0 if i == 1 else 0.85
 
             cy_actual = cy + col_dy[i]
@@ -220,7 +220,7 @@ def _draw_vfield(p: QPainter, t: float) -> None:
             grad.setColorAt(0.5, _c(c_lo, a))
             grad.setColorAt(1.0, _c(c_hi, a))
             p.setBrush(QBrush(grad))
-            p.setPen(_pen("#b6ffd9", 0.95, 0.72 * bright))
+            p.setPen(_pen("#c8ff8a", 0.95, 0.72 * bright))
             p.drawPath(path)
 
     # Вертикальный блик на средней «нити» — подчёркивает вертикаль,
@@ -233,7 +233,7 @@ def _draw_vfield(p: QPainter, t: float) -> None:
     glint.lineTo(10.7, 12.0 + dy_mid)
     glint.closeSubpath()
     p.setPen(NO_PEN)
-    p.setBrush(_c("#f0fff8", 0.70))
+    p.setBrush(_c("#f7ffe8", 0.70))
     p.drawPath(glint)
 
 

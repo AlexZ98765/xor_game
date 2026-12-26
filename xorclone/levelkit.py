@@ -6,8 +6,8 @@ Used by the map editor and the generator:
 * :func:`template_level` returns a small valid starting map;
 * :func:`save_map_file` / :func:`load_map_file` read and write map packs in
   JSON (``.json``/``.xormap``), as Python modules with ``LEVEL_MAPS``
-  (``.py``, the same shape as :mod:`xorclone.level_data`) or as plain 32-line
-  text maps.
+  (``.py``) or as plain 32-line text maps.  :mod:`xorclone.level_data` embeds
+  the JSON map-pack format directly in a Python module.
 
 A *map pack* is simply a list of :class:`xorclone.maps.Level` objects.  The
 same format is used for custom levels launched from the editor/generator and
@@ -535,14 +535,28 @@ def pack_to_json(levels: Sequence[Level], title: str = "") -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-def render_python_module(levels: Sequence[Level], title: str = "") -> str:
-    """Render levels as a Python module in the shape of ``level_data.py``."""
+def render_python_module(levels: Sequence[Level], title: str = "", *,
+                         docstring: str | None = None,
+                         preamble: Sequence[str] = ()) -> str:
+    """Render levels as an embeddable Python map-pack module.
+
+    The output always defines the same four top-level names
+    (``PACK_TITLE``, ``LEVEL_TITLES``, ``LEVEL_MAPS``, ``LEVEL_SETTINGS``),
+    so a saved ``.py`` pack can be pasted into any project using these
+    constants without reformatting the map block.
+    """
     lines: list[str] = [
-        '"""Карты XOR, экспортированные из редактора."""',
+        docstring or '"""Карты XOR, экспортированные из редактора."""',
         "",
+    ]
+    for extra in preamble:
+        lines.append(str(extra))
+    if preamble:
+        lines.append("")
+    lines.extend([
         f"PACK_TITLE = {title!r}",
         "LEVEL_TITLES = [",
-    ]
+    ])
     for lv in levels:
         lines.append(f"    {lv.title!r},")
     lines.append("]")
@@ -555,14 +569,16 @@ def render_python_module(levels: Sequence[Level], title: str = "") -> str:
             lines.append(f"        {row!r},")
         lines.append("    ),")
     lines.append("}")
+    lines.append("")
+    lines.append("# Дополнительные настройки объектов по уровням (не меняют карту)")
     if any(not lv.settings.is_empty for lv in levels):
-        lines.append("")
-        lines.append("# Дополнительные настройки объектов по уровням (не меняют карту)")
         lines.append("LEVEL_SETTINGS = {")
         for number, lv in enumerate(levels, start=1):
             if not lv.settings.is_empty:
                 lines.append(f"    {number}: {lv.settings.to_dict()!r},")
         lines.append("}")
+    else:
+        lines.append("LEVEL_SETTINGS = {}")
     lines.append("")
     return "\n".join(lines)
 

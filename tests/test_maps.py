@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 import unittest
 from collections import Counter
@@ -109,7 +110,8 @@ class TestEmbeddedLevels(unittest.TestCase):
 
     def test_embedded_dictionary_shape(self):
         self.assertEqual(len(self.embedded), LEVEL_COUNT)
-        self.assertEqual([lv.number for lv in self.embedded], list(range(1, 16)))
+        self.assertEqual([lv.number for lv in self.embedded],
+                         list(range(1, LEVEL_COUNT + 1)))
         self.assertEqual([lv.title for lv in self.embedded], LEVEL_TITLES)
         for lv in self.embedded:
             self.assertIsInstance(lv, Level)
@@ -123,10 +125,49 @@ class TestEmbeddedLevels(unittest.TestCase):
         self.assertEqual([lv.rows for lv in self.embedded], [lv.rows for lv in self.parsed])
 
     def test_dictionary_layout(self):
-        self.assertEqual(set(level_data.LEVEL_MAPS), set(range(1, LEVEL_COUNT + 1)))
-        for number, rows in level_data.LEVEL_MAPS.items():
-            self.assertEqual(len(rows), 32, f"level {number}")
-            self.assertTrue(all(len(r) == 32 for r in rows), f"level {number}")
+        maps_list = level_data.LEVEL_PACK["maps"]
+        self.assertEqual(len(maps_list), LEVEL_COUNT)
+        for i, entry in enumerate(maps_list, start=1):
+            rows = entry["rows"]
+            self.assertEqual(len(rows), 32, f"map {i}")
+            self.assertTrue(all(len(r) == 32 for r in rows), f"map {i}")
+
+    def test_level_data_uses_saved_json_pack_shape(self):
+        pack = level_data.LEVEL_PACK
+        self.assertEqual(pack["format"], "xorclone-map-pack")
+        self.assertEqual(pack["version"], 1)
+        self.assertIsInstance(pack["title"], str)
+        self.assertIsInstance(pack["maps"], list)
+        self.assertEqual(len(pack["maps"]), LEVEL_COUNT)
+        self.assertEqual([entry["title"] for entry in pack["maps"]], LEVEL_TITLES)
+        # The embedded literal is exactly parseable saved JSON.
+        self.assertEqual(json.loads(level_data.LEVEL_PACK_JSON), pack)
+
+    def test_level_data_parses_as_a_saved_json_map_pack(self):
+        from xorclone.levelkit import levels_from_json
+
+        loaded = levels_from_json(level_data.LEVEL_PACK_JSON)
+        self.assertEqual([lv.title for lv in loaded], LEVEL_TITLES)
+        self.assertEqual([lv.rows for lv in loaded], [lv.rows for lv in self.embedded])
+        self.assertEqual([lv.settings for lv in loaded],
+                         [lv.settings for lv in self.embedded])
+
+    def test_embedded_loader_reads_titles_settings_and_custom_count(self):
+        pack = json.loads(json.dumps(level_data.LEVEL_PACK))
+        pack["title"] = "My saved pack"
+        pack["maps"] = pack["maps"][:2]
+        pack["maps"][0]["title"] = "Custom One"
+        pack["maps"][0]["settings"] = {
+            "dense_fog": [[5, 5]],
+            "message": [{"obj_coords": [13, 15], "message_text": "Hi"}],
+        }
+        with mock.patch.object(level_data, "LEVEL_PACK", pack):
+            loaded = embedded_levels()
+        self.assertEqual(len(loaded), 2)
+        self.assertEqual(loaded[0].title, "Custom One")
+        self.assertEqual(loaded[0].settings.dense_fog, ((5, 5),))
+        self.assertEqual(loaded[0].settings.messages, ((13, 15, "Hi"),))
+        self.assertTrue(loaded[1].settings.is_empty)
 
     def test_dictionary_is_in_sync_with_source_image(self):
         if not DEFAULT_IMAGE.is_file():

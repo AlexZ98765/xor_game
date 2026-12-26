@@ -17,35 +17,41 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from xorclone.levelkit import pack_to_json
 from xorclone.maps import DEFAULT_IMAGE, extract_levels
 
 TARGET = ROOT / "xorclone" / "level_data.py"
+PACK_TITLE = "Встроенные карты XOR"
 
-HEADER = '''"""Level layouts embedded in the application (generated file).
+HEADER = '''"""Level pack embedded in the application (generated file).
+
+The JSON text below is exactly the saved map-pack format of the editor
+(``*.json`` / ``*.xormap``): top-level ``format``, ``version``, ``title`` and
+``maps``, where every map has ``title``, ``rows`` and optional ``settings``.
+To replace the built-in pack with your own saved pack, paste its JSON into
+``LEVEL_PACK_JSON`` (or replace the whole file keeping this wrapper).
 
 Generated from ``XOR.png`` by ``tools/export_levels.py``; do not edit by hand.
-Each value is a 32-row, 32-column map using the characters understood by
-:mod:`xorclone.engine` (``#`` wall, ``.`` floor, ``m`` mask, ``s`` fish, ...).
-
-Keeping the layouts in a Python module means the packaged EXE needs no
-external data files: PyInstaller bundles this module automatically.
-"""
-
-'''
+Keeping the pack in a Python module means the packaged EXE needs no external
+data files: PyInstaller bundles this module automatically.
+"""'''
 
 
 def build_source(levels, sheet_sha: str) -> str:
-    lines = [HEADER]
-    lines.append(f'SOURCE_SHA256 = "{sheet_sha}"\n')
-    lines.append("LEVEL_MAPS: dict[int, tuple[str, ...]] = {")
-    for level in levels:
-        lines.append(f"    {level.number}: (")
-        for row in level.rows:
-            lines.append(f'        "{row}",')
-        lines.append("    ),")
-    lines.append("}")
-    lines.append("")
-    return "\n".join(lines)
+    payload = pack_to_json(levels, PACK_TITLE)
+    if "'''" in payload:
+        raise ValueError("JSON payload contains triple single quotes")
+    return (
+        f"{HEADER}\n\n"
+        "import json\n\n"
+        f'SOURCE_SHA256 = "{sheet_sha}"\n\n'
+        "# Same format as maps saved by the editor (*.json). Replace the JSON\n"
+        "# inside LEVEL_PACK_JSON with a saved pack to swap all built-in maps.\n"
+        "LEVEL_PACK_JSON = r'''\n"
+        f"{payload}\n"
+        "'''\n\n"
+        "LEVEL_PACK = json.loads(LEVEL_PACK_JSON)\n"
+    )
 
 
 def main() -> int:

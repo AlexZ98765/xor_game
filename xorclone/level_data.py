@@ -1,18 +1,31 @@
-"""Level layouts embedded in the application (generated file).
+"""Level pack embedded in the application (generated file).
+
+The JSON text below is exactly the saved map-pack format of the editor
+(``*.json`` / ``*.xormap``): top-level ``format``, ``version``, ``title`` and
+``maps``, where every map has ``title``, ``rows`` and optional ``settings``.
+To replace the built-in pack with your own saved pack, paste its JSON into
+``LEVEL_PACK_JSON`` (or replace the whole file keeping this wrapper).
 
 Generated from ``XOR.png`` by ``tools/export_levels.py``; do not edit by hand.
-Each value is a 32-row, 32-column map using the characters understood by
-:mod:`xorclone.engine` (``#`` wall, ``.`` floor, ``m`` mask, ``s`` fish, ...).
-
-Keeping the layouts in a Python module means the packaged EXE needs no
-external data files: PyInstaller bundles this module automatically.
+Keeping the pack in a Python module means the packaged EXE needs no external
+data files: PyInstaller bundles this module automatically.
 """
 
+import json
 
 SOURCE_SHA256 = "d951e9042bbb040ba1fcb9c145d2b16c107d765c738b2e901abeab66c1fd771a"
 
-LEVEL_MAPS: dict[int, tuple[str, ...]] = {
-    1: (
+# Same format as maps saved by the editor (*.json). Replace the JSON
+# inside LEVEL_PACK_JSON with a saved pack to swap all built-in maps.
+LEVEL_PACK_JSON = r'''
+{
+  "format": "xorclone-map-pack",
+  "version": 1,
+  "title": "Встроенные карты XOR",
+  "maps": [
+    {
+      "title": "Dots and Waves",
+      "rows": [
         "################################",
         "#..........ggg.................#",
         "#.##########g#################.#",
@@ -44,9 +57,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#.#g...................gm#m....#",
         "#.##g#######ggggggggg#####...tg#",
         "#............................wm#",
-        "################################",
-    ),
-    2: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Something Fishy",
+      "rows": [
         "################################",
         "##......................#m.A..m#",
         "##.ss..#s.#ggs...#...s..###..###",
@@ -78,9 +94,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#m#..s#...########wcc...#m##ccm#",
         "#m#..m....s..G.........#mwc#wcw#",
         "#m#ssss...g..#..#m#m#m#m.......#",
-        "################################",
-    ),
-    3: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Chicken Supreme",
+      "rows": [
         "################################",
         "#.......#sssm#.....#.m#.mc#mmms#",
         "#.#..s#.#mmmm#.#mc.#.smwcc#..sc#",
@@ -112,9 +131,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#m#mm#mm#.#m...#mcc###...#wmmmc#",
         "#m####################ccc#wmGmc#",
         "#m.......................#wmmmc#",
-        "################################",
-    ),
-    4: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Explosive Mixture",
+      "rows": [
         "################################",
         "#m##mt#t..#.b#m#s.m##...####s.t#",
         "#m##..s#..#.ssm#g..#...#pwc#tA.#",
@@ -146,9 +168,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#m.g##...m#m#pc.....#..#wmcmcsc#",
         "#p......wc.###....###.......#mw#",
         "#m....#m##................#....#",
-        "################################",
-    ),
-    5: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Henry's Anguish",
+      "rows": [
         "################################",
         "#.s......#ms.....#......##s#m###",
         "#.sm####.##g.##..#....#.##s#s###",
@@ -180,9 +205,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#.###############......#..bmc..#",
         "#.#...#...#mm.#...#b#b##..#.#..#",
         "#...#...s..m#...###m#m##.......#",
-        "################################",
-    ),
-    6: (
+        "################################"
+      ]
+    },
+    {
+      "title": "The Dolls' House",
+      "rows": [
         "################################",
         "#.....B#......########m#.s#mmmc#",
         "#..s...#....d.#p.....#ww.s##..##",
@@ -214,9 +242,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#.s#.#.w#.#ms....#wp.dc#.......#",
         "#.m#.#d#ss####...#.#...#.#b#...#",
         "#.gs...#gg.....##m#m#..#m#m#..m#",
-        "################################",
-    ),
-    7: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Dolly's Revenge",
+      "rows": [
         "################################",
         "##.........................#..s#",
         "#mm#........wcc.s......#.#....g#",
@@ -248,9 +279,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#..#....#mgb...bmm###...#b#..g.#",
         "#m#bg.#.###################....#",
         "#m###m#...m#mmmmmmmm......#....#",
-        "################################",
-    ),
-    8: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Enlightenment",
+      "rows": [
         "################################",
         "#mmGs.#xcc#w.ssx#wt#msmm#ssm#m##",
         "#mm.s.#wcc..#ssm#cc#.g...ggwc..#",
@@ -282,9 +316,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#m#..db.#x#.....#.#.....m#..#..#",
         "#m#...#...###c..#.#####.##..#.##",
         "#m##..d.d.#m#...x....m#........#",
-        "################################",
-    ),
-    9: (
+        "################################"
+      ]
+    },
+    {
+      "title": "The Challenge",
+      "rows": [
         "################################",
         "##s##s##..mcwsc##mmc#........wx#",
         "##s#ms##.##pwc###wccc..###...sw#",
@@ -316,9 +353,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#.....g.wc#..##s#gg.ss#.###s...#",
         "#b#b#...d.#..#wm#m#.gg.m#m.swcc#",
         "#x#mp..#..s..#cm###.##.m#m.g.wc#",
-        "################################",
-    ),
-    10: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Patience Pending",
+      "rows": [
         "################################",
         "#..........#s#w...w#s#.........#",
         "#.########..g..#.#..g..##.wcc#.#",
@@ -350,9 +390,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "##.mc.#wc##swc.s#s..dd.s#.#.wc.#",
         "#m....#wc#mgw#wc#s.m..wc#..sc..#",
         "#m..mm#gwm#m#m...g...wcm#mwc.#m#",
-        "################################",
-    ),
-    11: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Razor Edge",
+      "rows": [
         "################################",
         "#m..#..#gs..wws#m.s...s.#..b..s#",
         "#..#.w.#mc.sgwm#p.g.wc#.#.wcccc#",
@@ -384,9 +427,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#Bd....#.d.mc#########w.##..dp.#",
         "#...mc.#..dsT......mmmmm###....#",
         "#t.....#...gm#.....mmxmm##m#..m#",
-        "################################",
-    ),
-    12: (
+        "################################"
+      ]
+    },
+    {
+      "title": "The Happy Hour",
+      "rows": [
         "################################",
         "#.b.m##.........#.m#m.....##ms.#",
         "#.gs.#..#..b..s.#wp#..###.#mcc.#",
@@ -418,9 +464,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#m...m###..#...##.....#m#...#c.#",
         "#m..tm####...###wcc.#g.#..d.d..#",
         "#mmmmm####xc###mm...##.........#",
-        "################################",
-    ),
-    13: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Deja Vu",
+      "rows": [
         "################################",
         "#...................##t..s.s.st#",
         "#.################...##m.b.b.g.#",
@@ -452,9 +501,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#....wp#m..#..#...........######",
         "#########################.###m##",
         "#.........................##G..#",
-        "################################",
-    ),
-    14: (
+        "################################"
+      ]
+    },
+    {
+      "title": "Penultimate",
+      "rows": [
         "################################",
         "#...................#mwc.#m#ms.#",
         "#.#w########wc#####..#...#.##s.#",
@@ -486,9 +538,12 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#####.wc#####...........#wpc.w.#",
         "#m###..##mmm#############.d..mc#",
         "#............................tm#",
-        "################################",
-    ),
-    15: (
+        "################################"
+      ]
+    },
+    {
+      "title": "The Decoder",
+      "rows": [
         "################################",
         "#..........#####.....#.........#",
         "#.###.#p.s.####...ss.#.....B.s.#",
@@ -520,6 +575,11 @@ LEVEL_MAPS: dict[int, tuple[str, ...]] = {
         "#x#....#.#####...........#####.#",
         "########.......................#",
         "#.tttt##.......................#",
-        "################################",
-    ),
+        "################################"
+      ]
+    }
+  ]
 }
+'''
+
+LEVEL_PACK = json.loads(LEVEL_PACK_JSON)

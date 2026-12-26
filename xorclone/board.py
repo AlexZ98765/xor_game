@@ -796,7 +796,7 @@ class BoardView(QWidget):
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.3, "x": x, "y": y, "color": "#ff9a4d", "max_cells": 0.7, "width": 0.09})
             elif kind == "field_destroyed":
                 _, x, y, icon = ev
-                color = "#5dffa0" if icon == H_FIELD else "#3ee6ff"
+                color = "#3ee6ff" if icon == H_FIELD else "#7cff1a"
                 self._effects.append({"kind": "burst", "t0": t0, "dur": 0.3, "x": x, "y": y, "color": color, "label": None, "scale": 0.4, "particles": _particles(seed, 4, 0.4, 1.6, 0.7, 1.0, ["#ffffff", color])})
             elif kind == "fence_destroyed":
                 _, x, y = ev

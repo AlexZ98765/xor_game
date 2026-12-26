@@ -66,7 +66,7 @@ MINI_SHIELD_INACTIVE = "#b8c0d0"
 
 MINI_COLORS = {
     "g": "#3ee6ff",   # H-field: cyan (matches the H-field waves on the board)
-    "w": "#5dffa0",   # V-field: green (matches the V-field diamonds on the board)
+    "w": "#7cff1a",   # V-field: neon lime (matches the V-field diamonds on the board)
     "m": "#ffd166",
     "s": "#6fb6ff",
     "c": "#ff9a62",
@@ -1234,7 +1234,7 @@ class GamePage(QWidget):
             if all_done:
                 lines.append(
                     f"<div style='margin-top:14px; color:{theme.MUTED}; font-size:13px'>"
-                    f"Все 15 уровней пройдены. Собранные буквы складываются в слово:</div>"
+                    f"Все {LEVEL_COUNT} уровней пройдены. Собранные буквы складываются в слово:</div>"
                     f"<div style='margin-top:4px; color:{theme.AMBER}; font-size:30px; "
                     f"font-weight:800; letter-spacing:9px'>{FINAL_WORD}</div>"
                 )

@@ -970,7 +970,7 @@ class TestAnimationSettingsAndMinimap(UITestCase):
         )
 
         self.assertEqual(MINI_COLORS["g"], "#3ee6ff")   # H-field matches board
-        self.assertEqual(MINI_COLORS["w"], "#5dffa0")   # V-field matches board
+        self.assertEqual(MINI_COLORS["w"], "#7cff1a")   # V-field matches board
         self.assertEqual(MINI_COLORS["d"], "#ff7ad9")   # pink doll
         self.assertEqual(MINI_COLORS["T"], "#3b82f6")   # blue teleport
 
@@ -1006,7 +1006,7 @@ class TestAnimationSettingsAndMinimap(UITestCase):
         self.assertEqual(center(3, 2), rgb(MINI_SHIELD_INACTIVE))  # reserve A
         self.assertEqual(center(4, 4), rgb("#ff7ad9"))
         self.assertEqual(center(5, 4), rgb("#3ee6ff"))
-        self.assertEqual(center(6, 4), rgb("#5dffa0"))
+        self.assertEqual(center(6, 4), rgb("#7cff1a"))
         self.assertEqual(center(7, 4), rgb("#3b82f6"))
 
 
@@ -1120,8 +1120,8 @@ class TestFieldTileVisuals(UITestCase):
         wr, wg, wb = self._avg_rgb("w")
         self.assertGreater(gb, gr + 80)   # H-field (g) draws cyan waves
         self.assertGreater(gb, gg + 5)
-        self.assertGreater(wg, wb + 10)   # V-field (w) draws green diamond threads
-        self.assertGreater(wg, wr + 80)
+        self.assertGreater(wg, wb + 100)  # V-field (w) draws neon-lime diamond threads
+        self.assertGreater(wg, wr + 50)
         self.assertIn("голубое", TILE_NAMES["g"])
         self.assertIn("зелёное", TILE_NAMES["w"])
         legend = {char: name for char, name, *_ in help_page.LEGEND}

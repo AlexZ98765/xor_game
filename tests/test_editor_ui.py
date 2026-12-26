@@ -1292,6 +1292,162 @@ class TestEditorPage(QtCase):
         self.assertEqual(board.rows()[15][15:17], "mx")
         self.assertEqual(editor.clipboard, ("mx", "gw"))
 
+    def test_clipboard_copies_object_settings_and_dense_fog(self):
+        editor = self.make_editor()
+        base = [list(r) for r in template_level("Clip").rows]
+        base[15][10] = "#"
+        base[15][11] = "T"
+        base[16][10] = "m"
+        base[14][14] = "m"
+        base[14][15] = "T"
+        rows = tuple("".join(r) for r in base)
+        source_settings = LevelSettings(
+            messages=((10, 15, "Стена"), (10, 16, "Маска")),
+            teleports=((11, 15, 2, True),),
+            dense_fog=((11, 16),),
+        )
+        dest_settings = LevelSettings(
+            messages=((14, 14, "Старая"),),
+            teleports=((15, 14, 1, False),),
+            dense_fog=((14, 14), (13, 14)),
+        )
+        editor.set_pack([
+            Level(1, "Source", rows, source_settings),
+            Level(2, "Dest", rows, dest_settings),
+        ], 0)
+        board = editor.board
+        board.set_selection((10, 15, 11, 16))
+        _pump(10)
+        self.assertTrue(editor.copy_selection())
+        self.assertEqual(editor.clipboard, ("#T", "m."))
+        clip = editor.clipboard_settings
+        self.assertEqual(clip["messages"],
+                         {(0, 0): "Стена", (0, 1): "Маска"})
+        self.assertEqual(clip["teleports"], {(1, 0): (2, True)})
+        self.assertEqual(clip["dense_fog"], {(1, 1)})
+
+        # Paste on another map at (14, 14); all copied settings follow.
+        editor.list_maps.setCurrentRow(1)
+        _pump(20)
+        self.assertEqual(editor.current_level().title, "Dest")
+        board.set_selection((14, 14, 14, 14))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        _pump(20)
+        self.assertEqual(board.rows()[14][14:16], "#T")
+        self.assertEqual(board.rows()[15][14:16], "m.")
+        self.assertEqual(board.dense_fog(), ((13, 14), (15, 15)))
+        pasted = editor.current_level().settings
+        self.assertEqual(pasted.messages,
+                         ((14, 14, "Стена"), (14, 15, "Маска")))
+        self.assertEqual(pasted.teleports, ((15, 14, 2, True),))
+        self.assertEqual(pasted.dense_fog, ((13, 14), (15, 15)))
+
+        # Undo/redo restores both tiles and settings/fog atomically.
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(board.rows()[14][14:16], "mT")
+        self.assertEqual(editor.current_level().settings, dest_settings)
+        self.assertEqual(board.dense_fog(), ((13, 14), (14, 14)))
+        self.assertTrue(editor.redo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings, pasted)
+        self.assertEqual(board.dense_fog(), ((13, 14), (15, 15)))
+
+        # Cut on the source removes its settings/fog too and keeps them copied.
+        editor.list_maps.setCurrentRow(0)
+        _pump(20)
+        board.set_selection((10, 15, 11, 16))
+        _pump(10)
+        self.assertTrue(editor.cut_selection())
+        _pump(20)
+        self.assertEqual(board.rows()[15][10:12], "..")
+        self.assertEqual(board.rows()[16][10:12], "..")
+        self.assertEqual(board.dense_fog(), ())
+        self.assertEqual(editor.current_level().settings, LevelSettings())
+        self.assertEqual(editor.clipboard_settings["dense_fog"], {(1, 1)})
+        self.assertEqual(editor.clipboard_settings["teleports"],
+                         {(1, 0): (2, True)})
+        board.set_selection((20, 20, 20, 20))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        _pump(20)
+        self.assertEqual(board.rows()[20][20:22], "#T")
+        self.assertEqual(board.rows()[21][20:22], "m.")
+        self.assertEqual(board.dense_fog(), ((21, 21),))
+        moved = editor.current_level().settings
+        self.assertEqual(moved.messages,
+                         ((20, 20, "Стена"), (20, 21, "Маска")))
+        self.assertEqual(moved.teleports, ((21, 20, 2, True),))
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings, LevelSettings())
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings, source_settings)
+        self.assertEqual(board.dense_fog(), ((11, 16),))
+
+    def test_clipboard_copies_surprise_counter_and_clip_settings(self):
+        editor = self.make_editor()
+        base = [list(r) for r in template_level("Counter").rows]
+        base[15][10] = "X"
+        rows = tuple("".join(r) for r in base)
+        settings = LevelSettings(
+            messages=((10, 15, "Секрет"),),
+            min_masks=((10, 15, 2),),
+            dense_fog=((10, 15),),
+        )
+        editor.set_pack([Level(1, "Counter", rows, settings)], 0)
+        board = editor.board
+        board.set_selection((10, 15, 10, 15))
+        _pump(10)
+        self.assertTrue(editor.cut_selection())
+        _pump(20)
+        self.assertEqual(editor.clipboard_settings["min_masks"], {(0, 0): 2})
+        self.assertEqual(board.rows()[15][10], ".")
+        self.assertEqual(editor.current_level().settings, LevelSettings())
+        board.set_selection((20, 20, 20, 20))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        _pump(20)
+        self.assertEqual(board.rows()[20][20], "X")
+        self.assertEqual(board.dense_fog(), ((20, 20),))
+        pasted = editor.current_level().settings
+        self.assertEqual(pasted.min_masks, ((20, 20, 2),))
+        self.assertEqual(pasted.messages, ((20, 20, "Секрет"),))
+        self.assertEqual(pasted.dense_fog, ((20, 20),))
+
+        # Near the border only the accepted 1x1 part receives settings.
+        src_rows = [list(r) for r in template_level("Corner source").rows]
+        for y in (28, 29):
+            for x in (28, 29):
+                src_rows[y][x] = "m"
+        corner_settings = LevelSettings(
+            messages=((28, 28, "Угол"), (28, 29, "Низ"),
+                      (29, 28, "Право"), (29, 29, "Диагональ")),
+            dense_fog=((28, 28), (28, 29), (29, 28), (29, 29)),
+        )
+        editor.set_pack([
+            Level(1, "Corner source", tuple("".join(r) for r in src_rows),
+                  corner_settings),
+            Level(2, "Corner dest", template_level("Corner dest").rows),
+        ], 0)
+        board.set_selection((28, 28, 29, 29))
+        _pump(10)
+        self.assertTrue(editor.copy_selection())
+        editor.list_maps.setCurrentRow(1)
+        _pump(20)
+        board.set_selection((30, 30, 30, 30))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        _pump(20)
+        pasted = editor.current_level().settings
+        self.assertEqual(pasted.messages, ((30, 30, "Угол"),))
+        self.assertEqual(pasted.dense_fog, ((30, 30),))
+        self.assertEqual(board.dense_fog(), ((30, 30),))
+        self.assertEqual(board.rows()[31][30:32], "##")
+        self.assertTrue(all(row[31] == "#" for row in board.rows()))
+
     def test_paste_and_selection_are_clipped_to_interior(self):
         editor = self.make_editor()
         board = editor.board

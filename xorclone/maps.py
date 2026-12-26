@@ -1,9 +1,10 @@
 """Level layouts for the XOR clone.
 
-The 15 levels are embedded in :mod:`xorclone.level_data` as a plain dictionary,
-so the application (including a PyInstaller ``--onefile`` build) needs no
-external map file at runtime.  That module is generated from the canonical map
-sheet ``XOR.png`` by ``tools/export_levels.py``.
+The built-in levels are embedded in :mod:`xorclone.level_data` as a JSON map
+pack (the exact format saved by the editor), so the application (including a
+PyInstaller ``--onefile`` build) needs no external map file at runtime.  That
+module is generated from the canonical map sheet ``XOR.png`` by
+``tools/export_levels.py`` and can be replaced with any saved pack.
 
 :func:`extract_levels` can still parse ``XOR.png`` directly; it is used by the
 export script, by the tests and by the optional ``python main.py --map`` mode.
@@ -23,9 +24,12 @@ to the characters understood by :mod:`xorclone.engine`.
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
+
+from . import level_data
 
 TILE = 24
 GRID = 32
@@ -35,7 +39,21 @@ ORIGIN_X = 1
 ORIGIN_Y = 35
 COLS = 5
 ROWS = 3
-LEVEL_COUNT = 15
+SHEET_LEVEL_COUNT = COLS * ROWS  # maps on the canonical XOR.png sheet
+
+# The built-in pack is stored in level_data.py as the exact JSON format used
+# by map files saved from the editor (format/version/title/maps).  Keeping the
+# count dynamic lets a saved pack of any size replace the standard one.
+_EMBEDDED_PACK = getattr(level_data, "LEVEL_PACK", None)
+if _EMBEDDED_PACK is None and hasattr(level_data, "LEVEL_PACK_JSON"):
+    _EMBEDDED_PACK = json.loads(level_data.LEVEL_PACK_JSON)
+if (not isinstance(_EMBEDDED_PACK, dict)
+        or not isinstance(_EMBEDDED_PACK.get("maps"), list)
+        or not _EMBEDDED_PACK["maps"]):
+    raise ValueError("level_data.py: LEVEL_PACK должен содержать непустой список maps")
+_EMBEDDED_MAPS = _EMBEDDED_PACK["maps"]
+LEVEL_COUNT = len(_EMBEDDED_MAPS)
+PACK_TITLE = str(_EMBEDDED_PACK.get("title") or "")
 
 # MD5(cell_rgb_bytes)[:8] -> map character
 TILE_HASHES: dict[str, str] = {
@@ -58,7 +76,7 @@ TILE_HASHES: dict[str, str] = {
     "d794ffa3": "B",   # Questor shield
 }
 
-LEVEL_TITLES: list[str] = [
+SHEET_TITLES: list[str] = [
     "Dots and Waves",
     "Something Fishy",
     "Chicken Supreme",
@@ -74,6 +92,12 @@ LEVEL_TITLES: list[str] = [
     "Deja Vu",
     "Penultimate",
     "The Decoder",
+]
+
+LEVEL_TITLES: list[str] = [
+    str(entry.get("title") or f"Карта {i}")
+    if isinstance(entry, dict) else f"Карта {i}"
+    for i, entry in enumerate(_EMBEDDED_MAPS, start=1)
 ]
 
 # Letters revealed as levels are completed (Spectrum version).
@@ -406,18 +430,22 @@ def _cell_digest(rgb: bytes, width: int, x: int, y: int) -> str:
 
 
 def embedded_levels() -> list[Level]:
-    """Return the 15 levels stored in :mod:`xorclone.level_data`.
+    """Return the built-in pack stored in :mod:`xorclone.level_data`.
 
-    The application uses these by default, so it starts without touching the
-    filesystem and keeps working inside a PyInstaller one-file bundle.
+    ``level_data.py`` embeds the same JSON map-pack format that the editor
+    saves (``format``/``version``/``title``/``maps`` with per-map ``title``,
+    ``rows`` and ``settings``), so replacing ``LEVEL_PACK_JSON`` with a saved
+    pack swaps all built-in maps, their titles and all object settings.
+    The parser is the same :func:`xorclone.levelkit.levels_from_data` used for
+    saved map files.  The application uses this at startup, so it keeps
+    working inside a PyInstaller one-file bundle without external files.
     """
-    from . import level_data
+    from .levelkit import levels_from_data
 
-    levels: list[Level] = []
-    for number in range(1, LEVEL_COUNT + 1):
-        rows = tuple(level_data.LEVEL_MAPS[number])
-        levels.append(Level(number=number, title=LEVEL_TITLES[number - 1], rows=rows))
-    return levels
+    pack = getattr(level_data, "LEVEL_PACK", None)
+    if pack is None and hasattr(level_data, "LEVEL_PACK_JSON"):
+        pack = json.loads(level_data.LEVEL_PACK_JSON)
+    return levels_from_data(pack, default_title="Карта")
 
 
 def load_levels(image_path: str | Path | None = None) -> list[Level]:
@@ -453,7 +481,7 @@ def extract_levels(image_path: str | Path = DEFAULT_IMAGE) -> list[Level]:
         width, height = rgb_im.size
 
     levels: list[Level] = []
-    for index in range(LEVEL_COUNT):
+    for index in range(SHEET_LEVEL_COUNT):
         ox, oy = map_origin(index)
         rows: list[str] = []
         unknown: dict[str, tuple[int, int]] = {}
@@ -479,9 +507,9 @@ def extract_levels(image_path: str | Path = DEFAULT_IMAGE) -> list[Level]:
                 f"Unrecognised tile in map {index + 1}: {sample}. "
                 "Make sure XOR.png is the unmodified 4500x2468 map sheet."
             )
-        levels.append(
-            Level(number=index + 1, title=LEVEL_TITLES[index], rows=tuple(rows))
-        )
+        title = (SHEET_TITLES[index] if index < len(SHEET_TITLES)
+                 else f"Уровень {index + 1}")
+        levels.append(Level(number=index + 1, title=title, rows=tuple(rows)))
     return levels
 
 

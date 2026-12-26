@@ -654,10 +654,24 @@ class EditorBoard(QWidget):
         ``None`` if nothing could be pasted.  The locked border is never
         touched.  The whole paste is one undoable edit.
         """
+        rect, _accepted = self.apply_block_data(block, x0, y0)
+        return rect
+
+    def apply_block_data(self, block, x0: int, y0: int, *,
+                         fog_cells=None, emit: bool = True):
+        """Paste rows (and optionally dense-fog cells) as one atomic edit.
+
+        Returns ``(rect, accepted)`` where ``accepted`` lists every covered
+        cell as ``(tx, ty, dx, dy, ch)``.  ``fog_cells`` is an optional set of
+        source-relative ``(dx, dy)`` offsets: accepted cells in it receive the
+        dense-fog overlay, the rest have it cleared.  ``emit=False`` lets
+        :class:`EditorPage` update object settings in the same undo step.
+        """
         if self._read_only or not block:
-            return None
+            return None, []
         src = [str(r) for r in block]
         changes: list[tuple[int, int, str]] = []
+        accepted: list[tuple[int, int, int, int, str]] = []
         counts = {"t": sum(row.count("t") for row in self._rows),
                   "X": sum(row.count("X") for row in self._rows)}
         limits = {"t": MAX_MAP_PIECES, "X": MAX_SURPRISES}
@@ -677,6 +691,7 @@ class EditorBoard(QWidget):
                     # simply skipped (the rest of the pasted block still fits).
                     if counts[ch] >= limits[ch]:
                         continue
+                accepted.append((tx, ty, dx, dy, ch))
                 min_x, max_x = min(min_x, tx), max(max_x, tx)
                 min_y, max_y = min(min_y, ty), max(max_y, ty)
                 if old != ch:
@@ -686,19 +701,35 @@ class EditorBoard(QWidget):
                     if ch in counts:
                         counts[ch] += 1
         if max_x < 0:
-            return None
-        if changes:
-            grouped = not self._stroke_edit
+            return None, []
+        fog_changes: list[tuple[int, int, bool]] = []
+        if fog_cells is not None:
+            for tx, ty, dx, dy, _ch in accepted:
+                want = (dx, dy) in fog_cells
+                cell = (tx, ty)
+                have = cell in self._dense_fog
+                if want and not have:
+                    self._dense_fog.add(cell)
+                    fog_changes.append((tx, ty, True))
+                elif not want and have:
+                    self._dense_fog.discard(cell)
+                    fog_changes.append((tx, ty, False))
+        if changes or fog_changes:
+            grouped = bool(emit and not self._stroke_edit)
             if grouped:
                 self.edit_started.emit()
             for tx, ty, ch in changes:
                 self._rows[ty][tx] = ch
             self._invalidate()
             self.update()
-            self.content_changed.emit()
+            if emit:
+                for tx, ty, present in fog_changes:
+                    self.dense_fog_changed.emit(tx, ty, present)
+                if changes:
+                    self.content_changed.emit()
             if grouped:
                 self.edit_finished.emit()
-        return (min_x, min_y, max_x, max_y)
+        return (min_x, min_y, max_x, max_y), accepted
 
     def erase_selection(self) -> bool:
         """Erase the selected interior rectangle to floor; returns True if changed."""
@@ -1152,6 +1183,7 @@ class EditorPage(QWidget):
         # Clipboard belongs to the editor page, not to a map, so it survives
         # switching maps, loading another pack or navigating to the menu.
         self.clipboard: tuple[str, ...] | None = None
+        self.clipboard_settings: dict | None = None
         # Undo/redo history: snapshots of the whole working set (cheap: a few KB).
         self._undo_stack: list[dict] = []
         self._redo_stack: list[dict] = []
@@ -1204,7 +1236,7 @@ class EditorPage(QWidget):
         self.btn_save.setToolTip("Сохранить текущий набор карт в файл")
         self.btn_export = QPushButton("Экспорт…")
         self.btn_export.setProperty("kind", "ghost")
-        self.btn_export.setToolTip("Экспортировать текущий набор или 15 встроенных карт в JSON / Python")
+        self.btn_export.setToolTip(f"Экспортировать текущий набор или {LEVEL_COUNT} встроенных карт в JSON / Python")
         self.btn_export.setFixedHeight(36)
         self.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_export.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1217,8 +1249,8 @@ class EditorPage(QWidget):
         )
         self.act_export_set = export_menu.addAction("Текущий набор…")
         self.act_export_set.setToolTip("Сохранить набор в JSON, Python-модуль LEVEL_MAPS или текст")
-        self.act_export_builtin = export_menu.addAction("Встроенные 15 карт…")
-        self.act_export_builtin.setToolTip("Выгрузить 15 встроенных карт в JSON или Python-модуль")
+        self.act_export_builtin = export_menu.addAction(f"Встроенные {LEVEL_COUNT} карт…")
+        self.act_export_builtin.setToolTip(f"Выгрузить {LEVEL_COUNT} встроенных карт в JSON или Python-модуль")
         self.act_export_set.triggered.connect(self._on_export_set)
         self.act_export_builtin.triggered.connect(self._on_export_builtin)
         self.btn_export.setMenu(export_menu)
@@ -1424,7 +1456,7 @@ class EditorPage(QWidget):
         insp.addWidget(_caps("ДОБАВИТЬ ИЗ ВСТРОЕННЫХ"))
         self.combo_builtin = QComboBox()
         self.combo_builtin.setStyleSheet(COMBO_STYLE)
-        self.combo_builtin.addItem("— выбрать карту 1–15 —", 0)
+        self.combo_builtin.addItem(f"— выбрать карту 1–{LEVEL_COUNT} —", 0)
         for lv in embedded_levels():
             self.combo_builtin.addItem(f"{lv.number:02d} · {lv.title}", lv.number)
         self.combo_builtin.activated.connect(self._on_builtin_picked)
@@ -1842,27 +1874,128 @@ class EditorPage(QWidget):
             self.audio.play("menu_click")
 
     # ------------------------------------------------------- selection/clipboard
+    @staticmethod
+    def _rect_contains(rect: tuple[int, int, int, int], x: int, y: int) -> bool:
+        x0, y0, x1, y1 = rect
+        return x0 <= x <= x1 and y0 <= y <= y1
+
+    @classmethod
+    def _settings_in_rect(cls, settings: LevelSettings,
+                          rect: tuple[int, int, int, int]) -> dict:
+        """Copy all per-cell settings inside ``rect`` as relative offsets."""
+        x0, y0, _x1, _y1 = rect
+        messages: dict[tuple[int, int], str] = {}
+        min_masks: dict[tuple[int, int], int] = {}
+        teleports: dict[tuple[int, int], tuple[int, bool]] = {}
+        dense_fog: set[tuple[int, int]] = set()
+        for x, y, text in settings.messages:
+            if cls._rect_contains(rect, x, y):
+                messages[(x - x0, y - y0)] = text
+        for x, y, count in settings.min_masks:
+            if cls._rect_contains(rect, x, y):
+                min_masks[(x - x0, y - y0)] = count
+        for x, y, tid, only in settings.teleports:
+            if cls._rect_contains(rect, x, y):
+                teleports[(x - x0, y - y0)] = (tid, only)
+        for x, y in settings.dense_fog:
+            if cls._rect_contains(rect, x, y):
+                dense_fog.add((x - x0, y - y0))
+        return {
+            "messages": messages,
+            "min_masks": min_masks,
+            "teleports": teleports,
+            "dense_fog": dense_fog,
+        }
+
+    @classmethod
+    def _settings_without_rect(cls, settings: LevelSettings,
+                               rect: tuple[int, int, int, int]) -> LevelSettings:
+        outside = lambda x, y: not cls._rect_contains(rect, x, y)
+        return LevelSettings(
+            messages=tuple((x, y, text) for x, y, text in settings.messages
+                           if outside(x, y)),
+            min_masks=tuple((x, y, count) for x, y, count in settings.min_masks
+                            if outside(x, y)),
+            teleports=tuple((x, y, tid, only)
+                            for x, y, tid, only in settings.teleports
+                            if outside(x, y)),
+            dense_fog=tuple((x, y) for x, y in settings.dense_fog
+                            if outside(x, y)),
+        )
+
+    @staticmethod
+    def _settings_after_paste(settings: LevelSettings, accepted, clip: dict) -> LevelSettings:
+        """Replace destination-cell settings with the copied source settings."""
+        messages = settings.message_map()
+        min_masks = settings.min_masks_map()
+        teleports = {(x, y): (tid, only)
+                     for x, y, tid, only in settings.teleports}
+        dense_fog = settings.dense_fog_set()
+        clip_messages = clip.get("messages", {})
+        clip_min_masks = clip.get("min_masks", {})
+        clip_teleports = clip.get("teleports", {})
+        clip_fog = clip.get("dense_fog", set())
+        for tx, ty, dx, dy, _ch in accepted:
+            dest = (tx, ty)
+            src = (dx, dy)
+            messages.pop(dest, None)
+            min_masks.pop(dest, None)
+            teleports.pop(dest, None)
+            dense_fog.discard(dest)
+            if src in clip_messages:
+                messages[dest] = clip_messages[src]
+            if src in clip_min_masks:
+                min_masks[dest] = clip_min_masks[src]
+            if src in clip_teleports:
+                teleports[dest] = clip_teleports[src]
+            if src in clip_fog:
+                dense_fog.add(dest)
+        return LevelSettings(
+            messages=tuple((x, y, text) for (x, y), text in sorted(messages.items())),
+            min_masks=tuple((x, y, count) for (x, y), count in sorted(min_masks.items())),
+            teleports=tuple((x, y, tid, only)
+                            for (x, y), (tid, only) in sorted(teleports.items())),
+            dense_fog=tuple(sorted(dense_fog)),
+        )
+
     def copy_selection(self) -> bool:
-        """Copy the selected interior rectangle into the persistent clipboard."""
+        """Copy the selected interior rectangle and its settings into the clipboard."""
+        self._sync_current()
         block = self.board.selection_rows()
-        if not block:
+        rect = self.board.selection()
+        if not block or rect is None:
             return False
         self.clipboard = tuple(block)
+        lv = self.levels[self.current]
+        self.clipboard_settings = self._settings_in_rect(lv.settings, rect)
         self._update_selection_ui()
         return True
 
     def cut_selection(self) -> bool:
-        """Copy the selection and erase it to floor, keeping the border intact."""
-        if not self.copy_selection():
+        """Copy the selection, then erase its tiles, fog and settings to floor."""
+        rect = self.board.selection()
+        if rect is None or not self.copy_selection():
             return False
-        self.board.erase_selection()
+        snap = self._take_snapshot()
+        self._title_edit_open = False
+        x0, y0, x1, y1 = rect
+        block = tuple("." * (x1 - x0 + 1) for _ in range(y1 - y0 + 1))
+        self.board.apply_block_data(block, x0, y0, fog_cells=set(), emit=False)
+        lv = self.levels[self.current]
+        settings = self._settings_without_rect(lv.settings, rect)
+        self.levels[self.current] = Level(lv.number, lv.title,
+                                          self.board.rows(), settings)
+        self._mark_dirty()
+        self._refresh_validation()
         self._update_selection_ui()
+        self._commit_page_edit(snap)
         return True
 
     def paste_clipboard(self) -> bool:
-        """Paste the clipboard at the selection's top-left, clipped to interior."""
+        """Paste the clipboard (tiles, dense fog and settings) at the selection."""
         if not self.clipboard:
             return False
+        self._sync_current()
         sel = self.board.selection()
         if sel is not None:
             x0, y0 = sel[0], sel[1]
@@ -1875,11 +2008,26 @@ class EditorPage(QWidget):
             x0 = max(1, (W - w) // 2)
             y0 = max(1, (H - h) // 2)
         x0, y0 = self.board._clamp_interior(x0, y0)
-        rect = self.board.apply_block(self.clipboard, x0, y0)
+        clip = self.clipboard_settings or {
+            "messages": {}, "min_masks": {}, "teleports": {}, "dense_fog": set(),
+        }
+        snap = self._take_snapshot()
+        self._title_edit_open = False
+        rect, accepted = self.board.apply_block_data(
+            self.clipboard, x0, y0,
+            fog_cells=clip.get("dense_fog", set()), emit=False,
+        )
         if rect is None:
             return False
+        lv = self.levels[self.current]
+        settings = self._settings_after_paste(lv.settings, accepted, clip)
+        self.levels[self.current] = Level(lv.number, lv.title,
+                                          self.board.rows(), settings)
         self.board.set_selection(rect)
+        self._mark_dirty()
+        self._refresh_validation()
         self._update_selection_ui()
+        self._commit_page_edit(snap)
         return True
 
     def select_all_interior(self) -> None:

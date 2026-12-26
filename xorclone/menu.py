@@ -317,12 +317,14 @@ class MenuPage(QWidget):
         p.drawText(QRectF(0.0, sub_y + 24.0, w, 20.0), AMP.AlignHCenter | AMP.AlignVCenter,
                    "Современный ремейк культовой головоломки с ZX Spectrum")
 
-        tile_w, tile_h, gap = 29.0, 33.0, 6.0
-        total_w = 15 * tile_w + 14 * gap
+        tile_h, gap = 33.0, 6.0
+        count = max(1, LEVEL_COUNT)
+        tile_w = min(29.0, max(10.0, (w - 80.0 - (count - 1) * gap) / count))
+        total_w = count * tile_w + (count - 1) * gap
         x0 = (w - total_w) / 2.0
         ly = sub_y + 54.0
-        for i in range(15):
-            letter = LEVEL_LETTERS[i]
+        for i in range(count):
+            letter = LEVEL_LETTERS[i] if i < len(LEVEL_LETTERS) else "·"
             completed = self.save.is_completed(i + 1)
             revealed = completed and letter != "·"
             x = x0 + i * (tile_w + gap)
@@ -598,7 +600,7 @@ class LevelSelectPage(QWidget):
         title.setStyleSheet(
             f"color: {theme.TEXT}; font-size: 27px; font-weight: 800; letter-spacing: 0.2px;"
         )
-        self.lbl_sub = QLabel("15 карт из оригинальной игры XOR  ·  прогресс и рекорды сохраняются автоматически")
+        self.lbl_sub = QLabel(f"{LEVEL_COUNT} карт из встроенного набора XOR  ·  прогресс и рекорды сохраняются автоматически")
         self.lbl_sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 13px; font-weight: 500;")
         tcol.addWidget(title)
         tcol.addWidget(self.lbl_sub)
@@ -650,7 +652,8 @@ class LevelSelectPage(QWidget):
             )
         else:
             self.lbl_sub.setText(
-                "15 карт из оригинальной игры XOR  ·  прогресс и рекорды сохраняются автоматически"
+                f"{len(self.levels)} карт из встроенного набора XOR  ·  "
+                "прогресс и рекорды сохраняются автоматически"
             )
         self.refresh()
 

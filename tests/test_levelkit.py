@@ -522,8 +522,10 @@ class TestFormats(unittest.TestCase):
     def test_python_module_roundtrip(self):
         pack = renumber([template_level("Alpha"), template_level("Beta")])
         text = render_python_module(pack, "Mod")
+        self.assertIn("PACK_TITLE = 'Mod'", text)
         self.assertIn("LEVEL_MAPS", text)
         self.assertIn("LEVEL_TITLES", text)
+        self.assertIn("LEVEL_SETTINGS = {}", text)
         again = load_map_text(text, ".py")
         self.assertEqual([lv.title for lv in again], ["Alpha", "Beta"])
         self.assertEqual([lv.rows for lv in again], [lv.rows for lv in pack])
