@@ -557,8 +557,19 @@ def next_available_level(completed: Iterable[int]) -> int | None:
     return None
 
 
+def show_all_levels() -> bool:
+    """Whether ``config.SHOW_ALL_LEVELS`` forces every level/variant open."""
+    return bool(getattr(config, "SHOW_ALL_LEVELS", False))
+
+
 def is_unlocked(level_number: int, completed: Iterable[int] = ()) -> bool:
     """Completed levels stay open; of the rest only the next one is available."""
+    if show_all_levels():
+        try:
+            number = int(level_number)
+        except (TypeError, ValueError):
+            return False
+        return 1 <= number <= LEVEL_COUNT
     done = set(completed)
     if level_number in done:
         return True

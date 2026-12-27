@@ -231,6 +231,11 @@ class TestLevelAvailabilityAndHardData(unittest.TestCase):
             self.assertTrue(is_unlocked(n, done))
         self.assertFalse(is_unlocked(0, ()))
         self.assertFalse(is_unlocked(LEVEL_COUNT + 1, done))
+        with mock.patch.object(config, "SHOW_ALL_LEVELS", True):
+            for n in range(1, LEVEL_COUNT + 1):
+                self.assertTrue(is_unlocked(n, ()))
+            self.assertFalse(is_unlocked(0, ()))
+            self.assertFalse(is_unlocked(LEVEL_COUNT + 1, ()))
 
     def test_hard_levels_template_is_empty_by_default(self):
         self.assertEqual(hard_levels(), {})
@@ -255,14 +260,11 @@ class TestLevelAvailabilityAndHardData(unittest.TestCase):
             def __init__(self, done):
                 self.all_base_completed = done
 
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True), \
-                mock.patch.object(config, "hide_new_objects", True):
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True):
             self.assertFalse(new_objects_visible(None))
             self.assertFalse(new_objects_visible(Dummy(False)))
             self.assertTrue(new_objects_visible(Dummy(True)))
         with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
-            self.assertTrue(new_objects_visible(Dummy(False)))
-        with mock.patch.object(config, "hide_new_objects", False):
             self.assertTrue(new_objects_visible(Dummy(False)))
 
     def test_constants(self):

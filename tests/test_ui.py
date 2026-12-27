@@ -373,6 +373,14 @@ class TestGameplayScreen(UITestCase):
         _key(g, Qt.Key.Key_Right)
         self.assertGreater(len(b._effects), 0)
 
+    def test_header_controls_share_quick_save_height(self):
+        win, g = self._game()
+        for widget in (g.btn_back, g.btn_editor, g.btn_sound, g.btn_settings,
+                       g.btn_help, g.lbl_save):
+            self.assertEqual(widget.minimumHeight(), 36)
+            self.assertEqual(widget.maximumHeight(), 36)
+        self.assertFalse(win.menu.grab().isNull())
+
     def test_disable_animations_win_overlay_follows_policy(self):
         win, g = self._game()
         self.save.set_animations(False)
@@ -905,6 +913,34 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.status, "playing")
         self.assertFalse(g.overlay.isVisible())
 
+    def test_show_all_levels_flag_unlocks_everything_including_hard(self):
+        hard = {5: Level(5, "Hard Five", MICRO_ROWS)}
+        with mock.patch.object(config, "SHOW_ALL_LEVELS", True):
+            win = self.make_window(_micro_levels(), hard_levels=hard)
+            win._show_levels()
+            _pump(60)
+            cards = {c.level.number: c for c in win.levels_page.cards}
+            self.assertTrue(all(not c.locked for c in cards.values()))
+            self.assertTrue(all(c.hard_visible for c in cards.values()))
+            self.assertTrue(cards[5].hard_exists)
+            # A level that is normally locked starts directly.
+            win.levels_page._on_card(12)
+            _pump(80)
+            self.assertIs(win.stack.currentWidget(), win.game)
+            self.assertEqual(win.game.level.number, 12)
+            # A hard variant is available without completing all 15 levels.
+            win._show_levels()
+            _pump(60)
+            card5 = next(c for c in win.levels_page.cards
+                         if c.level.number == 5)
+            hard_rect, _base_rect = card5._badge_rects()
+            QTest.mouseClick(card5, Qt.MouseButton.LeftButton,
+                             pos=hard_rect.center().toPoint())
+            _pump(80)
+            self.assertIs(win.stack.currentWidget(), win.game)
+            self.assertTrue(win.game.hard)
+            self.assertEqual(win.game.level.title, "Hard Five")
+
     def test_completing_all_15_levels_shows_unlock_notice(self):
         hard = {1: Level(1, "Hard Micro", MICRO_ROWS)}
         win = self.make_window(_micro_levels(), hard_levels=hard)
@@ -1299,30 +1335,31 @@ class TestFieldTileVisuals(UITestCase):
                 self.assertGreater(lit, 50, f"{ch} {kwargs}")
 
         # New objects are hidden until all 15 base levels are completed.
-        locked_page = HelpPage(self.audio, save=self.save)
-        self.addCleanup(locked_page.deleteLater)
-        locked_page.resize(1000, 800)
-        locked_page.show()
-        _pump(40)
-        self.assertFalse(locked_page.new_box.isVisible())
-        self.assertFalse(locked_page.rules_extra.isVisible())
-        self.assertEqual(
-            sum(1 for sw in locked_page.findChildren(TileSwatch)
-                if sw.isVisible()), len(LEGEND))
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True):
+            locked_page = HelpPage(self.audio, save=self.save)
+            self.addCleanup(locked_page.deleteLater)
+            locked_page.resize(1000, 800)
+            locked_page.show()
+            _pump(40)
+            self.assertFalse(locked_page.new_box.isVisible())
+            self.assertFalse(locked_page.rules_extra.isVisible())
+            self.assertEqual(
+                sum(1 for sw in locked_page.findChildren(TileSwatch)
+                    if sw.isVisible()), len(LEGEND))
 
-        self.save.completed = {
-            n: {"moves": 1, "score": 1}
-            for n in range(1, LEVEL_COUNT + 1)
-        }
-        locked_page.refresh_visibility()
-        _pump(40)
-        self.assertTrue(locked_page.new_box.isVisible())
-        self.assertTrue(locked_page.rules_extra.isVisible())
-        labels = [lbl.text() for lbl in locked_page.findChildren(QLabel)]
-        self.assertIn("Новые объекты", labels)
-        swatches = locked_page.findChildren(TileSwatch)
-        self.assertEqual(len(swatches), len(LEGEND) + len(LEGEND_NEW))
-        self.assertFalse(locked_page.grab().isNull())
+            self.save.completed = {
+                n: {"moves": 1, "score": 1}
+                for n in range(1, LEVEL_COUNT + 1)
+            }
+            locked_page.refresh_visibility()
+            _pump(40)
+            self.assertTrue(locked_page.new_box.isVisible())
+            self.assertTrue(locked_page.rules_extra.isVisible())
+            labels = [lbl.text() for lbl in locked_page.findChildren(QLabel)]
+            self.assertIn("Новые объекты", labels)
+            swatches = locked_page.findChildren(TileSwatch)
+            self.assertEqual(len(swatches), len(LEGEND) + len(LEGEND_NEW))
+            self.assertFalse(locked_page.grab().isNull())
 
         # Development flag shows new objects even without progress.
         fresh = SaveData(self._case_dir / "help_fresh.json")
@@ -1347,6 +1384,7 @@ class TestLevelCard(UITestCase):
         card.resize(240, 190)
         card.refresh(save)
         self.assertFalse(card.locked)
+        self.assertTrue(card.current)
         self.assertTrue(card.hard_exists)
         self.assertFalse(card.hard_unlocked)
         self.assertFalse(card.hard_visible)

@@ -33,6 +33,8 @@ from .audio import SoundEngine
 from .maps import (
     LEVEL_COUNT,
     Level,
+    next_available_level,
+    show_all_levels,
 )
 from .storage import SaveData
 
@@ -280,13 +282,25 @@ class MenuPage(QWidget):
         p.drawText(QRectF(0.0, 54.0, w, 22.0), AMP.AlignHCenter | AMP.AlignVCenter,
                    "ЛЕГЕНДАРНАЯ ГОЛОВОЛОМКА · НОВОЕ ПРОЧТЕНИЕ")
 
-        font = theme.ui_font(int(max(120, min(172, w * 0.125))), QFont.Weight.Black, 16.0)
-        path = QPainterPath()
-        path.addText(0.0, 0.0, font, "XOR")
-        br = path.boundingRect()
-        tx = (w - br.width()) / 2.0 - br.left()
-        ty = 86.0 - br.top()
-        path.translate(tx, ty)
+        main_px = int(max(120, min(172, w * 0.125)))
+        font = theme.ui_font(main_px, QFont.Weight.Black, 16.0)
+        main_path = QPainterPath()
+        main_path.addText(0.0, 0.0, font, "XOR")
+        main_br = main_path.boundingRect()
+        sup_font = theme.ui_font(max(42, int(main_px * 0.48)),
+                                 QFont.Weight.Black, 4.0)
+        sup_path = QPainterPath()
+        sup_path.addText(0.0, 0.0, sup_font, "2")
+        sup_br = sup_path.boundingRect()
+        gap = max(2.0, main_px * 0.03)
+        total_w = main_br.width() + gap + sup_br.width()
+        start_x = (w - total_w) / 2.0
+        top = 86.0
+        main_path.translate(start_x - main_br.left(), top - main_br.top())
+        sup_path.translate(start_x + main_br.width() + gap - sup_br.left(),
+                           top - sup_br.top() + max(0.0, main_br.height() * 0.02))
+        path = QPainterPath(main_path)
+        path.addPath(sup_path)
         placed = path.boundingRect()
 
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -322,22 +336,29 @@ class MenuPage(QWidget):
         total_w = count * tile_w + (count - 1) * gap
         x0 = (w - total_w) / 2.0
         ly = sub_y + 54.0
+        current_no = next_available_level(self.save.completed.keys())
         for i in range(count):
-            completed = self.save.is_completed(i + 1)
+            level_no = i + 1
+            completed = self.save.is_completed(level_no)
+            current = (not completed and level_no == current_no)
             x = x0 + i * (tile_w + gap)
             r = QRectF(x, ly, tile_w, tile_h)
             if completed:
                 p.setPen(QPen(_c(theme.GREEN, 0.65), 1.2))
                 p.setBrush(_c(theme.GREEN, 0.10))
+            elif current:
+                p.setPen(QPen(_c(theme.CYAN, 0.95), 1.6))
+                p.setBrush(_c(theme.CYAN, 0.12))
             else:
                 p.setPen(QPen(_c(theme.BORDER, 0.9), 1.0))
                 p.setBrush(_c("#0e1629", 0.85))
             p.drawRoundedRect(r, 7.0, 7.0)
-            # Faint level number stays in the background.
+            # Level number stays in the background; the current level number
+            # is highlighted so it does not look inactive among locked ones.
             number_font_px = 15 if count <= 15 else max(9, int(tile_w * 0.55))
             p.setFont(theme.mono_font(number_font_px, QFont.Weight.Bold))
-            p.setPen(QColor("#2f4068"))
-            p.drawText(r, AMP.AlignCenter, str(i + 1))
+            p.setPen(QColor(theme.CYAN) if current else QColor("#2f4068"))
+            p.drawText(r, AMP.AlignCenter, str(level_no))
             if completed:
                 p.setFont(theme.ui_font(14, QFont.Weight.Bold))
                 p.setPen(QColor(theme.GREEN))
@@ -346,7 +367,7 @@ class MenuPage(QWidget):
         p.setPen(QColor(theme.DIM))
         p.drawText(QRectF(0.0, ly + tile_h + 6.0, w, 18.0),
                    AMP.AlignHCenter | AMP.AlignVCenter,
-                   "Зелёная галочка — уровень пройден; номера — все 15 уровней")
+                   "Зелёная галочка — пройден; голубая рамка — текущий уровень")
         p.end()
 
 class LevelCard(QWidget):
@@ -369,6 +390,7 @@ class LevelCard(QWidget):
         # Extra hard-variant cell is only shown after all 15 base levels
         # have been completed (no advance hints in the card before that).
         self.hard_visible = False
+        self.current = False
         self._hover = False
         self._hover_zone: str | None = None
         self._pressed = False
@@ -408,17 +430,21 @@ class LevelCard(QWidget):
             self.hard_best_moves = None
             self.hard_unlocked = False
             self.hard_visible = False
+            self.current = False
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setToolTip(f"Пользовательская карта {n:02d} · {self.level.title}")
             self.update()
             return
         # Sequential base progression: completed levels and the next one are
-        # open, all remaining future levels are locked.
+        # open, all remaining future levels are locked.  SHOW_ALL_LEVELS
+        # force-opens everything including the hard variants.
+        force_all = show_all_levels()
         self.completed = save.is_completed(n)
         self.best_moves = save.best_moves(n)
-        self.locked = not save.is_unlocked(n)
+        self.locked = False if force_all else not save.is_unlocked(n)
+        self.current = bool(not self.locked and not self.completed)
         self.required = (n - 1) if self.locked and n > 1 else None
-        all_base_done = bool(save.all_base_completed)
+        all_base_done = bool(save.all_base_completed) or force_all
         self.hard_visible = all_base_done
         self.hard_exists = self.hard_level is not None
         self.hard_unlocked = bool(self.hard_exists and all_base_done)
@@ -565,6 +591,10 @@ class LevelCard(QWidget):
             grad.setColorAt(0.0, QColor("#1a2848"))
             grad.setColorAt(1.0, QColor("#0f1931"))
             border = QPen(_c(theme.CYAN, 0.75), 1.4)
+        elif self.current:
+            grad.setColorAt(0.0, QColor("#182b4d"))
+            grad.setColorAt(1.0, QColor("#0e1a33"))
+            border = QPen(_c(theme.CYAN, 0.6), 1.3)
         elif self.completed:
             grad.setColorAt(0.0, QColor("#15213b"))
             grad.setColorAt(1.0, QColor("#0d1529"))
@@ -681,6 +711,8 @@ class LevelCard(QWidget):
             text, color = "Пользовательская карта", theme.CYAN
         elif self.completed:
             text, color = f"✓ Пройден  ·  {self.best_moves} ходов", theme.GREEN
+        elif self.current:
+            text, color = "Текущий уровень · не пройден", theme.CYAN
         else:
             text, color = "Не пройден", theme.MUTED
         p.setPen(QColor(color))

@@ -49,7 +49,7 @@ from .engine import (
     H,
     GameState,
 )
-from .maps import LEVEL_COUNT, Level
+from .maps import LEVEL_COUNT, Level, show_all_levels
 from .overlay import Overlay
 from .storage import SaveData
 
@@ -644,9 +644,13 @@ class GamePage(QWidget):
             f"background: rgba(62,230,255,0.10); "
             f"border: 1px solid rgba(62,230,255,0.35); "
             f"border-radius: 11px; "
-            f"padding: 5px 12px; "
+            f"padding: 0px 12px; "
             f"font-size: 11px; font-weight: 700; letter-spacing: 0.5px;"
         )
+        self.lbl_save.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.lbl_save.setFixedHeight(36)
         self.lbl_save.setVisible(False)
         header.addWidget(self.lbl_save)
 
@@ -674,6 +678,9 @@ class GamePage(QWidget):
         self.btn_help.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_help.clicked.connect(self._show_pause)
         header.addWidget(self.btn_help)
+        for btn in (self.btn_back, self.btn_editor, self.btn_sound,
+                    self.btn_settings, self.btn_help):
+            btn.setFixedHeight(36)
         root.addLayout(header)
 
         content = QHBoxLayout()
@@ -859,7 +866,7 @@ class GamePage(QWidget):
             return
         hard = bool(hard and not self.custom
                     and self.hard_levels.get(level_number) is not None
-                    and self.save.all_base_completed)
+                    and (self.save.all_base_completed or show_all_levels()))
         self.hard = hard
         self.level = (self.hard_levels[level_number] if hard
                       else self.levels[level_number - 1])

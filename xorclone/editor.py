@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -362,6 +363,97 @@ class ObjectSettingsDialog(QDialog):
         tid = int(self.spin_teleport_id.value()) if self.spin_teleport_id is not None else 0
         only = bool(self.chk_entry_only.isChecked()) if self.chk_entry_only is not None else False
         return tid, only
+
+
+class EditorHelpDialog(QDialog):
+    """Separate scrollable help window opened by the [?] button in editor."""
+
+    def __init__(self, visible_new_objects: bool, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Справка по редактору")
+        self.resize(640, 580)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {theme.BG}; color: {theme.TEXT}; }}"
+            f"QLabel {{ color: {theme.TEXT}; }}"
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(12)
+        title = QLabel("Справка по редактору карт")
+        title.setStyleSheet(
+            f"color: {theme.TEXT}; font-size: 20px; font-weight: 800;"
+        )
+        lay.addWidget(title)
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(False)
+        browser.setStyleSheet(
+            f"QTextBrowser {{ background-color: rgba(11, 19, 39, 235); "
+            f"border: 1px solid {theme.BORDER}; border-radius: 12px; "
+            f"padding: 12px; color: {theme.TEXT}; font-size: 13px; }}"
+        )
+        browser.setHtml(self._html(visible_new_objects))
+        lay.addWidget(browser, 1)
+        btn = QPushButton("Понятно")
+        btn.setProperty("kind", "primary")
+        btn.setFixedHeight(36)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(btn)
+        lay.addLayout(row)
+
+    @staticmethod
+    def _html(visible_new_objects: bool) -> str:
+        extra_settings = (" и счётчик Сюрприза" if visible_new_objects else "")
+        gravity = (
+            "рыба и Бомба — снизу, курица и Динамит — слева"
+            + (", ёж и Реактив — справа, стриж и Баллон — сверху"
+               if visible_new_objects else "")
+            + "."
+        )
+        parts = [
+            "<h3 style='color:#eaf0ff'>Карта и кисти</h3><ul>"
+            "<li><b>ЛКМ</b> — рисовать выбранной кистью, <b>ПКМ</b> — стирать в пол.</li>"
+            "<li>Внешняя рамка 32×32 заблокирована; клетки рамки не меняются.</li>"
+            "<li><b>Перетащите объект мышью</b>, чтобы перенести его на свободную "
+            "клетку; при переносе на занятую клетку объекты меняются местами вместе "
+            "с настройками и густым туманом. Отпускание на рамке отменяет перенос.</li>"
+            "<li><b>Shift+ЛКМ</b> или режим «Выделить» — выделить область. "
+            "<b>Ctrl+C / Ctrl+X / Ctrl+V</b> — копировать / вырезать / вставить "
+            "вместе со всеми настройками и туманом; <b>Delete</b> — очистить "
+            "выделение; <b>Esc</b> — снять выделение.</li>"
+            f"<li><b>Двойной клик</b> по объекту — настроить его сообщение{extra_settings}.</li>"
+            "<li><b>Ctrl+Z / Ctrl+Y</b> — отменить / повторить изменение.</li>"
+            "</ul>",
+            "<h3 style='color:#eaf0ff'>Проверка карты и опора</h3><ul>"
+            "<li>Инспектор справа показывает ошибки карты; кнопка «Играть» доступна "
+            "только для корректной карты.</li>"
+            f"<li>Законы опоры: {gravity}</li>"
+            "<li>В списке «Добавить из встроенных» и при экспорте встроенных карт "
+            "доступны только полностью пройденные уровни.</li>"
+            "</ul>",
+            "<h3 style='color:#eaf0ff'>Файлы</h3><ul>"
+            "<li><b>Открыть… / Сохранить…</b> — загрузить и сохранить набор карт "
+            "в JSON, Python-модуле или текстовом файле.</li>"
+            "<li><b>Экспорт…</b> — выгрузить текущий набор или пройденные встроенные "
+            "карты в JSON/Python.</li>"
+            "</ul>",
+        ]
+        if visible_new_objects:
+            parts.append(
+                "<h3 style='color:#eaf0ff'>Густой туман</h3>"
+                "<p>Кисть «Густой туман» кладёт полупрозрачный слой поверх любой "
+                "клетки и объекта, не меняя саму карту. Галочка «Скрыть туман» "
+                "временно убирает оверлей с поля, чтобы удобнее редактировать "
+                "объекты; сами клетки тумана сохраняются. При выборе кисти тумана "
+                "галочка снимается автоматически.</p>"
+            )
+        return (
+            "<html><body style='color:#eaf0ff; font-family:Segoe UI,Arial;'>"
+            + "".join(parts)
+            + "</body></html>"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1340,11 +1432,7 @@ class EditorBoard(QWidget):
 # ---------------------------------------------------------------------------
 # Editor page
 # ---------------------------------------------------------------------------
-DEFAULT_EDITOR_HINT = (
-    "32×32 · рамка заблокирована · ЛКМ — рисовать, ПКМ — стирать · "
-    "Shift+ЛКМ — выделить · Ctrl+C/X/V — буфер · двойной клик по объекту — "
-    "настройки · перетаскивание объекта — перенести (на занятую клетку — поменять местами)"
-)
+DEFAULT_EDITOR_HINT = "32×32 · рамка заблокирована"
 
 
 class EditorPage(QWidget):
@@ -1371,6 +1459,7 @@ class EditorPage(QWidget):
         self._title_edit_open = False
         self._max_history = 120
         self._settings_dialog: ObjectSettingsDialog | None = None
+        self._help_dialog: EditorHelpDialog | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.setStyleSheet(CARD_STYLE)
@@ -1388,6 +1477,7 @@ class EditorPage(QWidget):
         header.setSpacing(10)
         self.btn_back = QPushButton("‹  В меню")
         self.btn_back.setProperty("kind", "back")
+        self.btn_back.setFixedHeight(36)
         self.btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_back.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_back.clicked.connect(self._on_back)
@@ -1433,13 +1523,18 @@ class EditorPage(QWidget):
         self.act_export_set.triggered.connect(self._on_export_set)
         self.act_export_builtin.triggered.connect(self._on_export_builtin)
         self.btn_export.setMenu(export_menu)
-        for btn in (self.btn_open, self.btn_save, self.btn_export):
+        self.btn_help = QPushButton("?")
+        self.btn_help.setProperty("kind", "ghost")
+        self.btn_help.setFixedWidth(42)
+        self.btn_help.setToolTip("Справка по редактору карт")
+        for btn in (self.btn_open, self.btn_save, self.btn_export, self.btn_help):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setFixedHeight(36)
             header.addWidget(btn)
         self.btn_open.clicked.connect(self._on_open)
         self.btn_save.clicked.connect(self._on_save)
+        self.btn_help.clicked.connect(self._on_editor_help)
         root.addLayout(header)
 
         # --------------------------------------------------------------- body
@@ -1456,10 +1551,9 @@ class EditorPage(QWidget):
         self.lbl_tile = _label(f"Кисть: {TILE_NAMES['m']}", theme.CYAN, 12, 700)
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
-        self.lbl_tip = _label("", theme.DIM, 11, 500)
-        self.lbl_tip.setWordWrap(True)
-        left.addWidget(self.lbl_tip)
 
+        left.addSpacing(4)
+        left.addWidget(_caps("ОТОБРАЖЕНИЕ"))
         self.chk_hide_fog = QCheckBox("Скрыть туман")
         self.chk_hide_fog.setToolTip(
             "Скрыть полупрозрачный слой густого тумана на поле редактора, "
@@ -1467,8 +1561,16 @@ class EditorPage(QWidget):
             "сохраняются."
         )
         self.chk_hide_fog.setStyleSheet(
-            f"color: {theme.TEXT}; font-size: 12px; font-weight: 600; "
-            "spacing: 8px; background: transparent;"
+            f"QCheckBox {{ color: {theme.CYAN}; font-size: 12px; font-weight: 700; "
+            "spacing: 8px; background-color: rgba(62, 230, 255, 0.10); "
+            "border: 1px solid rgba(62, 230, 255, 0.38); border-radius: 9px; "
+            "padding: 7px 10px; }"
+            f"QCheckBox:hover {{ background-color: rgba(62, 230, 255, 0.18); "
+            f"border-color: {theme.CYAN}; }}"
+            f"QCheckBox:checked {{ color: {theme.TEXT}; "
+            "background-color: rgba(255, 209, 102, 0.16); "
+            "border-color: rgba(255, 209, 102, 0.70); }}"
+            "QCheckBox::indicator { width: 16px; height: 16px; }"
         )
         self.chk_hide_fog.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_hide_fog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1883,6 +1985,7 @@ class EditorPage(QWidget):
             return
         self.levels[self.current] = Level(lv.number, lv.title, lv.rows, settings)
         self._mark_dirty()
+        self._update_fog_checkbox_visibility()
 
     @staticmethod
     def _swap_cell_settings(settings: LevelSettings,
@@ -2296,6 +2399,31 @@ class EditorPage(QWidget):
         if self.paste_clipboard():
             self.audio.play("menu_click")
 
+    def _on_editor_help(self) -> None:
+        self.audio.play("menu_click")
+        self.open_editor_help()
+
+    def _clear_help_dialog(self, dlg) -> None:
+        if self._help_dialog is dlg:
+            self._help_dialog = None
+        self.setFocus()
+
+    def open_editor_help(self) -> EditorHelpDialog:
+        if self._help_dialog is not None:
+            try:
+                self._help_dialog.close()
+                self._help_dialog.deleteLater()
+            except RuntimeError:
+                pass
+            self._help_dialog = None
+        dlg = EditorHelpDialog(new_objects_visible(self.save), self)
+        dlg.finished.connect(lambda _r, d=dlg: self._clear_help_dialog(d))
+        self._help_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
+
     def showEvent(self, event):
         self.refresh_visibility()
         super().showEvent(event)
@@ -2408,41 +2536,41 @@ class EditorPage(QWidget):
         tile = self.palette.tile
         self.board.set_tile(tile)
         self.lbl_tile.setText(f"Кисть: {PALETTE_NAMES.get(tile, tile)}")
-        if hasattr(self, "chk_hide_fog"):
-            self.chk_hide_fog.setVisible(visible)
-            if not visible and self.chk_hide_fog.isChecked():
-                self.chk_hide_fog.setChecked(False)
+        self._update_fog_checkbox_visibility()
         self._refresh_builtin_combo()
         if visible:
-            self.lbl_tip.setText(
-                "ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
-                "Потяните объект мышью, чтобы перенести его; на занятую "
-                "клетку — объекты поменяются местами.\n"
-                "Опора: рыба и Бомба — снизу,\n"
-                "курица и Динамит — слева, ёж и Реактив — справа,\n"
-                "стриж и Баллон — сверху."
-            )
             self.board.setToolTip(
                 "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
                 "перенести его (на занятую клетку — поменять местами). "
                 "Двойной клик по объекту — настроить сообщение или счётчик Сюрприза."
             )
         else:
-            self.lbl_tip.setText(
-                "ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
-                "Потяните объект мышью, чтобы перенести его; на занятую "
-                "клетку — объекты поменяются местами.\n"
-                "Опора: рыба и Бомба — снизу,\n"
-                "курица и Динамит — слева."
-            )
             self.board.setToolTip(
                 "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
                 "перенести его (на занятую клетку — поменять местами). "
                 "Двойной клик по объекту — настроить его сообщение."
             )
 
+    def _update_fog_checkbox_visibility(self) -> None:
+        """Hide «Скрыть туман» with locked new objects, unless this map has fog."""
+        if not hasattr(self, "chk_hide_fog"):
+            return
+        allowed = new_objects_visible(self.save)
+        has_fog = bool(self.board.dense_fog()) if hasattr(self, "board") else False
+        if (not has_fog and self.levels
+                and 0 <= self.current < len(self.levels)):
+            has_fog = bool(self.levels[self.current].settings.dense_fog)
+        show = bool(allowed or has_fog)
+        self.chk_hide_fog.setVisible(show)
+        if not show and self.chk_hide_fog.isChecked():
+            self.chk_hide_fog.blockSignals(True)
+            self.chk_hide_fog.setChecked(False)
+            self.chk_hide_fog.blockSignals(False)
+            self.board.set_fog_hidden(False)
+
     def _refresh_validation(self) -> None:
         lv = self._draft_from_ui()
+        self._update_fog_checkbox_visibility()
         problems = gravity_support_problems(lv.rows)
         self.board.set_issue_cells([(x, y) for x, y, _msg in problems])
         v: Validation = validate_level(lv, check_gravity=True)

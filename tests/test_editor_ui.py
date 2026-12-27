@@ -849,7 +849,20 @@ class TestEditorPage(QtCase):
         from xorclone.editor import PALETTE_ORDER
         from xorclone.levelkit import DENSE_FOG_CHAR, NEW_OBJECT_CHARS
 
-        editor = self.make_editor(unlocked=False)
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True):
+            editor = self.make_editor(unlocked=False)
+            self._check_hidden_editor_objects(editor, PALETTE_ORDER,
+                                              NEW_OBJECT_CHARS,
+                                              DENSE_FOG_CHAR)
+
+        # Development flag shows new objects immediately even without progress.
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
+            editor_dev = self.make_editor(unlocked=False)
+        self.assertEqual(editor_dev.palette.order(), tuple(PALETTE_ORDER))
+
+    def _check_hidden_editor_objects(self, editor, PALETTE_ORDER,
+                                     NEW_OBJECT_CHARS, DENSE_FOG_CHAR):
+        from PySide6.QtWidgets import QTextBrowser
         hidden = ("X", DENSE_FOG_CHAR, "*", "r", "L", ">", "!")
         order = editor.palette.order()
         for ch in hidden:
@@ -864,7 +877,22 @@ class TestEditorPage(QtCase):
         self.assertEqual(editor.board._tile, "m")
         self.assertFalse(editor.chk_hide_fog.isVisible())
         self.assertNotIn("Сюрприз", editor.board.toolTip())
-        self.assertNotIn("стриж", editor.lbl_tip.text().lower())
+        self.assertFalse(hasattr(editor, "lbl_tip"))
+        # All editor info lives in the separate [?] help dialog.
+        editor.btn_help.click()
+        _pump(40)
+        from PySide6.QtWidgets import QTextBrowser
+        dlg = editor._help_dialog
+        self.assertIsNotNone(dlg)
+        self.assertTrue(dlg.isVisible())
+        browser = dlg.findChild(QTextBrowser)
+        help_text = browser.toPlainText().lower()
+        self.assertIn("перетащите объект", help_text)
+        self.assertNotIn("сюрприз", help_text)
+        self.assertNotIn("густой туман", help_text)
+        self.assertNotIn("стриж", help_text)
+        dlg.accept()
+        _pump(30)
 
         # Completing all 15 base levels reveals the full palette at once.
         editor.save.completed = {
@@ -876,14 +904,49 @@ class TestEditorPage(QtCase):
         self.assertTrue(editor.chk_hide_fog.isVisible())
         for ch in hidden:
             self.assertIn(ch, editor.palette.order())
+        editor.btn_help.click()
+        _pump(40)
+        dlg = editor._help_dialog
+        help_text = dlg.findChild(QTextBrowser).toPlainText().lower()
+        self.assertIn("густой туман", help_text)
+        self.assertIn("стриж", help_text)
+        self.assertIn("сюрприз", help_text)
+        dlg.accept()
+        _pump(30)
+        # Header controls share one height.
+        for btn in (editor.btn_back, editor.btn_open, editor.btn_save,
+                    editor.btn_export, editor.btn_help):
+            self.assertEqual(btn.minimumHeight(), 36)
+            self.assertEqual(btn.maximumHeight(), 36)
 
-        # Development flag shows new objects immediately even without progress.
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
-            editor_dev = self.make_editor(unlocked=False)
-        self.assertEqual(editor_dev.palette.order(), tuple(PALETTE_ORDER))
-        with mock.patch.object(config, "hide_new_objects", False):
-            editor_dev2 = self.make_editor(unlocked=False)
-        self.assertEqual(editor_dev2.palette.order(), tuple(PALETTE_ORDER))
+    def test_hide_fog_checkbox_forced_by_loaded_fog_map(self):
+        from xorclone import config
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True):
+            editor = self.make_editor(unlocked=False)
+            rows = template_level("Fog map").rows
+            editor.set_pack([
+                Level(1, "No fog", rows),
+                Level(2, "With fog", rows,
+                      LevelSettings(dense_fog=((13, 15), (14, 15)))),
+            ], 0)
+            _pump(30)
+            self.assertFalse(editor.chk_hide_fog.isVisible())
+            self.assertNotIn("~", editor.palette.order())
+            # Switching to a map that actually contains dense fog shows the
+            # checkbox even though new objects are locked.
+            editor.list_maps.setCurrentRow(1)
+            _pump(30)
+            self.assertTrue(editor.chk_hide_fog.isVisible())
+            self.assertFalse(editor.chk_hide_fog.isChecked())
+            editor.chk_hide_fog.click()
+            _pump(30)
+            self.assertTrue(editor.board.fog_hidden())
+            # Switching back to a map without fog hides it again.
+            editor.list_maps.setCurrentRow(0)
+            _pump(30)
+            self.assertFalse(editor.chk_hide_fog.isVisible())
+            self.assertFalse(editor.chk_hide_fog.isChecked())
+            self.assertFalse(editor.board.fog_hidden())
 
     def test_hide_fog_checkbox_only_hides_editor_overlay(self):
         from xorclone.levelkit import DENSE_FOG_CHAR
