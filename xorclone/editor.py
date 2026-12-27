@@ -476,6 +476,7 @@ class EditorBoard(QWidget):
     edit_finished = Signal()
     cell_double_clicked = Signal(int, int, str)
     dense_fog_changed = Signal(int, int, bool)
+    cells_swapped = Signal(int, int, int, int)
 
     PAD = 8.0
 
@@ -495,6 +496,11 @@ class EditorBoard(QWidget):
         self._hover: tuple[int, int] | None = None
         self._painting = False
         self._paint_char = "."
+        # Drag-and-drop of an existing object (grab with LMB, drop on a cell).
+        self._drag_source: tuple[int, int] | None = None
+        self._drag_char: str | None = None
+        self._drag_hover: tuple[int, int] | None = None
+        self._drag_active = False
         self._selection: tuple[int, int, int, int] | None = None
         self._selection_mode = False
         self._selecting = False
@@ -539,10 +545,21 @@ class EditorBoard(QWidget):
     def _on_pending_timeout(self) -> None:
         if self._pending is None:
             return
+        if self._drag_source is not None and self._mouse_down:
+            # The button is still held on an object: wait for a possible drag
+            # (or flush the click overwrite on release).
+            return
         self._flush_pending(as_stroke=self._mouse_down)
+
+    def _cancel_drag(self) -> None:
+        self._drag_source = None
+        self._drag_char = None
+        self._drag_hover = None
+        self._drag_active = False
 
     def set_rows(self, rows) -> None:
         self._cancel_pending()
+        self._cancel_drag()
         self._mouse_down = False
         self._fog_paint_value = None
         self._dense_fog = set()
@@ -600,6 +617,7 @@ class EditorBoard(QWidget):
         self._read_only = bool(on)
         if self._read_only:
             self._cancel_pending()
+            self._cancel_drag()
             self._mouse_down = False
             self._fog_paint_value = None
         self._painting = False
@@ -658,6 +676,50 @@ class EditorBoard(QWidget):
             return None
         x0, y0, x1, y1 = self._selection
         return tuple("".join(self._rows[y][x0:x1 + 1]) for y in range(y0, y1 + 1))
+
+    def swap_cells(self, sx: int, sy: int, tx: int, ty: int) -> bool:
+        """Move/swap two interior cells (tile + dense-fog overlay) as one edit.
+
+        Dropping a dragged object on an empty cell moves it; dropping it on
+        another object swaps the two cells so nothing is lost.
+        """
+        if self._read_only:
+            return False
+        coords = (sx, sy, tx, ty)
+        if any(not isinstance(v, int) for v in coords):
+            return False
+        sx, sy, tx, ty = coords
+        if not (0 <= sx < W and 0 <= sy < H and 0 <= tx < W and 0 <= ty < H):
+            return False
+        if is_border_cell(sx, sy) or is_border_cell(tx, ty):
+            return False
+        if (sx, sy) == (tx, ty):
+            return False
+        src = (sx, sy)
+        dst = (tx, ty)
+        grouped = not self._stroke_edit
+        if grouped:
+            self.edit_started.emit()
+        self._rows[sy][sx], self._rows[ty][tx] = (
+            self._rows[ty][tx], self._rows[sy][sx]
+        )
+        src_fog = src in self._dense_fog
+        dst_fog = dst in self._dense_fog
+        if src_fog != dst_fog:
+            if src_fog:
+                self._dense_fog.discard(src)
+                self._dense_fog.add(dst)
+            else:
+                self._dense_fog.discard(dst)
+                self._dense_fog.add(src)
+        self._patch_cell(sx, sy, self._rows[sy][sx])
+        self._patch_cell(tx, ty, self._rows[ty][tx])
+        self.cells_swapped.emit(sx, sy, tx, ty)
+        self.content_changed.emit()
+        self.update()
+        if grouped:
+            self.edit_finished.emit()
+        return True
 
     def apply_block(self, block, x0: int, y0: int) -> tuple[int, int, int, int] | None:
         """Paste ``block`` with its top-left at ``(x0, y0)``, clipped to interior.
@@ -759,6 +821,8 @@ class EditorBoard(QWidget):
     def _update_cursor(self) -> None:
         if self._read_only:
             self.setCursor(Qt.CursorShape.ArrowCursor)
+        elif self._drag_active:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
         elif self._selection_mode:
             self.setCursor(Qt.CursorShape.CrossCursor)
         elif self._hover is not None and is_border_cell(*self._hover):
@@ -1018,6 +1082,28 @@ class EditorBoard(QWidget):
                 p.drawLine(QPointF(cx, cy), QPointF(cx + dx * tick, cy))
                 p.drawLine(QPointF(cx, cy), QPointF(cx, cy + dy * tick))
 
+        if self._drag_active and self._drag_source is not None:
+            dsx, dsy = self._drag_source
+            src_rect = QRectF(rect.x() + dsx * cs, rect.y() + dsy * cs, cs, cs)
+            p.setPen(QPen(QColor(255, 196, 86, 230), 2.0, Qt.PenStyle.DashLine))
+            p.setBrush(QColor(255, 196, 86, 26))
+            p.drawRect(src_rect)
+            if self._drag_hover is not None and self._drag_char:
+                hx, hy = self._drag_hover
+                if not is_border_cell(hx, hy):
+                    dst_rect = QRectF(rect.x() + hx * cs, rect.y() + hy * cs,
+                                      cs, cs)
+                    p.setPen(QPen(QColor(125, 243, 255, 235), 2.0))
+                    p.setBrush(QColor(62, 230, 255, 28))
+                    p.drawRect(dst_rect)
+                    if (hx, hy) != (dsx, dsy):
+                        p.save()
+                        p.setOpacity(0.72)
+                        tiles.draw_tile(p, dst_rect.x(), dst_rect.y(), cs,
+                                        self._drag_char, t=0.0,
+                                        wall_vis=True, exit_open=True)
+                        p.restore()
+
         if (self._hover is not None and not self._read_only
                 and not is_border_cell(*self._hover)):
             gx, gy = self._hover
@@ -1037,6 +1123,7 @@ class EditorBoard(QWidget):
         if self._pending is not None:
             self._flush_pending(as_stroke=False)
             self._stroke_edit = False
+        self._cancel_drag()
         cell = self.cell_at(QPointF(event.position()))
         if cell is None:
             super().mousePressEvent(event)
@@ -1063,12 +1150,20 @@ class EditorBoard(QWidget):
                 self._apply_dense_fog_raw(x, y, True)
             else:
                 old = self._rows[y][x]
-                if (not is_border_cell(x, y) and old != "."
-                        and old != self._tile):
-                    # Defer the overwrite: a double click must reach the
-                    # original object untouched and open its settings.
-                    self._pending = (x, y, self._tile)
-                    self._pending_timer.start(max(40, QApplication.doubleClickInterval()))
+                if not is_border_cell(x, y) and old != ".":
+                    # Existing object: it can be dragged to another cell.
+                    # A single click with a different brush still overwrites
+                    # it after the double-click delay (so dblclick opens its
+                    # settings and the object remains untouched).
+                    self._drag_source = (x, y)
+                    self._drag_char = old
+                    self._drag_hover = (x, y)
+                    self._drag_active = False
+                    if old != self._tile:
+                        self._pending = (x, y, self._tile)
+                        self._pending_timer.start(
+                            max(40, QApplication.doubleClickInterval())
+                        )
                 else:
                     self._stroke_edit = True
                     self.edit_started.emit()
@@ -1094,6 +1189,31 @@ class EditorBoard(QWidget):
     def mouseMoveEvent(self, event):
         pos = QPointF(event.position())
         cell = self.cell_at(pos)
+        if (self._drag_source is not None
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            if cell is not None and cell != self._drag_source:
+                if not self._drag_active:
+                    self._cancel_pending()
+                    self._drag_active = True
+                    self._painting = False
+                    self._fog_paint_value = None
+                self._drag_hover = cell
+                self._hover = cell
+                self._update_cursor()
+                self.update()
+                super().mouseMoveEvent(event)
+                return
+            if not self._drag_active:
+                self._hover = cell
+                self.update()
+                super().mouseMoveEvent(event)
+                return
+            self._drag_hover = cell
+            self._hover = cell
+            self._update_cursor()
+            self.update()
+            super().mouseMoveEvent(event)
+            return
         if (self._pending is not None
                 and event.buttons() & Qt.MouseButton.LeftButton):
             if cell == (self._pending[0], self._pending[1]):
@@ -1119,14 +1239,34 @@ class EditorBoard(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        drag_active = self._drag_active
+        drag_source = self._drag_source
         self._mouse_down = False
         self._painting = False
         self._fog_paint_value = None
         self._selecting = False
         self._sel_anchor = None
+        self._cancel_drag()
+        if drag_active and drag_source is not None:
+            target = self.cell_at(QPointF(event.position()))
+            if (target is not None and target != drag_source
+                    and not is_border_cell(*target)
+                    and not is_border_cell(*drag_source)):
+                self.swap_cells(drag_source[0], drag_source[1],
+                                target[0], target[1])
+            self._cancel_pending()
+            self._stroke_edit = False
+            self._update_cursor()
+            self.update()
+            super().mouseReleaseEvent(event)
+            return
+        if self._pending is not None and not self._pending_timer.isActive():
+            self._flush_pending(as_stroke=False)
         if self._stroke_edit:
             self._stroke_edit = False
             self.edit_finished.emit()
+        self._update_cursor()
+        self.update()
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
@@ -1135,6 +1275,7 @@ class EditorBoard(QWidget):
         if self._tile == DENSE_FOG_CHAR:
             event.accept()
             return
+        self._cancel_drag()
         cell = self.cell_at(QPointF(event.position()))
         if cell is None or event.button() != Qt.MouseButton.LeftButton:
             super().mouseDoubleClickEvent(event)
@@ -1164,6 +1305,10 @@ class EditorBoard(QWidget):
         self._hover = None
         self._painting = False
         self._fog_paint_value = None
+        if self._drag_active:
+            self._drag_hover = None
+        else:
+            self._cancel_drag()
         if self._stroke_edit and self._pending is None:
             self._stroke_edit = False
             self.edit_finished.emit()
@@ -1177,7 +1322,8 @@ class EditorBoard(QWidget):
 # ---------------------------------------------------------------------------
 DEFAULT_EDITOR_HINT = (
     "32×32 · рамка заблокирована · ЛКМ — рисовать, ПКМ — стирать · "
-    "Shift+ЛКМ — выделить · Ctrl+C/X/V — буфер · двойной клик по объекту — настройки"
+    "Shift+ЛКМ — выделить · Ctrl+C/X/V — буфер · двойной клик по объекту — "
+    "настройки · перетаскивание объекта — перенести (на занятую клетку — поменять местами)"
 )
 
 
@@ -1290,6 +1436,8 @@ class EditorPage(QWidget):
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
         tip = _label("ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
+                     "Потяните объект мышью, чтобы перенести его; на занятую "
+                     "клетку — объекты поменяются местами.\n"
                      "Опора: рыба и Бомба — снизу,\n"
                      "курица и Динамит — слева, ёж и Реактив — справа,\n"
                      "стриж и Баллон — сверху.",
@@ -1395,9 +1543,11 @@ class EditorPage(QWidget):
         self.board.edit_finished.connect(self._on_board_edit_finished)
         self.board.cell_double_clicked.connect(self._on_board_double_click)
         self.board.dense_fog_changed.connect(self._on_dense_fog_changed)
+        self.board.cells_swapped.connect(self._on_cells_swapped)
         self.board.setToolTip(
-            "ЛКМ — рисовать, ПКМ — стереть. Двойной клик по объекту — "
-            "настроить сообщение или счётчик Сюрприза."
+            "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
+            "перенести его (на занятую клетку — поменять местами). "
+            "Двойной клик по объекту — настроить сообщение или счётчик Сюрприза."
         )
         self.btn_copy.clicked.connect(self._on_copy_clicked)
         self.btn_cut.clicked.connect(self._on_cut_clicked)
@@ -1716,6 +1866,57 @@ class EditorPage(QWidget):
         if settings == lv.settings:
             return
         self.levels[self.current] = Level(lv.number, lv.title, lv.rows, settings)
+        self._mark_dirty()
+
+    @staticmethod
+    def _swap_cell_settings(settings: LevelSettings,
+                            a: tuple[int, int],
+                            b: tuple[int, int]) -> LevelSettings:
+        messages = settings.message_map()
+        min_masks = settings.min_masks_map()
+        teleports = {(x, y): (tid, only)
+                     for x, y, tid, only in settings.teleports}
+        fog = settings.dense_fog_set()
+
+        def swap(mapping: dict) -> None:
+            va = mapping.pop(a, None)
+            vb = mapping.pop(b, None)
+            if va is not None:
+                mapping[b] = va
+            if vb is not None:
+                mapping[a] = vb
+
+        swap(messages)
+        swap(min_masks)
+        swap(teleports)
+        a_fog = a in fog
+        b_fog = b in fog
+        if a_fog != b_fog:
+            if a_fog:
+                fog.discard(a)
+                fog.add(b)
+            else:
+                fog.discard(b)
+                fog.add(a)
+        return LevelSettings(
+            messages=tuple((x, y, text)
+                           for (x, y), text in sorted(messages.items())),
+            min_masks=tuple((x, y, count)
+                            for (x, y), count in sorted(min_masks.items())),
+            teleports=tuple((x, y, tid, only)
+                            for (x, y), (tid, only) in sorted(teleports.items())),
+            dense_fog=tuple(sorted(fog)),
+        )
+
+    def _on_cells_swapped(self, sx: int, sy: int, tx: int, ty: int) -> None:
+        if self._syncing or not self.levels:
+            return
+        self._sync_current()
+        lv = self.levels[self.current]
+        settings = self._swap_cell_settings(lv.settings, (sx, sy), (tx, ty))
+        if settings != lv.settings:
+            self.levels[self.current] = Level(lv.number, lv.title, lv.rows,
+                                              settings)
         self._mark_dirty()
 
     def _on_board_content_changed(self) -> None:

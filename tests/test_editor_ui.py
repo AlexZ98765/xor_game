@@ -1346,6 +1346,115 @@ class TestEditorPage(QtCase):
         self.assertEqual(board.rows()[15][15:17], "mx")
         self.assertEqual(editor.clipboard, ("mx", "gw"))
 
+    def test_drag_object_to_empty_cell_moves_tile_settings_and_fog(self):
+        editor = self.make_editor()
+        base = [list(r) for r in template_level("Drag").rows]
+        base[10][10] = "T"
+        rows = tuple("".join(r) for r in base)
+        settings = LevelSettings(
+            messages=((10, 10, "Портал"),),
+            teleports=((10, 10, 2, True),),
+            dense_fog=((10, 10),),
+        )
+        editor.set_pack([Level(1, "Drag", rows, settings)], 0)
+        board = editor.board
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        editor.dirty = False
+
+        def cell_pos(x: int, y: int) -> QPoint:
+            rect = board.board_rect()
+            cs = rect.width() / 32.0
+            return QPoint(int(rect.x() + (x + 0.5) * cs),
+                          int(rect.y() + (y + 0.5) * cs))
+
+        QTest.mousePress(board, Qt.MouseButton.LeftButton,
+                         pos=cell_pos(10, 10))
+        _pump(10)
+        QTest.mouseMove(board, cell_pos(12, 10))
+        _pump(10)
+        # Still dragging: the move is committed only on release, with preview.
+        self.assertTrue(board._drag_active)
+        self.assertEqual(board.rows()[10][10], "T")
+        self.assertEqual(board.rows()[10][12], ".")
+        self.assertFalse(board.grab().isNull())
+        QTest.mouseMove(board, cell_pos(14, 10))
+        _pump(10)
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton,
+                           pos=cell_pos(14, 10))
+        _pump(30)
+        self.assertEqual(board.rows()[10][10], ".")
+        self.assertEqual(board.rows()[10][14], "T")
+        moved = editor.current_level().settings
+        self.assertEqual(moved.messages, ((14, 10, "Портал"),))
+        self.assertEqual(moved.teleports, ((14, 10, 2, True),))
+        self.assertEqual(moved.dense_fog, ((14, 10),))
+        self.assertEqual(board.dense_fog(), ((14, 10),))
+        self.assertTrue(editor.dirty)
+        self.assertEqual(len(editor._undo_stack), 1)
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(board.rows()[10][10], "T")
+        self.assertEqual(board.rows()[10][14], ".")
+        self.assertEqual(editor.current_level().settings, settings)
+        self.assertEqual(board.dense_fog(), ((10, 10),))
+        self.assertTrue(editor.redo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings, moved)
+        self.assertEqual(board.rows()[10][14], "T")
+
+        # Dropping onto another object swaps both cells and their settings.
+        base2 = [list(r) for r in template_level("Swap").rows]
+        base2[10][10] = "X"
+        base2[10][11] = "#"
+        rows2 = tuple("".join(r) for r in base2)
+        swap_settings = LevelSettings(
+            messages=((10, 10, "Секрет"), (11, 10, "Стена")),
+            min_masks=((10, 10, 2),),
+            dense_fog=((10, 10),),
+        )
+        editor.set_pack([Level(1, "Swap", rows2, swap_settings)], 0)
+        board.set_tile("m")
+        QTest.mousePress(board, Qt.MouseButton.LeftButton,
+                         pos=cell_pos(10, 10))
+        _pump(10)
+        QTest.mouseMove(board, cell_pos(11, 10))
+        _pump(10)
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton,
+                           pos=cell_pos(11, 10))
+        _pump(30)
+        self.assertEqual(board.rows()[10][10], "#")
+        self.assertEqual(board.rows()[10][11], "X")
+        swapped = editor.current_level().settings
+        self.assertEqual(swapped.messages,
+                         ((10, 10, "Стена"), (11, 10, "Секрет")))
+        self.assertEqual(swapped.min_masks, ((11, 10, 2),))
+        self.assertEqual(swapped.dense_fog, ((11, 10),))
+        self.assertEqual(board.dense_fog(), ((11, 10),))
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings, swap_settings)
+
+        # Dropping on the locked border cancels the drag without changes.
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor.dirty = False
+        board.set_tile(".")
+        QTest.mousePress(board, Qt.MouseButton.LeftButton,
+                         pos=cell_pos(10, 10))
+        _pump(10)
+        QTest.mouseMove(board, cell_pos(0, 10))
+        _pump(10)
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton,
+                           pos=cell_pos(0, 10))
+        _pump(20)
+        self.assertFalse(board._drag_active)
+        self.assertEqual(board.rows()[10][10], "X")
+        self.assertTrue(all(row[0] in "#!" for row in board.rows()))
+        self.assertEqual(len(editor._undo_stack), 0)
+        self.assertFalse(editor.dirty)
+
     def test_clipboard_copies_object_settings_and_dense_fog(self):
         editor = self.make_editor()
         base = [list(r) for r in template_level("Clip").rows]
