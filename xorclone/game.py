@@ -49,7 +49,7 @@ from .engine import (
     H,
     GameState,
 )
-from .maps import FINAL_WORD, LEVEL_COUNT, Level
+from .maps import LEVEL_COUNT, Level
 from .overlay import Overlay
 from .storage import SaveData
 
@@ -776,9 +776,15 @@ class GamePage(QWidget):
         self._pending_move_timer.setSingleShot(True)
         self._pending_move_timer.timeout.connect(self._finish_pending_move)
 
-        self._quicksave: tuple[Level, bool, GameState, bool, bool,
-                               tuple[bytes, list[bytes]]] | None = None
+        self._quicksave: tuple | None = None
+        self.hard_levels: dict[int, Level] = {}
+        self.hard = False
+        self._unlock_notice = None
+        self._unlock_notice_shown = False
         self._long_slides_pending = 0
+
+    def set_hard_levels(self, levels: dict[int, Level] | None) -> None:
+        self.hard_levels = dict(levels or {})
 
     def set_levels(self, levels: list[Level], custom: bool = False,
                    from_editor: bool = False,
@@ -794,6 +800,7 @@ class GamePage(QWidget):
         self._cancel_pending_move()
         self.levels = list(levels)
         self.custom = bool(custom)
+        self.hard = False
         self.from_editor = bool(from_editor) and bool(custom)
         if editor_return is None:
             self.editor_return = self.from_editor
@@ -833,15 +840,29 @@ class GamePage(QWidget):
         btn.clicked.connect(lambda _checked=False: handler())
         return btn
 
-    def start_level(self, level_number: int) -> None:
+    def start_level(self, level_number: int, hard: bool = False) -> None:
         self._cancel_pending_move()
         self._stop_autorepeat()
         self._held_keys.clear()
         self._long_slides_pending = 0
+        if self._unlock_notice is not None:
+            try:
+                self._unlock_notice.close()
+            except RuntimeError:
+                pass
+            self._unlock_notice = None
+        self._unlock_notice_shown = False
         if not self.levels:
             return
         level_number = max(1, min(len(self.levels), int(level_number)))
-        self.level = self.levels[level_number - 1]
+        if not self.custom and not hard and not self.save.is_unlocked(level_number):
+            return
+        hard = bool(hard and not self.custom
+                    and self.hard_levels.get(level_number) is not None
+                    and self.save.all_base_completed)
+        self.hard = hard
+        self.level = (self.hard_levels[level_number] if hard
+                      else self.levels[level_number - 1])
         self.state = GameState(self.level.rows, settings=self.level.settings)
         self._overlay_token += 1
         self.overlay.hide()
@@ -850,6 +871,10 @@ class GamePage(QWidget):
         self.board.set_state(self.state, reset=True)
         if self.custom:
             self.lbl_title.setText(f"Карта {level_number:02d}  ·  {self.level.title}")
+        elif hard:
+            self.lbl_title.setText(
+                f"Уровень {level_number:02d}  ·  {self.level.title}  ·  ★ усложнённый"
+            )
         else:
             self.lbl_title.setText(f"Уровень {level_number:02d}  ·  {self.level.title}")
         self._sync_header()
@@ -871,11 +896,21 @@ class GamePage(QWidget):
                 f"     ·     Лимит: {GameState.MAX_MOVES} ходов"
             )
             return
-        if lvl.letter != "·" and self.save.is_completed(lvl.number):
-            text = f"Буква уровня: {lvl.letter}"
+        if self.hard:
+            done = self.save.is_hard_completed(lvl.number)
+            best = self.save.best_hard_moves(lvl.number)
+            variant = "★ Усложнённый вариант"
         else:
-            text = "Буква уровня скрыта"
-        self.lbl_sub.setText(f"{text}     ·     Лимит: {GameState.MAX_MOVES} ходов")
+            done = self.save.is_completed(lvl.number)
+            best = self.save.best_moves(lvl.number)
+            variant = ""
+        status = (f"✓ Пройден  ·  лучший результат: {best} ходов"
+                  if done and best is not None else
+                  ("✓ Пройден" if done else "Не пройден"))
+        parts = [part for part in (variant, status) if part]
+        self.lbl_sub.setText(
+            f"{'  ·  '.join(parts)}     ·     Лимит: {GameState.MAX_MOVES} ходов"
+        )
 
     def _tick_time(self) -> float:
         return time.monotonic()
@@ -1195,8 +1230,9 @@ class GamePage(QWidget):
                 or self._pending_move is not None):
             self.audio.play("blocked")
             return
-        self._quicksave = (lvl, self.custom, st.clone(), self.from_editor,
-                            self.editor_return, self.board.fog_snapshot())
+        self._quicksave = (lvl, self.custom, self.hard, st.clone(),
+                            self.from_editor, self.editor_return,
+                            self.board.fog_snapshot())
         self.audio.play("click")
         self._sync_save_badge()
 
@@ -1208,16 +1244,22 @@ class GamePage(QWidget):
         if self._quicksave is None:
             self.audio.play("blocked")
             return
-        (saved_level, saved_custom, saved_state, saved_from_editor,
+        (saved_level, saved_custom, saved_hard, saved_state, saved_from_editor,
          saved_editor_return, saved_fog) = self._quicksave
-        if self.level is not saved_level or self.custom != saved_custom:
+        if (self.level is not saved_level or self.custom != saved_custom
+                or self.hard != bool(saved_hard)):
             if saved_level not in self.levels:
                 self.levels = list(self.levels)
             self.level = saved_level
             self.custom = saved_custom
-            idx = self.levels.index(saved_level) + 1 if saved_level in self.levels else saved_level.number
+            self.hard = bool(saved_hard) and not self.custom
+            idx = self.level.number
             if self.custom:
                 self.lbl_title.setText(f"Карта {idx:02d}  ·  {saved_level.title}")
+            elif self.hard:
+                self.lbl_title.setText(
+                    f"Уровень {idx:02d}  ·  {saved_level.title}  ·  ★ усложнённый"
+                )
             else:
                 self.lbl_title.setText(f"Уровень {idx:02d}  ·  {saved_level.title}")
             self._sync_header()
@@ -1242,7 +1284,10 @@ class GamePage(QWidget):
             return
         moves_used = st.moves_used
         if not self.custom:
-            self.save.record_completion(lvl.number, moves_used)
+            if self.hard:
+                self.save.record_hard_completion(lvl.number, moves_used)
+            else:
+                self.save.record_completion(lvl.number, moves_used)
         self._sync_header()
         self._overlay_token += 1
         token = self._overlay_token
@@ -1266,6 +1311,11 @@ class GamePage(QWidget):
             return None
         if self.custom:
             return self._next_custom_level(self.level.number)
+        if self.hard:
+            for n in sorted(self.hard_levels):
+                if n > self.level.number:
+                    return n
+            return None
         return self.save.next_level(self.level.number)
 
     def _show_win_overlay(self, token: int, state_ref: GameState) -> None:
@@ -1289,37 +1339,36 @@ class GamePage(QWidget):
                 f"Пользовательская карта · прогресс встроенных уровней не меняется.</div>",
             ]
             next_label = "Следующая карта"
+        elif self.hard:
+            title = "Усложнённый уровень пройден!"
+            subtitle = f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}  ·  ★"
+            lines = [
+                f"<div style='color:{theme.TEXT}; font-size:16px; font-weight:700'>"
+                f"Ходов сделано: {moves_used} &nbsp;·&nbsp; Счёт: {moves_used}</div>",
+                f"<div style='margin-top:8px; color:{theme.AMBER}; font-size:13px'>"
+                f"★ Усложнённый вариант пройден — золотая галочка в списке уровней.</div>",
+            ]
+            if (self.hard_levels
+                    and self.save.hard_completed_count >= len(self.hard_levels)):
+                lines.append(
+                    f"<div style='margin-top:10px; color:{theme.GREEN}; font-size:13px'>"
+                    f"Все доступные усложнённые варианты пройдены!</div>"
+                )
+            next_label = "Следующий усложнённый"
         else:
-            best = self.save.best_moves(lvl.number)
             title = "Победа!" if (all_done and lvl.number == LEVEL_COUNT) else "Уровень пройден!"
             subtitle = f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}"
             lines = [
                 f"<div style='color:{theme.TEXT}; font-size:16px; font-weight:700'>"
                 f"Ходов сделано: {moves_used} &nbsp;·&nbsp; Счёт: {moves_used}</div>",
             ]
-            if lvl.letter != "·":
-                lines.append(
-                    f"<div style='margin-top:8px'>Получена буква "
-                    f"<span style='color:{theme.AMBER}; font-size:26px; font-weight:800'>{lvl.letter}</span></div>"
-                )
-            else:
-                lines.append(
-                    f"<div style='margin-top:8px; color:{theme.DIM}'>На этом уровне буква скрыта.</div>"
-                )
-            if all_done:
-                lines.append(
-                    f"<div style='margin-top:14px; color:{theme.MUTED}; font-size:13px'>"
-                    f"Все {LEVEL_COUNT} уровней пройдены. Собранные буквы складываются в слово:</div>"
-                    f"<div style='margin-top:4px; color:{theme.AMBER}; font-size:30px; "
-                    f"font-weight:800; letter-spacing:9px'>{FINAL_WORD}</div>"
-                )
             next_label = "Следующий уровень"
         body = "".join(lines)
 
         buttons: list[tuple] = []
         if next_level is not None:
             buttons.append((f"{next_label}  ·  {next_level:02d}  →", "primary",
-                            lambda n=next_level: self.start_level(n)))
+                            lambda n=next_level: self.start_level(n, hard=self.hard)))
         else:
             buttons.append(("К уровням", "primary", self._go_levels))
         buttons.append(("⟲  Пройти ещё раз", "secondary", self.restart))
@@ -1331,6 +1380,20 @@ class GamePage(QWidget):
         self.overlay.present(title, subtitle, body, buttons, mode="win",
                              accent=theme.GREEN,
                              on_escape=self._escape_from_win)
+        if (not self.custom and not self.hard
+                and all_done and lvl.number == LEVEL_COUNT
+                and not self._unlock_notice_shown):
+            self._unlock_notice_shown = True
+            from . import dialogs
+            self._unlock_notice = dialogs.show_info_async(
+                self,
+                "Открыты новые уровни!",
+                f"Поздравляем! Все {LEVEL_COUNT} уровней пройдены.\n\n"
+                "Открылись новые возможности: в списке уровней у карточек "
+                "появились усложнённые варианты уровней — теперь можно "
+                "выбрать обычный или усложнённый вариант. А в редакторе и "
+                "справке стали доступны новые объекты.",
+            )
 
     def _escape_from_win(self) -> None:
         if self._next_level_number() is None:
@@ -1366,7 +1429,7 @@ class GamePage(QWidget):
         if self.level is None:
             return
         self.audio.play("click")
-        self.start_level(self.level.number)
+        self.start_level(self.level.number, hard=self.hard)
 
     def toggle_walls(self) -> None:
         st = self.state

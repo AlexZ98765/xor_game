@@ -122,57 +122,46 @@ class TestRecordCompletion(SaveDataTestCase):
         s.record_completion(3, 600)
         self.assertEqual(s.start_level(), 5)
 
-    def test_all_completed_falls_back_to_first_unlocked_level(self):
+    def test_all_completed_falls_back_to_first_level(self):
         s = self.make()
         for n in range(1, 16):
             s.record_completion(n, 500 + n)
         self.assertEqual(s.completed_count, 15)
+        self.assertTrue(s.all_base_completed)
         self.assertEqual(s.start_level(), 1)
         self.assertIsNone(s.next_level(15))
 
-    def test_unlock_rules_from_progress(self):
+    def test_sequential_progress_and_hard_completion_tracking(self):
         s = self.make()
+        self.assertFalse(s.all_base_completed)
         self.assertFalse(s.is_unlocked(2))
-        s.record_completion(1, 101)
-        self.assertTrue(s.is_unlocked(1))
-        self.assertTrue(s.is_unlocked(2))
-        self.assertFalse(s.is_unlocked(3))
-        for n in range(2, 10):
-            s.record_completion(n, 100 + n)
-        self.assertTrue(s.is_unlocked(10))
-        self.assertFalse(s.is_unlocked(11))
-        s.record_completion(10, 400)
-        self.assertTrue(s.is_unlocked(11))
-        self.assertEqual(s.next_level(10), 11)
-        self.assertEqual(s.start_level(), 11)
-        self.assertFalse(s.is_unlocked(12))
-        self.assertFalse(s.is_unlocked(13))
-        self.assertFalse(s.is_unlocked(15))
-
-        s.record_completion(11, 500)
-        self.assertTrue(s.is_unlocked(12))
-        self.assertEqual(s.start_level(), 12)
-        self.assertFalse(s.is_unlocked(13))
-        s.record_completion(12, 520)
-        self.assertTrue(s.is_unlocked(13))
-        self.assertEqual(s.next_level(12), 13)
-        self.assertFalse(s.is_unlocked(14))
-        self.assertFalse(s.is_unlocked(15))
-        s.record_completion(13, 540)
-        self.assertTrue(s.is_unlocked(14))
-        s.record_completion(14, 560)
-        self.assertTrue(s.is_unlocked(15))
-        self.assertEqual(s.next_level(14), 15)
-        self.assertEqual(s.start_level(), 15)
-
-    def test_next_level_gated(self):
-        s = self.make()
+        self.assertIsNone(s.next_level(1))
         for n in range(1, 10):
             s.record_completion(n, 100 + n)
+        self.assertEqual(s.start_level(), 10)
+        self.assertTrue(s.is_unlocked(10))
         self.assertIsNone(s.next_level(10))
-        self.assertEqual(s.next_level(1), 2)
-        s.record_completion(10, 400)
-        self.assertEqual(s.next_level(10), 11)
+        self.assertFalse(s.is_unlocked(11))
+        self.assertFalse(s.all_base_completed)
+        for n in range(10, 16):
+            s.record_completion(n, 100 + n)
+            if n < 15:
+                self.assertEqual(s.next_level(n), n + 1)
+        self.assertTrue(s.all_base_completed)
+        self.assertEqual(s.next_level(15), None)
+
+        # Hard variants use a separate completion table and persist.
+        self.assertFalse(s.is_hard_completed(3))
+        self.assertIsNone(s.best_hard_moves(3))
+        self.assertTrue(s.record_hard_completion(3, 777))
+        self.assertFalse(s.record_hard_completion(3, 800))
+        self.assertTrue(s.record_hard_completion(3, 700))
+        self.assertEqual(s.hard_completed_count, 1)
+        self.assertEqual(s.best_hard_moves(3), 700)
+        again = self.make()
+        self.assertEqual(again.best_hard_moves(3), 700)
+        self.assertEqual(again.best_moves(3), 103)
+        self.assertTrue(again.all_base_completed)
 
 
 class TestSettingsAndReset(SaveDataTestCase):
@@ -201,14 +190,17 @@ class TestSettingsAndReset(SaveDataTestCase):
     def test_reset_progress_keeps_settings(self):
         s = self.make()
         s.record_completion(1, 300)
+        s.record_hard_completion(1, 400)
         s.set_sound(False)
         s.set_animations(False)
         s.reset_progress()
         self.assertEqual(s.completed, {})
+        self.assertEqual(s.hard_completed, {})
         self.assertFalse(s.settings["sound"])
         self.assertFalse(s.settings["animations"])
         reloaded = self.make()
         self.assertEqual(reloaded.completed, {})
+        self.assertEqual(reloaded.hard_completed, {})
         self.assertFalse(reloaded.settings["sound"])
         self.assertFalse(reloaded.settings["animations"])
 

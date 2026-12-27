@@ -80,6 +80,9 @@ VALID_CHARS = frozenset(TILE_NAMES)
 WALL_CHARS = frozenset("#!")
 SURPRISE_CHAR = "X"
 DENSE_FOG_CHAR = "~"   # editor-only overlay brush (not a map-row symbol)
+# The 16 original XOR tiles vs. the extended set added by this remake.
+ORIGINAL_TILE_CHARS = frozenset(".#mGtxgwTscbpdAB")
+NEW_OBJECT_CHARS = (frozenset(TILE_NAMES) - ORIGINAL_TILE_CHARS) | {DENSE_FOG_CHAR}
 # Chars of stationary objects that may carry a custom popup message.  Moving
 # objects (fish, chicken, bombs, swift, hedgehog, doll, idol, shields) and
 # empty floor are excluded.

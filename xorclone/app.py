@@ -14,7 +14,7 @@ from .game import GamePage
 from .help import HelpPage
 from .icon import make_app_icon
 from .levelkit import MapFileError, load_map_file, renumber, validate_level
-from .maps import MapImageError, load_levels
+from .maps import MapImageError, hard_levels as load_hard_levels, load_levels
 from .menu import LevelSelectPage, MenuPage
 from .storage import SaveData
 from .theme import apply_theme
@@ -23,7 +23,8 @@ from .theme import apply_theme
 class MainWindow(QMainWindow):
     def __init__(self, levels=None, save: SaveData | None = None,
                  audio: SoundEngine | None = None,
-                 custom_levels=None, custom_index: int = 0):
+                 custom_levels=None, custom_index: int = 0,
+                 hard_levels=None):
         super().__init__()
         self.setWindowTitle("XOR — современный ремейк")
         self.setWindowIcon(make_app_icon())
@@ -31,6 +32,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1180, 840)
 
         self.builtin_levels = list(levels if levels is not None else load_levels())
+        self.hard_levels = (dict(hard_levels) if hard_levels is not None
+                            else load_hard_levels())
         self.levels = self.builtin_levels
         self.custom_mode = False
         self._custom_set: list | None = None
@@ -45,10 +48,13 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.stack)
 
         self.menu = MenuPage(self.save, self.audio)
-        self.levels_page = LevelSelectPage(self.builtin_levels, self.save, self.audio)
+        self.levels_page = LevelSelectPage(
+            self.builtin_levels, self.save, self.audio,
+            hard_levels=self.hard_levels)
         self.game = GamePage(self.builtin_levels, self.save, self.audio)
-        self.help_page = HelpPage(self.audio)
-        self.editor = EditorPage(self.audio)
+        self.game.set_hard_levels(self.hard_levels)
+        self.help_page = HelpPage(self.audio, save=self.save)
+        self.editor = EditorPage(self.audio, save=self.save)
         # The generator screen (generator_ui.GeneratorPage) is intentionally
         # not connected to the main window right now: map generation remains
         # available as lab/CLI code only.
@@ -115,10 +121,12 @@ class MainWindow(QMainWindow):
     def _show_help(self, origin: str) -> None:
         self._help_back = origin
         self.help_page.set_back_text("‹  К игре" if origin == "game" else "‹  В меню")
+        self.help_page.refresh_visibility()
         self.stack.setCurrentWidget(self.help_page)
 
     def _show_editor(self) -> None:
         self.editor.audio.play("click")
+        self.editor.refresh_visibility()
         self.stack.setCurrentWidget(self.editor)
 
     def _open_maps_from_menu(self) -> None:
@@ -171,9 +179,9 @@ class MainWindow(QMainWindow):
                 self.levels_page.set_levels(self.builtin_levels, custom=False)
 
     def _continue_game(self) -> None:
-        self._start_level(self.save.start_level())
+        self._start_level(self.save.start_level(), hard=False)
 
-    def _on_level_chosen(self, number: int) -> None:
+    def _on_level_chosen(self, number: int, hard: bool = False) -> None:
         if self.custom_mode:
             if not self.levels:
                 return
@@ -182,14 +190,18 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.game)
             self.game.setFocus()
         else:
-            self._start_level(number)
+            if not hard and not self.save.is_unlocked(number):
+                return
+            self._start_level(number, hard=hard)
 
-    def _start_level(self, number: int) -> None:
+    def _start_level(self, number: int, hard: bool = False) -> None:
         self._use_builtin_levels()
         if not self.levels:
             return
         number = max(1, min(len(self.levels), int(number)))
-        self.game.start_level(number)
+        if not hard and not self.save.is_unlocked(number):
+            return
+        self.game.start_level(number, hard=hard)
         self.stack.setCurrentWidget(self.game)
         self.game.setFocus()
 

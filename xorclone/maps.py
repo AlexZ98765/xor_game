@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from . import level_data
+from . import config, level_data
 
 TILE = 24
 GRID = 32
@@ -100,17 +100,59 @@ LEVEL_TITLES: list[str] = [
     for i, entry in enumerate(_EMBEDDED_MAPS, start=1)
 ]
 
-# Letters revealed as levels are completed (Spectrum version).
-# Missing letters of the final anagram are shown as dots.
-LEVEL_LETTERS: list[str] = [
-    "L", "·", "U", "F", "·", "T", "·", "I", "·", "E", "C", "·", "E", "·", "D",
-]
-FINAL_WORD = "DECEITFUL"
-
-# Which levels are gated behind another one (level numbers are 1-based).
-UNLOCK_RULES: dict[int, int] = {11: 10, 13: 12, 15: 14}
-
 DEFAULT_IMAGE = Path(__file__).resolve().parent.parent / "XOR.png"
+
+
+def new_objects_visible(save=None) -> bool:
+    """Whether the extended (new) objects may be shown right now.
+
+    ``config.hide_new_objects`` / ``config.HIDE_NEW_OBJECTS`` set to False
+    exposes them immediately for development.  Otherwise they unlock only
+    after all 15 base levels are completed.
+    """
+    if not getattr(config, "HIDE_NEW_OBJECTS", True):
+        return True
+    if not getattr(config, "hide_new_objects", True):
+        return True
+    return bool(save is not None
+                and getattr(save, "all_base_completed", False))
+
+
+def hard_levels() -> dict[int, Level]:
+    """Return hard variants keyed by base level number (1..LEVEL_COUNT).
+
+    Entries are read from :mod:`xorclone.hard_level_data`; ``null`` slots
+    simply mean that the corresponding base level has no hard variant yet.
+    """
+    from . import hard_level_data
+    from .levelkit import levels_from_data
+
+    try:
+        data = json.loads(hard_level_data.HARD_LEVELS_JSON)
+    except Exception as exc:
+        raise ValueError(f"hard_level_data.py: некорректный JSON: {exc}") from exc
+    entries = data.get("maps") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError("hard_level_data.py: нет списка maps")
+    result: dict[int, Level] = {}
+    for number, entry in enumerate(entries[:LEVEL_COUNT], start=1):
+        if not isinstance(entry, dict):
+            continue
+        fallback = (f"{LEVEL_TITLES[number - 1]} — усложнённый"
+                    if number - 1 < len(LEVEL_TITLES)
+                    else f"Уровень {number} — усложнённый")
+        entry = dict(entry)
+        entry.setdefault("title", fallback)
+        try:
+            parsed = levels_from_data({"maps": [entry]},
+                                      default_title=fallback)[0]
+        except Exception as exc:
+            raise ValueError(
+                f"hard_level_data.py: уровень {number}: {exc}"
+            ) from exc
+        result[number] = Level(number=number, title=parsed.title,
+                               rows=parsed.rows, settings=parsed.settings)
+    return result
 
 class MapImageError(RuntimeError):
     """Raised when XOR.png cannot be parsed as the expected sheet."""
@@ -396,17 +438,10 @@ class LevelSettings:
 
 @dataclass(frozen=True)
 class Level:
-    number: int          # 1..15
+    number: int          # 1..LEVEL_COUNT for built-in levels
     title: str
     rows: tuple[str, ...]
     settings: LevelSettings = field(default_factory=LevelSettings)
-
-    @property
-    def letter(self) -> str:
-        # Custom/generated maps use numbers beyond 15 and have no secret letter.
-        if 1 <= self.number <= len(LEVEL_LETTERS):
-            return LEVEL_LETTERS[self.number - 1]
-        return "·"
 
     @property
     def text(self) -> str:
@@ -522,7 +557,7 @@ def next_available_level(completed: Iterable[int]) -> int | None:
     return None
 
 
-def is_unlocked(level_number: int, completed: Iterable[int]) -> bool:
+def is_unlocked(level_number: int, completed: Iterable[int] = ()) -> bool:
     """Completed levels stay open; of the rest only the next one is available."""
     done = set(completed)
     if level_number in done:

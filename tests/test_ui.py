@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _TMP_ROOT = Path(tempfile.mkdtemp(prefix="xorclone-ui-"))
@@ -91,8 +92,9 @@ class UITestCase(unittest.TestCase):
         _pump(30)
         shutil.rmtree(self._case_dir, ignore_errors=True)
 
-    def make_window(self, levels=None) -> MainWindow:
-        win = MainWindow(levels=levels, save=self.save, audio=self.audio)
+    def make_window(self, levels=None, **kwargs) -> MainWindow:
+        win = MainWindow(levels=levels, save=self.save, audio=self.audio,
+                         **kwargs)
         win.move(-4000, -4000)
         win.show()
         _pump(60)
@@ -107,7 +109,7 @@ class TestNavigation(UITestCase):
         self.assertIs(win.stack.currentWidget(), win.menu)
         self.assertEqual(win.menu.btn_play.text(), "▶  Играть")
 
-        # menu -> level select
+        # menu -> level select: only the first level is open initially
         win.menu.btn_levels.click()
         _pump(60)
         self.assertIs(win.stack.currentWidget(), win.levels_page)
@@ -116,21 +118,30 @@ class TestNavigation(UITestCase):
         locked = [c.level.number for c in win.levels_page.cards if c.locked]
         self.assertEqual(locked, list(range(2, 16)))
         self.assertEqual(win.levels_page.cards[0].level.title, "Dots and Waves")
+        # No advance hints/cells about future hard variants before unlock.
+        self.assertFalse(any(c.hard_visible for c in win.levels_page.cards))
+        self.assertNotIn("Усложн", win.levels_page.cards[0].toolTip())
+        self.assertNotIn("Усложн", win.levels_page.cards[5].toolTip())
 
         # choosing a locked level does nothing
         spy = QSignalSpy(win.levels_page.level_chosen)
         win.levels_page._on_card(11)
+        _pump(40)
         self.assertEqual(spy.count(), 0)
         self.assertIs(win.stack.currentWidget(), win.levels_page)
 
-        # only the next level (1) is open
+        # the first level opens immediately
         win.levels_page._on_card(1)
         _pump(80)
+        self.assertEqual(spy.count(), 1)
+        self.assertEqual([(int(v[0]), bool(v[1])) for v in _spy_values(spy)],
+                         [(1, False)])
         self.assertIs(win.stack.currentWidget(), win.game)
         self.assertEqual(win.game.level.number, 1)
         self.assertEqual(win.game.state.status, "playing")
         self.assertIn("Dots and Waves", win.game.lbl_title.text())
-        self.assertIn("Буква уровня скрыта", win.game.lbl_sub.text())
+        self.assertIn("Не пройден", win.game.lbl_sub.text())
+        self.assertNotIn("Букв", win.game.lbl_sub.text())
         self.assertIs(win.game.board.state, win.game.state)
 
         # back to levels and back to menu
@@ -151,7 +162,7 @@ class TestNavigation(UITestCase):
         self.assertIs(win.stack.currentWidget(), win.game)
         self.assertEqual(win.game.level.number, 4)
 
-    def test_level_select_unlocks_and_shows_letters(self):
+    def test_level_select_marks_completed_and_locks_future_levels(self):
         self.save.record_completion(1, 812)
         for n in range(2, 11):
             self.save.record_completion(n, 600 + n)
@@ -161,27 +172,32 @@ class TestNavigation(UITestCase):
         _pump(60)
         cards = {c.level.number: c for c in win.levels_page.cards}
         self.assertEqual(win.levels_page.lbl_progress.text(), "Пройдено 11 / 15")
-        self.assertFalse(cards[11].locked)   # next uncompleted level
-        self.assertFalse(cards[12].locked)   # completed, stays open
-        self.assertTrue(cards[13].locked)
-        self.assertTrue(cards[14].locked)
-        self.assertTrue(cards[15].locked)
         self.assertTrue(cards[1].completed)
         self.assertEqual(cards[1].best_moves, 812)
         self.assertFalse(cards[11].completed)
+        self.assertFalse(cards[11].locked)   # next level ready to play
+        self.assertFalse(cards[12].locked)   # already completed
+        self.assertTrue(cards[13].locked)
+        self.assertTrue(cards[14].locked)
+        self.assertTrue(cards[15].locked)
         self.assertFalse(cards[13].completed)
         self.assertTrue(cards[12].completed)
+        # No secret letters / words remain in the menu strip or header.
+        self.assertNotIn("DECEITFUL", win.menu.lbl_progress.text())
+        self.assertNotIn("секрет", win.menu.lbl_progress.text().lower())
+        self.assertFalse(win.menu.grab().isNull())
+        # No new-variant cells or hints before completing all 15.
+        self.assertFalse(any(c.hard_visible for c in cards.values()))
+        self.assertNotIn("Усложн", cards[13].toolTip())
 
-        # only sequential completion opens the following levels
-        self.save.record_completion(11, 690)
-        self.save.record_completion(13, 700)
-        self.save.record_completion(14, 700)
-        win._show_levels()
-        _pump(60)
-        cards = {c.level.number: c for c in win.levels_page.cards}
-        self.assertFalse(cards[14].locked)
-        self.assertFalse(cards[15].locked)
-        self.assertFalse(cards[13].locked)
+        # A locked card does nothing; the next ready level starts.
+        win.levels_page._on_card(15)
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.levels_page)
+        win.levels_page._on_card(11)
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertEqual(win.game.level.number, 11)
 
     def test_help_roundtrip_from_menu_and_pause(self):
         win = self.make_window(_micro_levels())
@@ -854,16 +870,18 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.moves_used, 2)
         self.assertTrue(self.save.is_completed(1))
         self.assertEqual(self.save.best_moves(1), 2)
-        self.assertIn("Буква уровня: L", g.lbl_sub.text())
+        self.assertIn("✓ Пройден", g.lbl_sub.text())
+        self.assertNotIn("Букв", g.lbl_sub.text())
         self.assertFalse(g.overlay.isVisible())  # the overlay is delayed for the animation
         _pump(850)
         self.assertTrue(g.overlay.isVisible())
         self.assertEqual(g.overlay.mode, "win")
         self.assertIn("Уровень пройден", g.overlay.title.text())
         self.assertIn("Ходов сделано: 2", g.overlay.body.text())
-        self.assertIn(">L<", g.overlay.body.text())
+        self.assertNotIn("DECEITFUL", g.overlay.body.text())
+        self.assertNotIn("Получена буква", g.overlay.body.text())
 
-        # level 2 is now unlocked in the level list
+        # the completed card shows a green check; all levels stay available
         win._show_levels()
         _pump(60)
         cards = {c.level.number: c for c in win.levels_page.cards}
@@ -886,6 +904,41 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.level.number, 2)
         self.assertEqual(g.state.status, "playing")
         self.assertFalse(g.overlay.isVisible())
+
+    def test_completing_all_15_levels_shows_unlock_notice(self):
+        hard = {1: Level(1, "Hard Micro", MICRO_ROWS)}
+        win = self.make_window(_micro_levels(), hard_levels=hard)
+        self.save.completed = {
+            n: {"moves": 100 + n, "score": 100 + n}
+            for n in range(1, 15)
+        }
+        win._start_level(15)
+        _pump(60)
+        g = win.game
+        self.assertFalse(g._unlock_notice_shown)
+        self.assertIsNone(g._unlock_notice)
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertTrue(self.save.all_base_completed)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertIsNotNone(g._unlock_notice)
+        self.assertTrue(g._unlock_notice.isVisible())
+        self.assertIn("Открыты новые уровни", g._unlock_notice.windowTitle())
+        notice_text = g._unlock_notice.text().lower()
+        self.assertIn("усложнённые варианты", notice_text)
+        self.assertIn("новые объекты", notice_text)
+        g._unlock_notice.close()
+        _pump(30)
+
+        # After that, the hard-variant cells appear on the level cards.
+        win._show_levels()
+        _pump(60)
+        cards = {c.level.number: c for c in win.levels_page.cards}
+        self.assertTrue(all(c.hard_visible for c in cards.values()))
+        self.assertTrue(cards[1].hard_exists)
+        self.assertFalse(cards[1].hard_completed)
+        self.assertFalse(cards[2].hard_exists)
 
     def test_win_overlay_escape_dismiss_and_reopen(self):
         win, g = self._game()
@@ -1222,8 +1275,10 @@ class TestFieldTileVisuals(UITestCase):
         from xorclone.help import HelpPage, LEGEND, LEGEND_NEW, TileSwatch
         from xorclone import tiles
 
+        from xorclone.levelkit import NEW_OBJECT_CHARS
         new_chars = [char for char, *_ in LEGEND_NEW]
         self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzX~"))
+        self.assertEqual(set(new_chars), set(NEW_OBJECT_CHARS))
         self.assertEqual(len(new_chars), len(set(new_chars)))
         old_chars = {char for char, *_ in LEGEND}
         self.assertFalse(old_chars & set(new_chars))
@@ -1243,46 +1298,168 @@ class TestFieldTileVisuals(UITestCase):
                           if img.pixelColor(x, y).alpha() > 40)
                 self.assertGreater(lit, 50, f"{ch} {kwargs}")
 
-        page = HelpPage(self.audio)
-        self.addCleanup(page.deleteLater)
-        page.resize(1000, 800)
-        page.show()
+        # New objects are hidden until all 15 base levels are completed.
+        locked_page = HelpPage(self.audio, save=self.save)
+        self.addCleanup(locked_page.deleteLater)
+        locked_page.resize(1000, 800)
+        locked_page.show()
         _pump(40)
-        labels = [lbl.text() for lbl in page.findChildren(QLabel)]
+        self.assertFalse(locked_page.new_box.isVisible())
+        self.assertFalse(locked_page.rules_extra.isVisible())
+        self.assertEqual(
+            sum(1 for sw in locked_page.findChildren(TileSwatch)
+                if sw.isVisible()), len(LEGEND))
+
+        self.save.completed = {
+            n: {"moves": 1, "score": 1}
+            for n in range(1, LEVEL_COUNT + 1)
+        }
+        locked_page.refresh_visibility()
+        _pump(40)
+        self.assertTrue(locked_page.new_box.isVisible())
+        self.assertTrue(locked_page.rules_extra.isVisible())
+        labels = [lbl.text() for lbl in locked_page.findChildren(QLabel)]
         self.assertIn("Новые объекты", labels)
-        swatches = page.findChildren(TileSwatch)
+        swatches = locked_page.findChildren(TileSwatch)
         self.assertEqual(len(swatches), len(LEGEND) + len(LEGEND_NEW))
-        self.assertFalse(page.grab().isNull())
+        self.assertFalse(locked_page.grab().isNull())
+
+        # Development flag shows new objects even without progress.
+        fresh = SaveData(self._case_dir / "help_fresh.json")
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
+            dev_page = HelpPage(self.audio, save=fresh)
+            self.addCleanup(dev_page.deleteLater)
+            dev_page.resize(1000, 800)
+            dev_page.show()
+            _pump(40)
+            self.assertTrue(dev_page.new_box.isVisible())
+            self.assertTrue(dev_page.rules_extra.isVisible())
 
 
 class TestLevelCard(UITestCase):
-    def test_click_emits_only_when_unlocked(self):
+    def test_click_selects_base_or_hard_variant(self):
         save = SaveData(self._case_dir / "cards.json")
         self.save = save
-        card_open = LevelCard(Level(1, "Dots and Waves", MICRO_ROWS))
-        card_locked = LevelCard(Level(15, "The Decoder", MICRO_ROWS))
-        card_open.refresh(save)
-        card_locked.refresh(save)
-        card_open.resize(240, 190)
-        card_locked.resize(240, 190)
-        self.assertFalse(card_open.locked)
-        self.assertTrue(card_locked.locked)
-        spy_open = QSignalSpy(card_open.clicked)
-        spy_locked = QSignalSpy(card_locked.clicked)
-        QTest.mouseClick(card_open, Qt.MouseButton.LeftButton, pos=card_open.rect().center())
-        QTest.mouseClick(card_locked, Qt.MouseButton.LeftButton, pos=card_locked.rect().center())
-        _pump(30)
-        self.assertEqual([int(v[0]) for v in _spy_values(spy_open)], [1])
-        self.assertEqual(spy_locked.count(), 0)
+        base = Level(1, "Dots and Waves", MICRO_ROWS)
+        hard = Level(1, "Hard Dots", MICRO_ROWS)
+        card = LevelCard(base)
+        card.hard_level = hard
+        card.resize(240, 190)
+        card.refresh(save)
+        self.assertFalse(card.locked)
+        self.assertTrue(card.hard_exists)
+        self.assertFalse(card.hard_unlocked)
+        self.assertFalse(card.hard_visible)
+        self.assertFalse(card.hard_completed)
+        self.assertNotIn("Усложн", card.toolTip())
+        hard_rect, _base_rect = card._badge_rects()
+        self.assertEqual(card._zone_at(hard_rect.center()), "base")
 
-        # sequentially completing the previous levels opens level 15
-        for n in range(1, 15):
-            save.record_completion(n, 640 + n)
-        card_locked.refresh(save)
-        self.assertFalse(card_locked.locked)
-        QTest.mouseClick(card_locked, Qt.MouseButton.LeftButton, pos=card_locked.rect().center())
-        _pump(30)
-        self.assertEqual([int(v[0]) for v in _spy_values(spy_locked)], [15])
+        spy = QSignalSpy(card.clicked)
+        # Before all 15 base levels are done there is no extra hard cell at
+        # all; clicking the card starts the base variant.
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton,
+                         pos=card.rect().center())
+        _pump(20)
+        self.assertEqual([(int(v[0]), bool(v[1]))
+                          for v in _spy_values(spy)], [(1, False)])
+
+        # All base levels completed: the hard cell appears and is selectable.
+        save.completed = {
+            n: {"moves": 1, "score": 1}
+            for n in range(1, LEVEL_COUNT + 1)
+        }
+        card.refresh(save)
+        self.assertTrue(card.hard_visible)
+        self.assertTrue(card.hard_unlocked)
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton,
+                         pos=hard_rect.center().toPoint())
+        _pump(20)
+        self.assertEqual([(int(v[0]), bool(v[1]))
+                          for v in _spy_values(spy)],
+                         [(1, False), (1, True)])
+        save.record_hard_completion(1, 321)
+        card.refresh(save)
+        self.assertTrue(card.hard_completed)
+        self.assertEqual(card.hard_best_moves, 321)
+
+        # A level with no hard variant has a grey disabled slot (only after
+        # unlocking, when the extra cell is shown).
+        plain = LevelCard(Level(15, "The Decoder", MICRO_ROWS))
+        plain.resize(240, 190)
+        plain.refresh(save)
+        self.assertFalse(plain.hard_exists)
+        self.assertTrue(plain.hard_visible)
+        plain_hard, _ = plain._badge_rects()
+        plain_spy = QSignalSpy(plain.clicked)
+        QTest.mouseClick(plain, Qt.MouseButton.LeftButton,
+                         pos=plain_hard.center().toPoint())
+        _pump(20)
+        self.assertEqual(plain_spy.count(), 0)
+        QTest.mouseClick(plain, Qt.MouseButton.LeftButton,
+                         pos=plain.rect().center())
+        _pump(20)
+        self.assertEqual([(int(v[0]), bool(v[1]))
+                          for v in _spy_values(plain_spy)], [(15, False)])
+
+    def test_hard_variant_flow_unlock_play_and_gold_check(self):
+        hard = {1: Level(1, "Hard Micro", MICRO_ROWS)}
+        win = self.make_window(_micro_levels(), hard_levels=hard)
+        win._show_levels()
+        _pump(60)
+        card = win.levels_page.cards[0]
+        self.assertTrue(card.hard_exists)
+        self.assertFalse(card.hard_unlocked)
+        self.assertFalse(card.hard_visible)
+        # There is no hard cell before all 15 base levels are completed.
+        win.levels_page._on_card(1, True)
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.levels_page)
+
+        # All 15 base levels completed -> hard variant cell appears/unlocks.
+        self.save.completed = {
+            n: {"moves": 1, "score": 1}
+            for n in range(1, LEVEL_COUNT + 1)
+        }
+        win.levels_page.refresh()
+        _pump(40)
+        self.assertTrue(card.hard_visible)
+        self.assertTrue(card.hard_unlocked)
+        hard_rect, _base_rect = card._badge_rects()
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton,
+                         pos=hard_rect.center().toPoint())
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        g = win.game
+        self.assertTrue(g.hard)
+        self.assertEqual(g.level.title, "Hard Micro")
+        self.assertIn("Усложнённый", g.lbl_sub.text())
+        self.assertIn("Не пройден", g.lbl_sub.text())
+
+        # Solving the hard variant records only hard progress.
+        before_base = dict(self.save.completed)
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertEqual(g.state.status, "won")
+        self.assertTrue(self.save.is_hard_completed(1))
+        self.assertEqual(self.save.best_hard_moves(1), 2)
+        self.assertEqual(self.save.completed, before_base)
+        self.assertIn("Усложнённый уровень пройден", g.overlay.title.text())
+        self.assertNotIn("DECEITFUL", g.overlay.body.text())
+
+        win._show_levels()
+        _pump(60)
+        card = win.levels_page.cards[0]
+        self.assertTrue(card.hard_completed)
+        self.assertEqual(card.hard_best_moves, 2)
+        # Original variant is still selectable again.
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton,
+                         pos=card.rect().center())
+        _pump(80)
+        self.assertIs(win.stack.currentWidget(), win.game)
+        self.assertFalse(win.game.hard)
+        self.assertEqual(win.game.level.number, 1)
 
 
 if __name__ == "__main__":

@@ -98,8 +98,15 @@ class QtCase(unittest.TestCase):
         self.widgets.append(widget)
         return widget
 
-    def make_editor(self) -> EditorPage:
-        page = EditorPage(self.audio)
+    def make_editor(self, *, unlocked: bool = True) -> EditorPage:
+        save = SaveData(self._case_dir / f"editor_{len(self.widgets)}.json")
+        if unlocked:
+            # Most editor tests exercise the full palette (new objects too).
+            save.completed = {
+                n: {"moves": 1, "score": 1}
+                for n in range(1, LEVEL_COUNT + 1)
+            }
+        page = EditorPage(self.audio, save=save)
         page.resize(1280, 880)
         page.show()
         _pump(60)
@@ -837,6 +844,47 @@ class TestEditorPage(QtCase):
         _pump(30)
         self.assertEqual(editor.board.dense_fog(), ())
 
+    def test_new_objects_hidden_in_editor_until_all_base_completed(self):
+        from xorclone import config
+        from xorclone.editor import PALETTE_ORDER
+        from xorclone.levelkit import DENSE_FOG_CHAR, NEW_OBJECT_CHARS
+
+        editor = self.make_editor(unlocked=False)
+        hidden = ("X", DENSE_FOG_CHAR, "*", "r", "L", ">", "!")
+        order = editor.palette.order()
+        for ch in hidden:
+            self.assertNotIn(ch, order)
+            self.assertIn(ch, NEW_OBJECT_CHARS)
+        self.assertTrue(set(order).isdisjoint(NEW_OBJECT_CHARS))
+        self.assertEqual(editor.board._tile, "m")
+        # Hidden brushes cannot be selected or become active.
+        editor.palette.set_tile("X")
+        self.assertEqual(editor.palette.tile, "m")
+        editor._on_tile_changed(DENSE_FOG_CHAR)
+        self.assertEqual(editor.board._tile, "m")
+        self.assertFalse(editor.chk_hide_fog.isVisible())
+        self.assertNotIn("Сюрприз", editor.board.toolTip())
+        self.assertNotIn("стриж", editor.lbl_tip.text().lower())
+
+        # Completing all 15 base levels reveals the full palette at once.
+        editor.save.completed = {
+            n: {"moves": 1, "score": 1}
+            for n in range(1, LEVEL_COUNT + 1)
+        }
+        editor.refresh_visibility()
+        self.assertEqual(editor.palette.order(), tuple(PALETTE_ORDER))
+        self.assertTrue(editor.chk_hide_fog.isVisible())
+        for ch in hidden:
+            self.assertIn(ch, editor.palette.order())
+
+        # Development flag shows new objects immediately even without progress.
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
+            editor_dev = self.make_editor(unlocked=False)
+        self.assertEqual(editor_dev.palette.order(), tuple(PALETTE_ORDER))
+        with mock.patch.object(config, "hide_new_objects", False):
+            editor_dev2 = self.make_editor(unlocked=False)
+        self.assertEqual(editor_dev2.palette.order(), tuple(PALETTE_ORDER))
+
     def test_hide_fog_checkbox_only_hides_editor_overlay(self):
         from xorclone.levelkit import DENSE_FOG_CHAR
 
@@ -1132,6 +1180,40 @@ class TestEditorPage(QtCase):
         loaded_py = load_map_file(py_path)
         self.assertEqual([lv.rows for lv in loaded_py], [lv.rows for lv in embedded])
         self.assertIn("встроенн", editor.lbl_sub.text().lower())
+
+    def test_completed_builtin_levels_only_combo_and_export(self):
+        editor = self.make_editor(unlocked=False)
+        self.assertFalse(editor.combo_builtin.isEnabled())
+        self.assertFalse(editor.act_export_builtin.isEnabled())
+        self.assertIsNone(editor.load_builtin(1))
+        with self.assertRaises(MapFileError):
+            editor.export_embedded(self._case_dir / "none.json")
+
+        editor.save.completed = {
+            1: {"moves": 10, "score": 10},
+            2: {"moves": 20, "score": 20},
+        }
+        editor.refresh_visibility()
+        self.assertTrue(editor.combo_builtin.isEnabled())
+        self.assertTrue(editor.act_export_builtin.isEnabled())
+        data = [editor.combo_builtin.itemData(i)
+                for i in range(1, editor.combo_builtin.count())]
+        self.assertEqual(data, [1, 2])
+        added = editor.load_builtin(2)
+        self.assertIsNotNone(added)
+        self.assertEqual(added.rows, embedded_levels()[1].rows)
+        # Level 3 is open but not completed yet -> not available for export.
+        self.assertIsNone(editor.load_builtin(3))
+        # Adding level 2 made the working set dirty (with an undo step).
+        self.assertTrue(editor.undo())
+
+        path = self._case_dir / "completed_builtin.json"
+        editor.export_embedded(path)
+        loaded = load_map_file(path)
+        self.assertEqual([lv.number for lv in loaded], [1, 2])
+        self.assertEqual([lv.rows for lv in loaded],
+                         [embedded_levels()[0].rows,
+                          embedded_levels()[1].rows])
 
     def test_play_signal_carries_validated_pack(self):
         editor = self.make_editor()
@@ -2352,8 +2434,9 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertFalse(win.levels_page.custom)
         self.assertEqual(len(win.levels_page.cards), 15)
         self.assertIn("15 карт", win.levels_page.lbl_sub.text())
-        # locked levels cannot be started; only the next level (1) is open
+        # future built-in levels stay locked; only level 1 is ready initially
         win.levels_page._on_card(4)
+        _pump(40)
         self.assertIs(win.stack.currentWidget(), win.levels_page)
         win.levels_page._on_card(1)
         _pump(80)
@@ -2362,7 +2445,7 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertFalse(g.custom)
         self.assertEqual(g.level.number, 1)
         self.assertIn("Уровень 01", g.lbl_title.text())
-        self.assertIn("Буква уровня", g.lbl_sub.text())
+        self.assertIn("Не пройден", g.lbl_sub.text())
 
         # menu Play also switches back to built-in mode
         win.game._go_menu()

@@ -31,9 +31,7 @@ from PySide6.QtWidgets import (
 from . import animations, config, theme
 from .audio import SoundEngine
 from .maps import (
-    FINAL_WORD,
     LEVEL_COUNT,
-    LEVEL_LETTERS,
     Level,
 )
 from .storage import SaveData
@@ -214,9 +212,10 @@ class MenuPage(QWidget):
             self.btn_play.setText("▶  Продолжить игру")
         else:
             self.btn_play.setText("▶  Играть")
-        self.lbl_progress.setText(
-            f"Пройдено {done} из {LEVEL_COUNT} уровней  ·  секретное слово: {FINAL_WORD}"
-        )
+        text = f"Пройдено {done} из {LEVEL_COUNT} уровней"
+        if self.save.all_base_completed:
+            text = f"Все {LEVEL_COUNT} уровней пройдены"
+        self.lbl_progress.setText(text)
         self._sync_backdrop_timer()
         self.update()
 
@@ -311,7 +310,7 @@ class MenuPage(QWidget):
         p.setFont(theme.ui_font(13, QFont.Weight.Bold, 3.2))
         p.setPen(QColor(theme.TEXT))
         p.drawText(QRectF(0.0, sub_y, w, 22.0), AMP.AlignHCenter | AMP.AlignVCenter,
-                   "СОБЕРИТЕ МАСКИ · НАЙДИТЕ ВЫХОД · РАЗГАДАЙТЕ СЛОВО")
+                   "СОБЕРИТЕ МАСКИ · НАЙДИТЕ ВЫХОД · ПРОЙДИТЕ ВСЕ УРОВНИ")
         p.setFont(theme.ui_font(12, QFont.Weight.Normal, 0.3))
         p.setPen(QColor(theme.MUTED))
         p.drawText(QRectF(0.0, sub_y + 24.0, w, 20.0), AMP.AlignHCenter | AMP.AlignVCenter,
@@ -324,41 +323,34 @@ class MenuPage(QWidget):
         x0 = (w - total_w) / 2.0
         ly = sub_y + 54.0
         for i in range(count):
-            letter = LEVEL_LETTERS[i] if i < len(LEVEL_LETTERS) else "·"
             completed = self.save.is_completed(i + 1)
-            revealed = completed and letter != "·"
             x = x0 + i * (tile_w + gap)
             r = QRectF(x, ly, tile_w, tile_h)
-            if revealed:
-                p.setPen(QPen(_c(theme.AMBER, 0.75), 1.2))
-                p.setBrush(_c(theme.AMBER, 0.14))
-            elif completed:
-                p.setPen(QPen(_c(theme.GREEN, 0.55), 1.1))
+            if completed:
+                p.setPen(QPen(_c(theme.GREEN, 0.65), 1.2))
                 p.setBrush(_c(theme.GREEN, 0.10))
             else:
                 p.setPen(QPen(_c(theme.BORDER, 0.9), 1.0))
                 p.setBrush(_c("#0e1629", 0.85))
             p.drawRoundedRect(r, 7.0, 7.0)
-            p.setFont(theme.mono_font(16, QFont.Weight.Bold))
-            if revealed:
-                p.setPen(QColor(theme.AMBER))
-                p.drawText(r, AMP.AlignCenter, letter)
-            elif completed:
-                p.setPen(QColor(theme.GREEN))
+            # Faint level number stays in the background.
+            number_font_px = 15 if count <= 15 else max(9, int(tile_w * 0.55))
+            p.setFont(theme.mono_font(number_font_px, QFont.Weight.Bold))
+            p.setPen(QColor("#2f4068"))
+            p.drawText(r, AMP.AlignCenter, str(i + 1))
+            if completed:
                 p.setFont(theme.ui_font(14, QFont.Weight.Bold))
+                p.setPen(QColor(theme.GREEN))
                 p.drawText(r, AMP.AlignCenter, "✓")
-            else:
-                p.setPen(QColor("#44557e"))
-                p.drawText(r, AMP.AlignCenter, "·")
         p.setFont(theme.ui_font(11, QFont.Weight.Normal, 0.4))
         p.setPen(QColor(theme.DIM))
         p.drawText(QRectF(0.0, ly + tile_h + 6.0, w, 18.0),
                    AMP.AlignHCenter | AMP.AlignVCenter,
-                   "Буквы открываются за пройденные уровни и складываются в секретное слово")
+                   "Зелёная галочка — уровень пройден; номера — все 15 уровней")
         p.end()
 
 class LevelCard(QWidget):
-    clicked = Signal(int)
+    clicked = Signal(int, bool)  # (level number, hard variant)
 
     def __init__(self, level: Level, parent=None):
         super().__init__(parent)
@@ -368,9 +360,19 @@ class LevelCard(QWidget):
         self.locked = False
         self.required: int | None = None
         self.custom = False
+        # Optional hard (advanced) variant for this base level.
+        self.hard_level: Level | None = None
+        self.hard_exists = False
+        self.hard_completed = False
+        self.hard_best_moves: int | None = None
+        self.hard_unlocked = False
+        # Extra hard-variant cell is only shown after all 15 base levels
+        # have been completed (no advance hints in the card before that).
+        self.hard_visible = False
         self._hover = False
+        self._hover_zone: str | None = None
         self._pressed = False
-        self._padlock = False
+        self._press_zone: str | None = None
         counts = level.counts()
         self._masks = counts.get("m", 0)
         self._pieces = counts.get("t", 0)
@@ -378,6 +380,18 @@ class LevelCard(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def _badge_rects(self) -> tuple[QRectF, QRectF]:
+        """Return (hard_badge, base_badge) rectangles in card coordinates."""
+        base = QRectF(float(self.width()) - 22.0 - 40.0, 20.0, 40.0, 40.0)
+        hard = QRectF(base.left() - 48.0, 20.0, 40.0, 40.0)
+        return hard, base
+
+    def _zone_at(self, pos: QPointF) -> str:
+        if self.custom or not self.hard_visible:
+            return "base"
+        hard, _base = self._badge_rects()
+        return "hard" if hard.contains(pos) else "base"
 
     def refresh(self, save: SaveData, custom: bool = False) -> None:
         n = self.level.number
@@ -389,23 +403,57 @@ class LevelCard(QWidget):
             self.best_moves = None
             self.locked = False
             self.required = None
+            self.hard_exists = False
+            self.hard_completed = False
+            self.hard_best_moves = None
+            self.hard_unlocked = False
+            self.hard_visible = False
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setToolTip(f"Пользовательская карта {n:02d} · {self.level.title}")
             self.update()
             return
+        # Sequential base progression: completed levels and the next one are
+        # open, all remaining future levels are locked.
         self.completed = save.is_completed(n)
         self.best_moves = save.best_moves(n)
         self.locked = not save.is_unlocked(n)
         self.required = (n - 1) if self.locked and n > 1 else None
+        all_base_done = bool(save.all_base_completed)
+        self.hard_visible = all_base_done
+        self.hard_exists = self.hard_level is not None
+        self.hard_unlocked = bool(self.hard_exists and all_base_done)
+        self.hard_completed = bool(self.hard_unlocked
+                                   and save.is_hard_completed(n))
+        self.hard_best_moves = (save.best_hard_moves(n)
+                                if self.hard_completed else None)
+        lines = [f"Уровень {n:02d} · {self.level.title}"]
         if self.locked:
-            self.setCursor(Qt.CursorShape.ForbiddenCursor)
-            self.setToolTip(
-                f"Уровень откроется после прохождения уровня {self.required}"
+            lines.append(
+                f"Откроется после прохождения уровня {self.required}"
                 if self.required else "Уровень заблокирован"
             )
-        else:
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.setToolTip(f"Уровень {n:02d} · {self.level.title}")
+            self.setToolTip("\n".join(lines))
+            self.setCursor(Qt.CursorShape.ForbiddenCursor)
+            self.update()
+            return
+        lines.append(
+            ("✓ Пройден" +
+             (f" ({self.best_moves} ходов)" if self.best_moves else ""))
+            if self.completed else "Не пройден"
+        )
+        if all_base_done:
+            if not self.hard_exists:
+                lines.append("Усложнённый вариант: отсутствует")
+            elif self.hard_completed:
+                lines.append(
+                    "Усложнённый вариант: ✓ пройден" +
+                    (f" ({self.hard_best_moves} ходов)"
+                     if self.hard_best_moves else "")
+                )
+            else:
+                lines.append("Усложнённый вариант: ★ не пройден")
+        self.setToolTip("\n".join(lines))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update()
 
     def enterEvent(self, event):
@@ -415,21 +463,53 @@ class LevelCard(QWidget):
 
     def leaveEvent(self, event):
         self._hover = False
+        self._hover_zone = None
         self._pressed = False
+        self._press_zone = None
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update()
         super().leaveEvent(event)
 
+    def mouseMoveEvent(self, event):
+        if self.custom:
+            super().mouseMoveEvent(event)
+            return
+        if self.locked:
+            self._hover_zone = None
+            self.setCursor(Qt.CursorShape.ForbiddenCursor)
+            self.update()
+            super().mouseMoveEvent(event)
+            return
+        zone = self._zone_at(QPointF(event.position()))
+        self._hover_zone = zone
+        if zone == "hard":
+            clickable = self.hard_visible and self.hard_exists
+            self.setCursor(Qt.CursorShape.PointingHandCursor if clickable
+                           else Qt.CursorShape.ArrowCursor)
+        else:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update()
+        super().mouseMoveEvent(event)
+
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and not self.locked:
             self._pressed = True
+            self._press_zone = self._zone_at(QPointF(event.position()))
             self.update()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._pressed:
             self._pressed = False
+            zone = self._zone_at(QPointF(event.position()))
+            self._press_zone = None
             self.update()
-            if self.rect().contains(event.position().toPoint()) and not self.locked:
-                self.clicked.emit(self.level.number)
+            if self.locked or not self.rect().contains(event.position().toPoint()):
+                return
+            if zone == "hard":
+                if self.hard_visible and self.hard_exists:
+                    self.clicked.emit(self.level.number, True)
+            else:
+                self.clicked.emit(self.level.number, False)
 
     def _draw_padlock(self, p: QPainter, cx: float, cy: float, color: QColor) -> None:
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -441,6 +521,25 @@ class LevelCard(QWidget):
         p.setBrush(QColor("#0a1020"))
         p.drawEllipse(QPointF(cx, cy + 3.6), 1.8, 1.8)
         p.drawRoundedRect(QRectF(cx - 0.9, cy + 4.0, 1.8, 3.8), 0.8, 0.8)
+
+    def _draw_holo_badge(self, p: QPainter, badge: QRectF, *,
+                         color: QColor, fill: QColor, border_alpha: float,
+                         fill_alpha: float, glyph: str | None = None,
+                         glyph_font: QFont | None = None,
+                         padlock: bool = False) -> None:
+        bp = QPainterPath()
+        bp.addRoundedRect(badge, 11.0, 11.0)
+        p.setPen(QPen(_c(color, border_alpha), 1.2))
+        p.setBrush(_c(fill, fill_alpha))
+        p.drawPath(bp)
+        if padlock:
+            self._draw_padlock(p, badge.center().x(), badge.center().y() + 1.0,
+                               _c(color, 0.85))
+        elif glyph:
+            if glyph_font is not None:
+                p.setFont(glyph_font)
+            p.setPen(color)
+            p.drawText(badge, AMP.AlignCenter, glyph)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -501,43 +600,64 @@ class LevelCard(QWidget):
         p.drawText(QRectF(21.0, 28.0, 120.0, 42.0),
                    AMP.AlignLeft | AMP.AlignVCenter, f"{n:02d}")
 
-        badge = QRectF(w - 22.0 - 40.0, 20.0, 40.0, 40.0)
-        bp = QPainterPath()
-        bp.addRoundedRect(badge, 11.0, 11.0)
-        letter = lvl.letter
-        if self.locked:
-            p.setBrush(_c("#0e1629", 0.9))
-            p.setPen(QPen(_c(theme.BORDER, 0.7), 1.0))
-            p.drawPath(bp)
-            self._draw_padlock(p, badge.center().x(), badge.center().y() + 1.0, QColor(theme.DIM))
-        elif self.custom and not self.completed:
-            p.setPen(QPen(_c(theme.CYAN, 0.7), 1.2))
-            p.setBrush(_c(theme.CYAN, 0.12))
-            p.drawPath(bp)
-            p.setFont(theme.ui_font(18, QFont.Weight.Bold))
-            p.setPen(QColor(theme.CYAN))
-            p.drawText(badge, AMP.AlignCenter, "✦")
-        elif self.completed and letter != "·" and not self.custom:
-            p.setPen(QPen(_c(theme.AMBER, 0.7), 1.2))
-            p.setBrush(_c(theme.AMBER, 0.14))
-            p.drawPath(bp)
-            p.setFont(theme.mono_font(19, QFont.Weight.Bold))
-            p.setPen(QColor(theme.AMBER))
-            p.drawText(badge, AMP.AlignCenter, letter)
-        elif self.completed:
-            p.setPen(QPen(_c(theme.GREEN, 0.6), 1.2))
-            p.setBrush(_c(theme.GREEN, 0.10))
-            p.drawPath(bp)
-            p.setFont(theme.ui_font(18, QFont.Weight.Bold))
-            p.setPen(QColor(theme.GREEN))
-            p.drawText(badge, AMP.AlignCenter, "✓")
+        hard_badge, base_badge = self._badge_rects()
+        check_font = theme.ui_font(18, QFont.Weight.Bold)
+        star_font = theme.ui_font(17, QFont.Weight.Bold)
+        if self.custom:
+            # Custom pack: single decorative star badge, no progress tracking.
+            self._draw_holo_badge(
+                p, base_badge, color=QColor(theme.CYAN),
+                fill=QColor(theme.CYAN), border_alpha=0.7,
+                fill_alpha=0.12, glyph="✦", glyph_font=star_font)
         else:
-            p.setPen(QPen(_c("#3a5088", 0.9), 1.0))
-            p.setBrush(_c("#0d162b", 0.85))
-            p.drawPath(bp)
-            p.setPen(NO_PEN)
-            p.setBrush(_c("#4f679f", 0.9))
-            p.drawEllipse(badge.center(), 3.2, 3.2)
+            # Right badge = original (base) level.
+            if self.locked:
+                self._draw_holo_badge(
+                    p, base_badge, color=QColor(theme.DIM),
+                    fill=QColor("#0e1629"), border_alpha=0.7,
+                    fill_alpha=0.9, padlock=True)
+            elif self.completed:
+                self._draw_holo_badge(
+                    p, base_badge, color=QColor(theme.GREEN),
+                    fill=QColor(theme.GREEN), border_alpha=0.85,
+                    fill_alpha=0.13, glyph="✓", glyph_font=check_font)
+            else:
+                self._draw_holo_badge(
+                    p, base_badge, color=QColor(theme.GREEN),
+                    fill=QColor(theme.GREEN), border_alpha=0.48,
+                    fill_alpha=0.05, glyph="•", glyph_font=check_font)
+
+            # Extra hard-variant cell appears only after all 15 base levels
+            # are completed; before that the card has a single badge.
+            if self.hard_visible:
+                if not self.hard_exists:
+                    # Grey disabled slot: this level has no hard variant.
+                    self._draw_holo_badge(
+                        p, hard_badge, color=QColor("#46536f"),
+                        fill=QColor("#0b1220"), border_alpha=0.7,
+                        fill_alpha=1.0, glyph="—", glyph_font=star_font)
+                elif self.hard_completed:
+                    # Completed hard variant: gold check.
+                    self._draw_holo_badge(
+                        p, hard_badge, color=QColor(theme.AMBER),
+                        fill=QColor(theme.AMBER), border_alpha=0.9,
+                        fill_alpha=0.17, glyph="✓", glyph_font=check_font)
+                else:
+                    # Available hard variant, not completed yet: gold star.
+                    self._draw_holo_badge(
+                        p, hard_badge, color=QColor(theme.AMBER),
+                        fill=QColor(theme.AMBER), border_alpha=0.78,
+                        fill_alpha=0.09, glyph="★", glyph_font=star_font)
+                if (self._hover_zone == "hard" and self.hard_exists
+                        and not self.locked):
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(_c(theme.AMBER, 0.55), 2.0))
+                    p.drawRoundedRect(
+                        hard_badge.adjusted(-1.5, -1.5, 1.5, 1.5), 12.0, 12.0)
+            if self._hover_zone == "base" and not self.locked:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(_c(theme.GREEN, 0.45), 2.0))
+                p.drawRoundedRect(base_badge.adjusted(-1.5, -1.5, 1.5, 1.5), 12.0, 12.0)
 
         p.setFont(theme.ui_font(15, QFont.Weight.Bold))
         p.setPen(QColor(theme.TEXT if not self.locked else theme.MUTED))
@@ -569,16 +689,19 @@ class LevelCard(QWidget):
         p.setOpacity(1.0)
         p.end()
 
+
 class LevelSelectPage(QWidget):
     back_requested = Signal()
-    level_chosen = Signal(int)
+    level_chosen = Signal(int, bool)  # (level number, hard variant)
 
-    def __init__(self, levels: list[Level], save: SaveData, audio: SoundEngine, parent=None):
+    def __init__(self, levels: list[Level], save: SaveData,
+                 audio: SoundEngine, parent=None, hard_levels=None):
         super().__init__(parent)
         self.levels = list(levels)
         self.custom = False
         self.save = save
         self.audio = audio
+        self.hard_levels = dict(hard_levels or {})
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
 
         root = QVBoxLayout(self)
@@ -631,6 +754,8 @@ class LevelSelectPage(QWidget):
         cols = min(5, max(1, len(self.levels)))
         for idx, level in enumerate(self.levels):
             card = LevelCard(level)
+            if not self.custom:
+                card.hard_level = self.hard_levels.get(level.number)
             card.clicked.connect(self._on_card)
             self.grid.addWidget(card, idx // 5, idx % 5)
             self.cards.append(card)
@@ -675,10 +800,21 @@ class LevelSelectPage(QWidget):
         self.audio.play("click")
         self.back_requested.emit()
 
-    def _on_card(self, number: int) -> None:
-        if self.custom or self.save.is_unlocked(number):
+    def _on_card(self, number: int, hard: bool = False) -> None:
+        if self.custom:
             self.audio.play("click")
-            self.level_chosen.emit(number)
+            self.level_chosen.emit(number, False)
+            return
+        card = next((c for c in self.cards if c.level.number == number), None)
+        if card is None:
+            return
+        if hard:
+            if not (card.hard_visible and card.hard_exists):
+                return
+        elif card.locked or not self.save.is_unlocked(number):
+            return
+        self.audio.play("click")
+        self.level_chosen.emit(number, bool(hard))
 
     def paintEvent(self, event):
         p = QPainter(self)

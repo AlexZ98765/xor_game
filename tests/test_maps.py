@@ -12,21 +12,23 @@ from unittest import mock
 
 from PIL import Image
 
-from xorclone import level_data, maps
+from xorclone import config, hard_level_data, level_data, maps
+from xorclone.levelkit import template_level
 from xorclone.maps import (
     DEFAULT_IMAGE,
-    FINAL_WORD,
     LEVEL_COUNT,
-    LEVEL_LETTERS,
     LEVEL_TITLES,
-    UNLOCK_RULES,
     Level,
+    LevelSettings,
     MapImageError,
     embedded_levels,
     extract_levels,
+    hard_levels,
     is_unlocked,
     load_levels,
+    new_objects_visible,
 )
+from xorclone.storage import SaveData
 
 EXPECTED_MASKS = [47, 91, 99, 58, 52, 45, 45, 50, 56, 51, 73, 78, 43, 54, 2]
 EXPECTED_TELEPORT_LEVELS = {10, 11, 12, 14, 15}
@@ -92,7 +94,6 @@ class TestExtractLevels(unittest.TestCase):
         rows = ("a" * 32,) * 32
         lv = Level(number=1, title="T", rows=rows)
         self.assertEqual(lv.text.count("\n"), 31)
-        self.assertEqual(lv.letter, LEVEL_LETTERS[0])
         self.assertEqual(lv.counts(), {"a": 1024})
 
     def test_extraction_is_deterministic(self):
@@ -214,37 +215,55 @@ class TestMapErrors(unittest.TestCase):
             self.assertIn("Unrecognised tile", str(ctx.exception))
 
 
-class TestLettersAndUnlockRules(unittest.TestCase):
-    def test_letters_anagram_to_secret_word(self):
-        self.assertEqual(len(LEVEL_LETTERS), 15)
-        revealed = [ch for ch in LEVEL_LETTERS if ch != "·"]
-        self.assertEqual(len(revealed), 9)
-        self.assertEqual(sorted(revealed), sorted(FINAL_WORD))
-        self.assertEqual(FINAL_WORD, "DECEITFUL")
-
-    def test_only_next_uncompleted_level_is_open(self):
-        # Nothing completed: only level 1 is available, all others are locked.
+class TestLevelAvailabilityAndHardData(unittest.TestCase):
+    def test_sequential_base_unlocking(self):
+        # Fresh save: only the first level is open.
         self.assertTrue(is_unlocked(1, ()))
-        for n in range(2, 16):
+        for n in range(2, LEVEL_COUNT + 1):
             self.assertFalse(is_unlocked(n, ()))
-        # Completed levels stay open; among the rest only the next one opens.
         done = set()
-        for n in range(1, 16):
+        for n in range(1, LEVEL_COUNT + 1):
             self.assertTrue(is_unlocked(n, done))
-            if n < 15:
+            if n < LEVEL_COUNT:
                 self.assertFalse(is_unlocked(n + 1, done))
             done.add(n)
-        for n in range(1, 16):
-            self.assertTrue(is_unlocked(n, done))  # all completed: all open
-        # Out-of-order saves: completed levels remain open, the first missing
-        # level is the only extra open one.
-        self.assertTrue(is_unlocked(1, (2,)))
-        self.assertTrue(is_unlocked(2, (2,)))
-        self.assertFalse(is_unlocked(3, (2,)))
+        for n in range(1, LEVEL_COUNT + 1):
+            self.assertTrue(is_unlocked(n, done))
+        self.assertFalse(is_unlocked(0, ()))
+        self.assertFalse(is_unlocked(LEVEL_COUNT + 1, done))
 
-    def test_unlock_accepts_any_iterable(self):
-        self.assertTrue(is_unlocked(2, iter([1])))
-        self.assertFalse(is_unlocked(2, iter([])))
+    def test_hard_levels_template_is_empty_by_default(self):
+        self.assertEqual(hard_levels(), {})
+
+    def test_hard_levels_loader_reads_non_null_entries(self):
+        rows = list(template_level("Hard sample").rows)
+        entry = {"title": "Hard Sample", "rows": rows,
+                 "settings": {"dense_fog": [[5, 5]]}}
+        payload = {"format": "xorclone-map-pack", "version": 1,
+                   "title": "Hard", "maps": [None, entry, None]}
+        with mock.patch.object(hard_level_data, "HARD_LEVELS_JSON",
+                               json.dumps(payload, ensure_ascii=False)):
+            loaded = hard_levels()
+        self.assertEqual(list(loaded), [2])
+        lv = loaded[2]
+        self.assertEqual((lv.number, lv.title), (2, "Hard Sample"))
+        self.assertEqual(lv.rows, tuple(rows))
+        self.assertEqual(lv.settings.dense_fog, ((5, 5),))
+
+    def test_new_objects_visibility_toggle_and_progress(self):
+        class Dummy:
+            def __init__(self, done):
+                self.all_base_completed = done
+
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True), \
+                mock.patch.object(config, "hide_new_objects", True):
+            self.assertFalse(new_objects_visible(None))
+            self.assertFalse(new_objects_visible(Dummy(False)))
+            self.assertTrue(new_objects_visible(Dummy(True)))
+        with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
+            self.assertTrue(new_objects_visible(Dummy(False)))
+        with mock.patch.object(config, "hide_new_objects", False):
+            self.assertTrue(new_objects_visible(Dummy(False)))
 
     def test_constants(self):
         self.assertEqual(maps.GRID, 32)

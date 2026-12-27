@@ -42,6 +42,7 @@ from .audio import SoundEngine
 from .engine import H, W
 from .levelkit import (
     DENSE_FOG_CHAR,
+    NEW_OBJECT_CHARS,
     MAX_MAP_PIECES,
     MAX_SURPRISES,
     MESSAGE_STATIC_CHARS,
@@ -61,7 +62,8 @@ from .levelkit import (
     validate_level,
     validate_rows,
 )
-from .maps import LEVEL_COUNT, Level, LevelSettings, embedded_levels
+from .maps import (LEVEL_COUNT, Level, LevelSettings, embedded_levels,
+                   new_objects_visible)
 from .menu import paint_backdrop
 
 AMP = Qt.AlignmentFlag
@@ -374,24 +376,42 @@ class TilePalette(QWidget):
     CELL = 38
     GAP = 4
 
-    def __init__(self, tile: str = "m", parent=None):
+    def __init__(self, tile: str = "m", parent=None, order=None):
         super().__init__(parent)
-        self._tile = tile if tile in PALETTE_ORDER else "."
+        self._order = tuple(order) if order else PALETTE_ORDER
+        self._tile = tile if tile in self._order else "."
         self._hover = -1
-        rows = (len(PALETTE_ORDER) + self.COLS - 1) // self.COLS
+        self._resize_to_order()
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def _resize_to_order(self) -> None:
+        rows = max(1, (len(self._order) + self.COLS - 1) // self.COLS)
         self.setFixedSize(
             self.COLS * self.CELL + (self.COLS - 1) * self.GAP + 20,
             rows * self.CELL + (rows - 1) * self.GAP + 20,
         )
-        self.setMouseTracking(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     @property
     def tile(self) -> str:
         return self._tile
 
+    def order(self) -> tuple[str, ...]:
+        return self._order
+
+    def set_order(self, order) -> None:
+        order = tuple(order)
+        if order == self._order:
+            return
+        self._order = order
+        if self._tile not in self._order:
+            self._tile = "." if "." in self._order else self._order[0]
+        self._hover = -1
+        self._resize_to_order()
+        self.update()
+
     def set_tile(self, ch: str) -> None:
-        if ch in PALETTE_ORDER and ch != self._tile:
+        if ch in self._order and ch != self._tile:
             self._tile = ch
             self.update()
 
@@ -402,7 +422,7 @@ class TilePalette(QWidget):
                       self.CELL, self.CELL)
 
     def _index_at(self, pos: QPointF) -> int:
-        for idx in range(len(PALETTE_ORDER)):
+        for idx in range(len(self._order)):
             if self._cell_rect(idx).contains(pos):
                 return idx
         return -1
@@ -412,7 +432,7 @@ class TilePalette(QWidget):
         if idx != self._hover:
             self._hover = idx
             if idx >= 0:
-                self.setToolTip(PALETTE_NAMES[PALETTE_ORDER[idx]])
+                self.setToolTip(PALETTE_NAMES[self._order[idx]])
             self.update()
         super().mouseMoveEvent(event)
 
@@ -425,7 +445,7 @@ class TilePalette(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             idx = self._index_at(QPointF(event.position()))
             if idx >= 0:
-                ch = PALETTE_ORDER[idx]
+                ch = self._order[idx]
                 if ch != self._tile:
                     self._tile = ch
                     self.tile_changed.emit(ch)
@@ -441,7 +461,7 @@ class TilePalette(QWidget):
         p.fillPath(path, QColor(11, 18, 35, 228))
         p.setPen(QPen(QColor(48, 66, 110, 210), 1.1))
         p.drawPath(path)
-        for idx, ch in enumerate(PALETTE_ORDER):
+        for idx, ch in enumerate(self._order):
             rect = self._cell_rect(idx)
             selected = ch == self._tile
             hovered = idx == self._hover
@@ -1331,9 +1351,10 @@ class EditorPage(QWidget):
     back_requested = Signal()
     play_requested = Signal(object, int)  # (list[Level], 0-based index)
 
-    def __init__(self, audio: SoundEngine, parent=None):
+    def __init__(self, audio: SoundEngine, parent=None, save=None):
         super().__init__(parent)
         self.audio = audio
+        self.save = save
         self.levels: list[Level] = [template_level()]
         self.current = 0
         self.dirty = False
@@ -1435,15 +1456,9 @@ class EditorPage(QWidget):
         self.lbl_tile = _label(f"Кисть: {TILE_NAMES['m']}", theme.CYAN, 12, 700)
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
-        tip = _label("ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
-                     "Потяните объект мышью, чтобы перенести его; на занятую "
-                     "клетку — объекты поменяются местами.\n"
-                     "Опора: рыба и Бомба — снизу,\n"
-                     "курица и Динамит — слева, ёж и Реактив — справа,\n"
-                     "стриж и Баллон — сверху.",
-                     theme.DIM, 11, 500)
-        tip.setWordWrap(True)
-        left.addWidget(tip)
+        self.lbl_tip = _label("", theme.DIM, 11, 500)
+        self.lbl_tip.setWordWrap(True)
+        left.addWidget(self.lbl_tip)
 
         self.chk_hide_fog = QCheckBox("Скрыть туман")
         self.chk_hide_fog.setToolTip(
@@ -1657,6 +1672,7 @@ class EditorPage(QWidget):
         self._refresh_validation()
         self._update_selection_ui()
         self._update_history_ui()
+        self.refresh_visibility()
 
     # ------------------------------------------------------------------ model
     def _take_snapshot(self, *, sync: bool = True) -> dict:
@@ -2281,6 +2297,7 @@ class EditorPage(QWidget):
             self.audio.play("menu_click")
 
     def showEvent(self, event):
+        self.refresh_visibility()
         super().showEvent(event)
         self.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -2347,11 +2364,82 @@ class EditorPage(QWidget):
         self._update_list_item()
 
     def _on_tile_changed(self, ch: str) -> None:
+        if ch not in self.palette.order():
+            return
         self.board.set_tile(ch)
         if ch == DENSE_FOG_CHAR and self.chk_hide_fog.isChecked():
             self.chk_hide_fog.setChecked(False)
         self.lbl_tile.setText(f"Кисть: {PALETTE_NAMES.get(ch, ch)}")
         self.audio.play("menu_click")
+
+    def _completed_builtin_levels(self) -> list[Level]:
+        if self.save is None:
+            return []
+        return [lv for lv in embedded_levels()
+                if self.save.is_completed(lv.number)]
+
+    def _refresh_builtin_combo(self) -> None:
+        if not hasattr(self, "combo_builtin"):
+            return
+        completed = self._completed_builtin_levels()
+        self.combo_builtin.blockSignals(True)
+        self.combo_builtin.clear()
+        if completed:
+            self.combo_builtin.addItem("— выбрать пройденную карту —", 0)
+            for lv in completed:
+                self.combo_builtin.addItem(f"{lv.number:02d} · {lv.title}",
+                                           lv.number)
+        else:
+            self.combo_builtin.addItem("— нет пройденных карт —", 0)
+        self.combo_builtin.setEnabled(bool(completed))
+        self.combo_builtin.blockSignals(False)
+        if hasattr(self, "act_export_builtin"):
+            self.act_export_builtin.setEnabled(bool(completed))
+
+    def refresh_visibility(self) -> None:
+        """Show/hide the new objects based on progress and config flag."""
+        if not hasattr(self, "palette"):
+            return
+        visible = new_objects_visible(self.save)
+        order = (PALETTE_ORDER if visible else
+                 tuple(ch for ch in PALETTE_ORDER
+                       if ch not in NEW_OBJECT_CHARS))
+        self.palette.set_order(order)
+        tile = self.palette.tile
+        self.board.set_tile(tile)
+        self.lbl_tile.setText(f"Кисть: {PALETTE_NAMES.get(tile, tile)}")
+        if hasattr(self, "chk_hide_fog"):
+            self.chk_hide_fog.setVisible(visible)
+            if not visible and self.chk_hide_fog.isChecked():
+                self.chk_hide_fog.setChecked(False)
+        self._refresh_builtin_combo()
+        if visible:
+            self.lbl_tip.setText(
+                "ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
+                "Потяните объект мышью, чтобы перенести его; на занятую "
+                "клетку — объекты поменяются местами.\n"
+                "Опора: рыба и Бомба — снизу,\n"
+                "курица и Динамит — слева, ёж и Реактив — справа,\n"
+                "стриж и Баллон — сверху."
+            )
+            self.board.setToolTip(
+                "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
+                "перенести его (на занятую клетку — поменять местами). "
+                "Двойной клик по объекту — настроить сообщение или счётчик Сюрприза."
+            )
+        else:
+            self.lbl_tip.setText(
+                "ЛКМ — рисовать, ПКМ — стереть; рамка заперта.\n"
+                "Потяните объект мышью, чтобы перенести его; на занятую "
+                "клетку — объекты поменяются местами.\n"
+                "Опора: рыба и Бомба — снизу,\n"
+                "курица и Динамит — слева."
+            )
+            self.board.setToolTip(
+                "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
+                "перенести его (на занятую клетку — поменять местами). "
+                "Двойной клик по объекту — настроить его сообщение."
+            )
 
     def _refresh_validation(self) -> None:
         lv = self._draft_from_ui()
@@ -2465,9 +2553,11 @@ class EditorPage(QWidget):
         self._refresh_validation()
         return True
 
-    def load_builtin(self, number: int) -> Level:
-        """Append a copy of embedded level ``number`` (1..15) and select it."""
+    def load_builtin(self, number: int) -> Level | None:
+        """Append a copy of completed embedded level ``number`` and select it."""
         number = max(1, min(LEVEL_COUNT, int(number)))
+        if self.save is None or not self.save.is_completed(number):
+            return None
         src = embedded_levels()[number - 1]
         snap = self._take_snapshot()
         self._title_edit_open = False
@@ -2497,7 +2587,11 @@ class EditorPage(QWidget):
         return dest
 
     def export_embedded(self, path: str | Path) -> Path:
-        dest = export_embedded_maps(path)
+        levels = self._completed_builtin_levels()
+        if not levels:
+            raise MapFileError("Нет пройденных встроенных карт для экспорта")
+        dest = export_embedded_maps(path, levels=levels,
+                                    title="Встроенные карты XOR")
         self.audio.play("click")
         self.lbl_sub.setText(f"Встроенные карты экспортированы: {Path(path).name}")
         return dest
@@ -2525,8 +2619,10 @@ class EditorPage(QWidget):
         if idx <= 0:
             return
         number = self.combo_builtin.itemData(idx)
-        self.load_builtin(int(number))
-        self.combo_builtin.setCurrentIndex(0)
+        if self.load_builtin(int(number)) is not None:
+            self.combo_builtin.setCurrentIndex(0)
+        else:
+            self.combo_builtin.setCurrentIndex(0)
 
     def _on_new(self) -> None:
         snap = self._take_snapshot()

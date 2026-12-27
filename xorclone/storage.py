@@ -102,12 +102,14 @@ class SaveData:
                 candidates.append(_platform_data_dir() / LEGACY_SAVE_FILENAME)
             self._legacy_paths = candidates
         self.completed: dict[int, dict[str, int]] = {}
+        self.hard_completed: dict[int, dict[str, int]] = {}
         self.settings: dict[str, any] = {"sound": True, "volumes": {}, "animations": True}
         self.load_error = False
         self.load()
 
     def load(self) -> None:
         self.completed = {}
+        self.hard_completed = {}
         self.settings = {"sound": True, "volumes": {}, "animations": True}
         self.load_error = False
         source = None
@@ -137,6 +139,14 @@ class SaveData:
                 score = int(entry.get("score", moves))
                 if moves > 0:
                     self.completed[level] = {"moves": moves, "score": score}
+            for key, entry in dict(raw.get("hard_completed") or {}).items():
+                level = int(key)
+                if not 1 <= level <= LEVEL_COUNT or not isinstance(entry, dict):
+                    continue
+                moves = int(entry.get("moves", 0))
+                score = int(entry.get("score", moves))
+                if moves > 0:
+                    self.hard_completed[level] = {"moves": moves, "score": score}
             settings = raw.get("settings") or {}
             self.settings["sound"] = bool(settings.get("sound", True))
             self.settings["volumes"] = dict(settings.get("volumes", {}))
@@ -151,6 +161,7 @@ class SaveData:
                         pass
         except Exception:
             self.completed = {}
+            self.hard_completed = {}
             self.settings = {"sound": True, "volumes": {}, "animations": True}
             self.load_error = True
 
@@ -160,6 +171,10 @@ class SaveData:
             "completed": {
                 str(level): {"moves": int(info["moves"]), "score": int(info.get("score", info["moves"]))}
                 for level, info in sorted(self.completed.items())
+            },
+            "hard_completed": {
+                str(level): {"moves": int(info["moves"]), "score": int(info.get("score", info["moves"]))}
+                for level, info in sorted(self.hard_completed.items())
             },
             "settings": {
                 "sound": bool(self.settings.get("sound", True)),
@@ -191,14 +206,29 @@ class SaveData:
     def completed_count(self) -> int:
         return len(self.completed)
 
+    @property
+    def all_base_completed(self) -> bool:
+        return all(self.is_completed(n) for n in range(1, LEVEL_COUNT + 1))
+
+    @property
+    def hard_completed_count(self) -> int:
+        return len(self.hard_completed)
+
     def is_completed(self, level: int) -> bool:
         return level in self.completed
+
+    def is_hard_completed(self, level: int) -> bool:
+        return level in self.hard_completed
 
     def is_unlocked(self, level: int) -> bool:
         return is_unlocked(level, self.completed.keys())
 
     def best_moves(self, level: int) -> int | None:
         entry = self.completed.get(level)
+        return int(entry["moves"]) if entry else None
+
+    def best_hard_moves(self, level: int) -> int | None:
+        entry = self.hard_completed.get(level)
         return int(entry["moves"]) if entry else None
 
     def next_level(self, level: int) -> int | None:
@@ -228,6 +258,15 @@ class SaveData:
         self.save()
         return True
 
+    def record_hard_completion(self, level: int, moves_used: int) -> bool:
+        moves = max(1, int(moves_used))
+        prev = self.hard_completed.get(level)
+        if prev is not None and int(prev["moves"]) <= moves:
+            return False
+        self.hard_completed[level] = {"moves": moves, "score": moves}
+        self.save()
+        return True
+
     def set_sound(self, enabled: bool) -> None:
         enabled = bool(enabled)
         if self.settings.get("sound") != enabled:
@@ -252,4 +291,5 @@ class SaveData:
 
     def reset_progress(self) -> None:
         self.completed = {}
+        self.hard_completed = {}
         self.save()

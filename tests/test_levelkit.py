@@ -665,9 +665,8 @@ class TestFormats(unittest.TestCase):
         self.assertEqual(payload["title"], "Sub")
         self.assertEqual(len(payload["maps"]), 2)
 
-    def test_custom_level_letter_and_helpers(self):
+    def test_custom_level_and_helpers(self):
         lv = Level(number=42, title="Custom", rows=template_level().rows)
-        self.assertEqual(lv.letter, "·")
         self.assertEqual(levelkit.pack_title(self.pack(), custom=True),
                          "Пользовательский набор · 2 карт")
         self.assertEqual(renumber([lv])[0].number, 1)

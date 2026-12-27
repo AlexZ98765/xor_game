@@ -7,6 +7,7 @@ manually: Russian captions, kind-based button styles and a centred button row.
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialogButtonBox, QMessageBox, QWidget
 
 from . import theme
@@ -42,6 +43,27 @@ def _show(parent: QWidget | None, icon: QMessageBox.Icon, title: str, text: str,
 
 def show_info(parent: QWidget | None, title: str, text: str) -> None:
     _show(parent, QMessageBox.Icon.Information, title, text, "Понятно")
+
+
+def show_info_async(parent: QWidget | None, title: str, text: str,
+                    button_text: str = "Понятно") -> QMessageBox:
+    """Separate informational window shown without blocking the event loop.
+
+    Used for the «all 15 levels completed» unlock notice, so the win overlay
+    and automated tests do not freeze inside a modal exec() loop.
+    """
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setWindowTitle(title)
+    box.setText(text)
+    button = box.addButton(button_text, QMessageBox.ButtonRole.AcceptRole)
+    button.setProperty("kind", "primary")
+    box.setDefaultButton(button)
+    box.setEscapeButton(button)
+    _prepare(box)
+    box.setWindowModality(Qt.WindowModality.WindowModal)
+    box.open()
+    return box
 
 
 def show_warning(parent: QWidget | None, title: str, text: str) -> None:
