@@ -1884,67 +1884,89 @@ def _draw_petarda(p: QPainter, t: float) -> None:
 
 
 def _draw_firework(p: QPainter, t: float) -> None:
-    """Фейерверк ``F``: разноцветная ракета, скользящая как кукла."""
+    """Фейерверк ``F``: разноцветная вспышка-звезда из восьми лучей."""
     tt = t or 0.0
-    sway = 0.35 * math.sin(tt * 4.0)
-    pulse = 0.5 + 0.5 * math.sin(tt * 6.0)
-    _glow(p, 12.0, 12.0, 12.0, "#ff7ad9", 0.24 + 0.10 * pulse)
+    flick = math.sin(tt * 5.0)
+    _glow(p, 12.0, 12.0, 11.5, "#ffd166", 0.20 + 0.04 * flick)
 
-    # Корпус ракеты с ярким градиентом.
-    body = QPainterPath()
-    body.moveTo(12.0, 2.2)
-    body.cubicTo(14.3, 4.3, 15.6, 7.4, 15.6, 10.2)
-    body.lineTo(15.6, 15.0)
-    body.quadTo(12.0, 16.8, 8.4, 15.0)
-    body.lineTo(8.4, 10.2)
-    body.cubicTo(8.4, 7.4, 9.7, 4.3, 12.0, 2.2)
-    body.closeSubpath()
-    grad = QLinearGradient(0.0, 2.2, 0.0, 16.8)
-    grad.setColorAt(0.0, QColor("#fff2a8"))
-    grad.setColorAt(0.32, QColor("#ff9b54"))
-    grad.setColorAt(0.62, QColor("#ff4fb8"))
-    grad.setColorAt(1.0, QColor("#8d4dff"))
-    p.setBrush(QBrush(grad))
-    p.setPen(_pen("#ffe4f4", 0.95, 0.85))
-    p.drawPath(body)
+    p.save()
+    p.translate(12.0, 12.0)
+    breath = 1.0 + 0.025 * math.sin(tt * 4.0)
+    p.scale(breath, breath)
+    p.rotate(5.0 * math.sin(tt * 1.7))
 
-    # Золотые обручи и иллюминатор.
+    # Пунктирная орбита вокруг вспышки.
+    pen = _pen("#9ad7ff", 0.42, 0.28, DASH)
+    pen.setDashPattern([1.2, 2.0])
+    p.setPen(pen)
+    p.setBrush(NO_BRUSH)
+    p.drawEllipse(QPointF(0.0, 0.0), 9.6, 9.6)
+
+    rays = (
+        (0.0, 9.4, 8.6, "#ff4fb8"),
+        (45.0, 6.7, 5.8, "#3ee6ff"),
+        (90.0, 9.4, 8.6, "#ffd166"),
+        (135.0, 6.7, 5.8, "#8d4dff"),
+        (180.0, 9.4, 8.6, "#ff9b54"),
+        (225.0, 6.7, 5.8, "#3ee6ff"),
+        (270.0, 9.4, 8.6, "#ff4fb8"),
+        (315.0, 6.7, 5.8, "#ffd166"),
+    )
+    for ang, length, width, col in rays:
+        p.save()
+        p.rotate(ang)
+        ray = QPainterPath()
+        ray.moveTo(1.0, 0.0)
+        ray.cubicTo(length * 0.4, -width * 0.55,
+                    length * 0.78, -width * 0.26, length, 0.0)
+        ray.cubicTo(length * 0.78, width * 0.26,
+                    length * 0.4, width * 0.55, 1.0, 0.0)
+        ray.closeSubpath()
+        grad = QLinearGradient(1.0, 0.0, length, 0.0)
+        grad.setColorAt(0.0, _c("#ffffff", 0.96))
+        grad.setColorAt(0.28, QColor(col).lighter(140))
+        grad.setColorAt(1.0, QColor(col))
+        p.setBrush(QBrush(grad))
+        p.setPen(_pen("#fff3d6", 0.48, 0.85))
+        p.drawPath(ray)
+        p.restore()
+        rad = math.radians(ang)
+        tx = (length + 0.35) * math.cos(rad)
+        ty = (length + 0.35) * math.sin(rad)
+        _glow(p, tx, ty, 1.7, col, 0.55 + 0.08 * flick)
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#fffbe8", 0.96))
+        p.drawEllipse(QPointF(tx, ty), 0.42, 0.42)
+
+    # Мелкие искры между лучами.
+    for ang, col in ((22.5, "#ffd166"), (67.5, "#ff4fb8"),
+                     (112.5, "#3ee6ff"), (157.5, "#ff9b54"),
+                     (202.5, "#ffd166"), (247.5, "#ff4fb8"),
+                     (292.5, "#3ee6ff"), (337.5, "#8d4dff")):
+        rad = math.radians(ang)
+        x = 7.0 * math.cos(rad)
+        y = 7.0 * math.sin(rad)
+        _glow(p, x, y, 1.5, col, 0.5)
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#fffbe8", 0.9))
+        dot = 0.34 + 0.06 * math.sin(tt * 6.0 + ang)
+        p.drawEllipse(QPointF(x, y), dot, dot)
+
+    # Яркое ядро вспышки.
+    core = QRadialGradient(QPointF(-0.4, -0.6), 3.4)
+    core.setColorAt(0.0, _c("#ffffff", 1.0))
+    core.setColorAt(0.42, _c("#fff0a8", 0.96))
+    core.setColorAt(1.0, _c("#ffb347", 0.0))
     p.setPen(NO_PEN)
-    p.setBrush(_c("#ffd166", 0.92))
-    p.drawRoundedRect(QRectF(8.6, 9.4, 6.8, 1.5), 0.7, 0.7)
-    p.drawRoundedRect(QRectF(8.6, 13.2, 6.8, 1.3), 0.6, 0.6)
-    p.setBrush(_c("#3ee6ff", 0.9))
-    p.setPen(_pen("#e8fbff", 0.8, 0.7))
-    p.drawEllipse(QPointF(12.0, 6.4), 1.6, 1.6)
-
-    # Голубые стабилизаторы.
-    p.setBrush(_c("#3ee6ff", 0.85))
-    p.setPen(_pen("#d8fbff", 0.7, 0.7))
-    p.drawPolygon(QPolygonF([
-        QPointF(8.4, 10.9), QPointF(5.2, 12.8),
-        QPointF(5.2, 16.3), QPointF(8.4, 12.3),
-    ]))
-    p.drawPolygon(QPolygonF([
-        QPointF(15.6, 10.9), QPointF(18.8, 12.8),
-        QPointF(18.8, 16.3), QPointF(15.6, 12.3),
-    ]))
-
-    # Палочка и искрящий фитиль.
-    p.setPen(_pen("#f0dcae", 1.1, 0.95))
-    p.drawLine(QPointF(12.0, 16.2), QPointF(12.0, 22.4))
-    sx, sy = 12.0 + sway, 2.4
-    _spark(p, sx, sy, 1.7, "#ffd166", 0.85 + 0.15 * pulse)
-
-    # Маленькие разноцветные искры вокруг.
+    p.setBrush(QBrush(core))
+    p.drawEllipse(QPointF(0.0, 0.0), 3.4, 3.4)
+    p.setPen(_pen("#8d4dff", 0.65, 0.55))
+    p.setBrush(NO_BRUSH)
+    p.drawEllipse(QPointF(0.0, 0.0), 2.15, 2.15)
     p.setPen(NO_PEN)
-    for ox, oy, r, col in (
-        (4.8, 6.0, 0.50, "#ffd166"),
-        (19.2, 7.0, 0.55, "#ff7ad9"),
-        (5.8, 18.2, 0.45, "#3ee6ff"),
-        (18.6, 17.6, 0.45, "#ffd166"),
-    ):
-        p.setBrush(_c(col, 0.75 + 0.2 * pulse))
-        p.drawEllipse(QPointF(ox, oy), r, r)
+    p.setBrush(_c("#fffbe8", 0.98))
+    p.drawEllipse(QPointF(0.0, 0.0), 1.15, 1.15)
+    p.restore()
 
 
 def _draw_sun(p: QPainter, t: float) -> None:
