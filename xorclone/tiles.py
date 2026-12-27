@@ -1883,6 +1883,70 @@ def _draw_petarda(p: QPainter, t: float) -> None:
     _spark(p, sx, sy, 1.8 + 0.25 * math.sin(tt * 11.0), "#ffe08a")
 
 
+def _draw_firework(p: QPainter, t: float) -> None:
+    """Фейерверк ``F``: разноцветная ракета, скользящая как кукла."""
+    tt = t or 0.0
+    sway = 0.35 * math.sin(tt * 4.0)
+    pulse = 0.5 + 0.5 * math.sin(tt * 6.0)
+    _glow(p, 12.0, 12.0, 12.0, "#ff7ad9", 0.24 + 0.10 * pulse)
+
+    # Корпус ракеты с ярким градиентом.
+    body = QPainterPath()
+    body.moveTo(12.0, 2.2)
+    body.cubicTo(14.3, 4.3, 15.6, 7.4, 15.6, 10.2)
+    body.lineTo(15.6, 15.0)
+    body.quadTo(12.0, 16.8, 8.4, 15.0)
+    body.lineTo(8.4, 10.2)
+    body.cubicTo(8.4, 7.4, 9.7, 4.3, 12.0, 2.2)
+    body.closeSubpath()
+    grad = QLinearGradient(0.0, 2.2, 0.0, 16.8)
+    grad.setColorAt(0.0, QColor("#fff2a8"))
+    grad.setColorAt(0.32, QColor("#ff9b54"))
+    grad.setColorAt(0.62, QColor("#ff4fb8"))
+    grad.setColorAt(1.0, QColor("#8d4dff"))
+    p.setBrush(QBrush(grad))
+    p.setPen(_pen("#ffe4f4", 0.95, 0.85))
+    p.drawPath(body)
+
+    # Золотые обручи и иллюминатор.
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffd166", 0.92))
+    p.drawRoundedRect(QRectF(8.6, 9.4, 6.8, 1.5), 0.7, 0.7)
+    p.drawRoundedRect(QRectF(8.6, 13.2, 6.8, 1.3), 0.6, 0.6)
+    p.setBrush(_c("#3ee6ff", 0.9))
+    p.setPen(_pen("#e8fbff", 0.8, 0.7))
+    p.drawEllipse(QPointF(12.0, 6.4), 1.6, 1.6)
+
+    # Голубые стабилизаторы.
+    p.setBrush(_c("#3ee6ff", 0.85))
+    p.setPen(_pen("#d8fbff", 0.7, 0.7))
+    p.drawPolygon(QPolygonF([
+        QPointF(8.4, 10.9), QPointF(5.2, 12.8),
+        QPointF(5.2, 16.3), QPointF(8.4, 12.3),
+    ]))
+    p.drawPolygon(QPolygonF([
+        QPointF(15.6, 10.9), QPointF(18.8, 12.8),
+        QPointF(18.8, 16.3), QPointF(15.6, 12.3),
+    ]))
+
+    # Палочка и искрящий фитиль.
+    p.setPen(_pen("#f0dcae", 1.1, 0.95))
+    p.drawLine(QPointF(12.0, 16.2), QPointF(12.0, 22.4))
+    sx, sy = 12.0 + sway, 2.4
+    _spark(p, sx, sy, 1.7, "#ffd166", 0.85 + 0.15 * pulse)
+
+    # Маленькие разноцветные искры вокруг.
+    p.setPen(NO_PEN)
+    for ox, oy, r, col in (
+        (4.8, 6.0, 0.50, "#ffd166"),
+        (19.2, 7.0, 0.55, "#ff7ad9"),
+        (5.8, 18.2, 0.45, "#3ee6ff"),
+        (18.6, 17.6, 0.45, "#ffd166"),
+    ):
+        p.setBrush(_c(col, 0.75 + 0.2 * pulse))
+        p.drawEllipse(QPointF(ox, oy), r, r)
+
+
 def _draw_sun(p: QPainter, t: float) -> None:
     """Little sun: picking it up permanently lifts the whole fog of war."""
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
@@ -2038,6 +2102,7 @@ HANDLERS = {
     "z": lambda p, t, **k: _draw_black_hole(p, t),
     "X": lambda p, t, **k: _draw_surprise(p, t),
     "e": lambda p, t, **k: _draw_petarda(p, t),
+    "F": lambda p, t, **k: _draw_firework(p, t),
     "~": lambda p, t, **k: _draw_dense_fog(p, t),
 }
 

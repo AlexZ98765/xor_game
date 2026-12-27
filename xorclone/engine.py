@@ -61,6 +61,7 @@ SPIKES = 32         # "z" — hedgehog: destroys pushed/moving objects, kills sh
 SUN = 33            # "*" — little sun: permanently clears the whole fog of war
 SURPRISE = 34       # "X" — surprise box: configurable minimum masks for the exit
 PETARDA = 35        # "e" — petarda: slides like a doll, explodes in its own cell on an active hit
+FIREWORK = 36       # "F" — firework: slides like a doll; explodes on explosives/shields
 
 PLAYER_NAMES = {0: "Questor", 1: "Magus"}
 
@@ -101,6 +102,7 @@ CHAR_TO_ICON = {
     "*": SUN,
     "X": SURPRISE,
     "e": PETARDA,
+    "F": FIREWORK,
 }
 
 ICON_TO_CHAR = {
@@ -140,6 +142,7 @@ ICON_TO_CHAR = {
     SUN: "*",
     SURPRISE: "X",
     PETARDA: "e",
+    FIREWORK: "F",
 }
 
 # ---------------------------------------------------------------------------
@@ -163,6 +166,8 @@ DEVICE_ICONS = frozenset({
     LEVER, PLATE, LEVER_GATE, PLATE_GATE, TURN_L, TURN_R, TURN_U, TURN_D,
 })
 BOMB_ICONS = frozenset({H_BOMB, V_BOMB, UP_BOMB, RIGHT_BOMB})
+EXPLOSIVE_ICONS = BOMB_ICONS | {PETARDA, FIREWORK}
+FIREWORK_TRIGGERS = EXPLOSIVE_ICONS | {PLAYER0, PLAYER1}
 HORIZONTAL_BOMBS = frozenset({H_BOMB, UP_BOMB})
 VERTICAL_BOMBS = frozenset({V_BOMB, RIGHT_BOMB})
 # Gravity movers that fly on their own (break glass, are destroyed by spikes).
@@ -227,6 +232,7 @@ ACTIONS = {
     SUN: (MVI_NONE, CT_PICKUP, 0, 0),
     SURPRISE: (MVI_NONE, CT_PICKUP, 0, 0),
     PETARDA: (MVI_NONE, CT_HARDPUSH, 0, 0),
+    FIREWORK: (MVI_NONE, CT_HARDPUSH, 0, 0),
 }
 
 STATUS_PLAYING = "playing"
@@ -720,7 +726,7 @@ class GameState:
         if to in (WALL, CRACKED_WALL):
             return CT_BLOCK
         if to == FENCE:
-            return CT_BLOCK if from_obj in (DOLL, PETARDA) else CT_PASS
+            return CT_BLOCK if from_obj in (DOLL, PETARDA, FIREWORK) else CT_PASS
         if to == GLASS:
             if from_obj == RAM:
                 return CT_PASS
@@ -733,6 +739,12 @@ class GameState:
             if from_obj in GRAVITY_MOVERS:
                 return CT_EXPLODE
             return CT_BLOCK
+        # Any explosive (gravity bomb or sliding petarda/firework) that runs
+        # into a firework makes it detonate.  Gravity movers that did not move
+        # in this action (moves_count == 0) only rest against it and are
+        # filtered out by the caller.
+        if to == FIREWORK and from_obj in EXPLOSIVE_ICONS:
+            return CT_EXPLODE
         if to in TURN_DIR:
             return CT_PASS if TURN_DIR[to] == mv.dir else CT_BLOCK
         if to in (LEVER, PLATE):
@@ -747,7 +759,7 @@ class GameState:
         _, cont, _, cont_dir = ACTIONS[to]
         if cont == CT_BLOCK or cont == CT_PASS:
             return cont
-        if from_obj in (DOLL, PETARDA):
+        if from_obj in (DOLL, PETARDA, FIREWORK):
             return CT_BLOCK
         if cont == CT_FILTER:
             return CT_PASS if (cont_dir & mv.dir) else CT_BLOCK
@@ -839,6 +851,9 @@ class GameState:
             while cmv is not None:
                 cmv_next = cmv.chain
                 cont = self._move_object_init(cmv)
+                if (cont == CT_EXPLODE and cmv.to_obj == FIREWORK
+                        and cmv.moves_count == 0):
+                    cont = CT_BLOCK
                 if ACTIONS[cmv.to_obj][0] == MVI_PLAYER and cmv.moves_count > 0:
                     self._player_death(cmv.to_obj, cmv.to_x, cmv.to_y)
                     cont = CT_PASS
@@ -872,6 +887,12 @@ class GameState:
                 elif cont == CT_EXPLODE:
                     if cmv.to_obj == PETARDA:
                         self._explode_petarda(ml.current, cmv)
+                    elif cmv.to_obj == FIREWORK:
+                        self._explode_firework(cmv.to_x, cmv.to_y, cmv.dir)
+                        if cmv.chain is not None:
+                            ml.current.xmv = cmv.chain
+                        else:
+                            ml.unlink(ml.current)
                     else:
                         self._explode_process_detonator(ml.current)
                     cmv = cmv_next
@@ -932,6 +953,54 @@ class GameState:
         self.events.append(("toggle", self.wall_vis, x, y))
 
     # ------------------------------------------------------------------
+    def _explode_firework(self, fx: int, fy: int, direction: int) -> None:
+        """Firework blast: own cell + 1 up/down/left/right.
+
+        Other explosives caught in the cross (including bombs) are simply
+        destroyed and do not detonate themselves.  Shields in the cross die.
+        """
+        grid = self.grid
+        cells: list[tuple[int, int, int]] = []
+        cleared: list[tuple[int, int]] = []
+        dead: list[int] = []
+        blast = ((fx, fy), (fx, fy - 1), (fx, fy + 1),
+                 (fx - 1, fy), (fx + 1, fy))
+        for bx, by in blast:
+            if bx <= 0 or bx > W - 2 or by <= 0 or by > H - 2:
+                continue
+            idx = by * W + bx
+            icon = grid[idx]
+            self._destroy_device(idx)
+            grid[idx] = SPACE
+            cells.append((bx, by, icon))
+            cleared.append((bx, by))
+            if icon in (PLAYER0, PLAYER1):
+                dead.append(icon)
+            elif icon == SWITCH:
+                self._toggle_walls(bx, by)
+            elif icon == MASK:
+                self.events.append(("mask_destroyed", bx, by))
+            elif icon == SURPRISE:
+                self._activate_surprise(bx, by)
+        self.events.append((
+            "explode", FIREWORK, fx, fy, tuple(cells), direction,
+        ))
+        if dead:
+            for icon in dead[:2]:
+                self._player_death(icon, fx, fy)
+            for p in (0, 1):
+                if not self.alive[p]:
+                    self.players[p] = None
+        specs: list[tuple[int, int, int]] = []
+        for cx, cy in cleared:
+            specs.extend((
+                (cx, cy - 1, DOWN),
+                (cx, cy + 1, UP),
+                (cx - 1, cy, RIGHT),
+                (cx + 1, cy, LEFT),
+            ))
+        self._spawn_blast_chains(specs)
+
     def _explode_petarda(self, detlnk: _Link, detmv: Move) -> None:
         """Petarda blast: only its own cell and the object that hit it."""
         px, py = detmv.to_x, detmv.to_y
@@ -1059,10 +1128,25 @@ class GameState:
 
     # ------------------------------------------------------------------
     def _slide_doll(self, omv: Move) -> None:
-        """Continue sliding a pushed doll/petarda until blocked (or spikes)."""
+        """Continue sliding a pushed doll/petarda/firework until blocked."""
         grid = self.grid
         obj = omv.from_obj
         while True:
+            if obj == FIREWORK:
+                tx = omv.from_x + DELTA_X[omv.dir]
+                ty = omv.from_y + DELTA_Y[omv.dir]
+                if 0 <= tx < W and 0 <= ty < H:
+                    if grid[ty * W + tx] in FIREWORK_TRIGGERS:
+                        self._explode_firework(omv.from_x, omv.from_y,
+                                               omv.dir)
+                        return
+            elif obj == PETARDA:
+                tx = omv.from_x + DELTA_X[omv.dir]
+                ty = omv.from_y + DELTA_Y[omv.dir]
+                if (0 <= tx < W and 0 <= ty < H
+                        and grid[ty * W + tx] == FIREWORK):
+                    self._explode_firework(tx, ty, omv.dir)
+                    return
             res = self._move_object_init(omv)
             if res == CT_PASS:
                 nx, ny = omv.to_x, omv.to_y
@@ -1159,17 +1243,19 @@ class GameState:
         return True
 
     def _pushed_process_new_pos(self, omv: Move) -> None:
-        if omv.from_obj not in (DOLL, PETARDA):
+        if omv.from_obj not in (DOLL, PETARDA, FIREWORK):
             omv.dir = ACTIONS[omv.from_obj][2]
         omv.from_x, omv.from_y = omv.to_x, omv.to_y
-        if omv.from_obj in (DOLL, PETARDA):
+        if omv.from_obj in (DOLL, PETARDA, FIREWORK):
             self._slide_doll(omv)
             return
         if omv.from_obj == RAM:
             return
         omv.gravity = True
         res = self._move_object_init(omv)
-        if res == CT_PASS:
+        if res == CT_EXPLODE and omv.to_obj == FIREWORK:
+            self._explode_firework(omv.to_x, omv.to_y, omv.dir)
+        elif res == CT_PASS:
             chain = self._create_gravity_chain(omv.from_x, omv.from_y, omv.dir)
             if chain is not None:
                 self._move_gravity_process(chain)
@@ -1182,6 +1268,13 @@ class GameState:
         omv = Move(pmv.to_x, pmv.to_y, 0, pmv.dir)
         res = self._move_object_init(omv)
         obj = omv.from_obj
+        if obj == FIREWORK and omv.to_obj in FIREWORK_TRIGGERS:
+            self._explode_firework(omv.from_x, omv.from_y, omv.dir)
+            return True
+        if (res == CT_EXPLODE and omv.to_obj == FIREWORK
+                and obj in EXPLOSIVE_ICONS):
+            self._explode_firework(omv.to_x, omv.to_y, omv.dir)
+            return True
         if obj == RAM:
             return self._move_hard_push_ram(pmv)
 
@@ -1221,9 +1314,13 @@ class GameState:
         self._enter_cell(pmv.to_x, pmv.to_y)
 
         omv.from_x, omv.from_y = omv.to_x, omv.to_y
+        pusher = pmv.from_obj
+        pusher_idx = pusher - PLAYER0 if pusher in (PLAYER0, PLAYER1) else None
         self._pushed_process_new_pos(omv)
         self._process_old_pos(pmv)
-        self.players[self.cur] = (pmv.to_x, pmv.to_y)
+        if pusher_idx is None or (self.alive[pusher_idx]
+                                  and self.cur == pusher_idx):
+            self.players[self.cur] = (pmv.to_x, pmv.to_y)
         pmv.from_obj = pmv.to_obj
         pmv.from_x, pmv.from_y = pmv.to_x, pmv.to_y
         return True

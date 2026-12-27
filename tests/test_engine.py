@@ -14,6 +14,7 @@ from xorclone.engine import (
     DOLL,
     DOWN,
     FENCE,
+    FIREWORK,
     FISH,
     GLASS,
     H_BOMB,
@@ -26,6 +27,7 @@ from xorclone.engine import (
     PLATE,
     PLATE_GATE,
     PLAYER0,
+    PLAYER1,
     PETARDA,
     RIGHT,
     RIGHT_BOMB,
@@ -1365,6 +1367,173 @@ class TestSurpriseAndMessages(unittest.TestCase):
         self.assertIn("message", kinds)
         self.assertIn("won", kinds)
         self.assertLess(kinds.index("message"), kinds.index("won"))
+
+
+class TestFirework(unittest.TestCase):
+    def test_firework_slides_like_doll_and_stops_on_passive_objects(self):
+        rows = room((1, 1, 15, 15), {
+            (2, 15): "B", (3, 15): "F", (8, 15): "m", (14, 15): "A",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (3, 15))
+        self.assertEqual(char_at(st, 7, 15), "F")
+        self.assertEqual(char_at(st, 8, 15), "m")
+        self.assertNotIn("explode", [e[0] for e in st.events])
+        self.assertEqual(st.moves_used, 1)
+        self.assertTrue(st.undo())
+        self.assertEqual(char_at(st, 3, 15), "F")
+        self.assertEqual(char_at(st, 2, 15), "B")
+
+    def test_firework_hitting_bomb_explodes_cross_without_bomb_chain(self):
+        rows = room((1, 1, 15, 17), {
+            (2, 15): "B",
+            (3, 15): "F",
+            # Trigger bomb rests on a mask; the mask is diagonally outside
+            # the firework cross and must survive.
+            (8, 15): "b", (8, 16): "m",
+            # Second bomb in the cross: destroyed, but must not explode
+            # itself (its horizontal blast would hit the masks on its sides).
+            (7, 16): "b", (7, 17): "#",
+            (6, 16): "m", (9, 15): "m",
+            # Cross cell destroyed by the firework (the left cell is the
+            # vacated path the firework slid along).
+            (7, 14): "m",
+            # Diagonal/outer cells that must survive.
+            (6, 14): "m", (8, 14): "m", (7, 13): "m",
+            (14, 17): "A",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (3, 15))
+        self.assertEqual(st.moves_used, 1)
+        explosions = [e for e in st.events if e[0] == "explode"]
+        self.assertEqual(len(explosions), 1)
+        explode = explosions[0]
+        self.assertEqual(explode[1], FIREWORK)
+        self.assertEqual((explode[2], explode[3]), (7, 15))
+        self.assertEqual(explode[5], RIGHT)
+        cells = {(x, y): icon for x, y, icon in explode[4]}
+        self.assertEqual(cells, {
+            (7, 15): FIREWORK,
+            (7, 14): MASK,
+            (7, 16): H_BOMB,
+            (6, 15): SPACE,
+            (8, 15): H_BOMB,
+        })
+        for x, y in ((7, 15), (7, 14), (7, 16), (6, 15), (8, 15)):
+            self.assertEqual(char_at(st, x, y), ".")
+        for x, y in ((6, 14), (8, 14), (7, 13), (6, 16), (8, 16), (9, 15)):
+            self.assertEqual(char_at(st, x, y), "m")
+        self.assertEqual(st.masks_destroyed, 1)
+        self.assertTrue(st.undo())
+        self.assertEqual(char_at(st, 3, 15), "F")
+        self.assertEqual(char_at(st, 8, 15), "b")
+        self.assertEqual(char_at(st, 7, 16), "b")
+        self.assertEqual(char_at(st, 7, 14), "m")
+        self.assertEqual(char_at(st, 2, 15), "B")
+        self.assertEqual(st.masks_destroyed, 0)
+
+    def test_pushing_firework_into_adjacent_bomb_hits_the_pusher(self):
+        rows = room((1, 1, 15, 16), {
+            (2, 15): "B", (3, 15): "F",
+            (4, 15): "b", (4, 16): "m",
+            (14, 16): "A",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.status, STATUS_PLAYING)
+        self.assertFalse(st.alive[0])
+        self.assertTrue(st.alive[1])
+        self.assertEqual(st.cur, 1)
+        self.assertEqual(st.active_pos(), (14, 16))
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(explode[1], FIREWORK)
+        self.assertEqual((explode[2], explode[3]), (3, 15))
+        cells = {(x, y): icon for x, y, icon in explode[4]}
+        self.assertIn((2, 15), cells)
+        self.assertIn((4, 15), cells)
+        self.assertEqual(cells[(2, 15)], PLAYER0)
+        self.assertEqual(cells[(4, 15)], H_BOMB)
+        self.assertEqual(st.icon_at(2, 15), SPACE)
+        self.assertEqual(st.icon_at(3, 15), SPACE)
+        self.assertEqual(st.icon_at(4, 15), SPACE)
+        self.assertEqual(char_at(st, 4, 16), "m")
+        self.assertIn(("death", 0, 3, 15), st.events)
+        self.assertTrue(st.undo())
+        self.assertEqual(st.cur, 0)
+        self.assertEqual(char_at(st, 2, 15), "B")
+        self.assertEqual(char_at(st, 3, 15), "F")
+        self.assertEqual(char_at(st, 4, 15), "b")
+
+    def test_firework_sliding_into_second_shield_explodes_it(self):
+        rows = room((1, 1, 15, 15), {
+            (2, 15): "B", (3, 15): "F", (8, 15): "A",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.status, STATUS_PLAYING)
+        self.assertTrue(st.alive[0])
+        self.assertFalse(st.alive[1])
+        self.assertEqual(st.active_pos(), (3, 15))
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(explode[1], FIREWORK)
+        self.assertEqual((explode[2], explode[3]), (7, 15))
+        cells = {(x, y): icon for x, y, icon in explode[4]}
+        self.assertEqual(cells[(8, 15)], PLAYER1)
+        self.assertEqual(st.grid.count(PLAYER1), 0)
+        self.assertIn(("death", 1, 7, 15), st.events)
+
+    def test_firework_and_petarda_trigger_each_other(self):
+        # Firework slides into a petarda: firework explodes in place.
+        rows = room((1, 1, 15, 15), {
+            (2, 15): "B", (3, 15): "F", (8, 15): "e", (14, 15): "A",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (3, 15))
+        self.assertEqual(st.grid.count(FIREWORK), 0)
+        self.assertEqual(st.grid.count(PETARDA), 0)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(explode[1], FIREWORK)
+        self.assertEqual((explode[2], explode[3]), (7, 15))
+
+        # A pushed petarda slides into a stationary firework: the firework
+        # explodes at its own cell and destroys the petarda.
+        rows = room((1, 1, 15, 15), {
+            (2, 15): "B", (3, 15): "e", (8, 15): "F", (14, 15): "A",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (3, 15))
+        self.assertEqual(st.grid.count(FIREWORK), 0)
+        self.assertEqual(st.grid.count(PETARDA), 0)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(explode[1], FIREWORK)
+        self.assertEqual((explode[2], explode[3]), (8, 15))
+
+    def test_falling_bomb_touching_firework_explodes_it_without_chain(self):
+        rows = room((1, 1, 15, 16), {
+            (8, 12): "b", (8, 13): "B", (8, 15): "F",
+            (7, 15): "m", (9, 15): "m", (8, 16): "m",
+            (7, 14): "m", (9, 14): "m",
+            (14, 16): "A",
+        })
+        st = GameState(rows)
+        st.do_move(RIGHT)  # shield leaves (8,13); bomb falls onto firework
+        self.assertEqual(st.active_pos(), (9, 13))
+        explosions = [e for e in st.events if e[0] == "explode"]
+        self.assertEqual(len(explosions), 1)
+        explode = explosions[0]
+        self.assertEqual(explode[1], FIREWORK)
+        self.assertEqual((explode[2], explode[3]), (8, 15))
+        cells = {(x, y): icon for x, y, icon in explode[4]}
+        self.assertEqual(cells[(8, 14)], H_BOMB)
+        for x, y in ((8, 15), (8, 14), (8, 16), (7, 15), (9, 15)):
+            self.assertEqual(char_at(st, x, y), ".")
+        for x, y in ((7, 14), (9, 14)):
+            self.assertEqual(char_at(st, x, y), "m")
+        self.assertEqual(st.masks_destroyed, 3)
 
 
 class TestDenseFog(unittest.TestCase):

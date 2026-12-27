@@ -291,9 +291,9 @@ class TestValidate(unittest.TestCase):
     def test_palette_covers_every_editor_character(self):
         # Every tile (including the cracked wall and all extended objects) is
         # available as an editor brush, in palette order.
-        self.assertEqual(len(TILE_ORDER), 36)
+        self.assertEqual(len(TILE_ORDER), 37)
         self.assertEqual(set(TILE_ORDER), set(TILE_NAMES))
-        expected = set(".mscgwbpdxt*GTAB#!ruhqfeilLoNn><^vzX")
+        expected = set(".mscgwbpdxt*GTAB#!ruhqfeilLoNn><^vzXF")
         self.assertEqual(set(TILE_ORDER), expected)
         self.assertIn("!", TILE_ORDER)
         self.assertIn("!", TILE_NAMES)

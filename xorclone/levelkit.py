@@ -32,7 +32,7 @@ MAP_VERSION = 1
 # Characters in the order they are shown in the editor palette.
 TILE_ORDER: tuple[str, ...] = (
     ".", "#", "!", "m", "x", "t", "*", "G", "g", "w",
-    "s", "c", "r", "u", "b", "p", "h", "q", "e", "d", "i",
+    "s", "c", "r", "u", "b", "p", "h", "q", "e", "F", "d", "i",
     "L", "o", "n", "N", ">", "<", "^", "v", "z", "f", "l",
     "T", "A", "B", "X",
 )
@@ -57,6 +57,7 @@ TILE_NAMES: dict[str, str] = {
     "h": "Баллон",
     "q": "Реактив",
     "e": "Петарда",
+    "F": "Фейерверк",
     "d": "Кукла",
     "i": "Каменный истукан",
     "L": "Рычаг",
@@ -84,9 +85,9 @@ DENSE_FOG_CHAR = "~"   # editor-only overlay brush (not a map-row symbol)
 ORIGINAL_TILE_CHARS = frozenset(".#mGtxgwTscbpdAB")
 NEW_OBJECT_CHARS = (frozenset(TILE_NAMES) - ORIGINAL_TILE_CHARS) | {DENSE_FOG_CHAR}
 # Chars of stationary objects that may carry a custom popup message.  Moving
-# objects (fish, chicken, bombs, swift, hedgehog, doll, idol, shields) and
-# empty floor are excluded.
-MOVING_OBJECT_CHARS = frozenset("scbprhuqediAB")
+# objects (fish, chicken, bombs, swift, hedgehog, doll, petarda, firework,
+# idol, shields) and empty floor are excluded.
+MOVING_OBJECT_CHARS = frozenset("scbprhuqediABF")
 MESSAGE_STATIC_CHARS = frozenset(TILE_NAMES) - MOVING_OBJECT_CHARS - {"."}
 
 # World rule for resting gravity objects (editor/generator authoring rule;

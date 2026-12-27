@@ -15,8 +15,8 @@ from PySide6.QtWidgets import QWidget
 
 from . import animations, config, theme, tiles
 from .engine import (
-    BALLOON, CHICKEN, DOLL, EXIT, FISH, H_BOMB, H_FIELD,
-    ICON_TO_CHAR, MASK, PLAYER0, PLAYER1, RAM,
+    BALLOON, CHICKEN, DOLL, EXIT, FIREWORK, FISH, H_BOMB, H_FIELD,
+    ICON_TO_CHAR, MASK, PETARDA, PLAYER0, PLAYER1, RAM,
     RIGHT_BOMB, SWIFT, TELEPORT, UP_BOMB,
     V_BOMB, V_FIELD, GameState, W, H,
 )
@@ -846,7 +846,8 @@ class BoardView(QWidget):
                 continue
             _, icon, fx, fy, tx, ty = ev
             if icon not in (FISH, CHICKEN, H_BOMB, V_BOMB, DOLL,
-                            SWIFT, BALLOON, UP_BOMB, RIGHT_BOMB, RAM):
+                            PETARDA, FIREWORK, SWIFT, BALLOON, UP_BOMB,
+                            RIGHT_BOMB, RAM):
                 continue
             # One physical object can move many cells in an action, and its
             # moves may be interleaved with moves of other objects (for

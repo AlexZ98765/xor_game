@@ -1217,7 +1217,7 @@ class TestFieldTileVisuals(UITestCase):
         from xorclone.engine import GameState
         from xorclone.game import MINI_COLORS, MINI_GATE_OPEN, paint_minimap
 
-        for ch in "*ruhqfeilLoNn><^vzX":
+        for ch in "*ruhqfeilLoNn><^vzXF":
             self.assertIn(ch, MINI_COLORS)
         rows = room((1, 1, 30, 30), {
             (2, 2): "B", (29, 29): "A",
@@ -1313,7 +1313,7 @@ class TestFieldTileVisuals(UITestCase):
 
         from xorclone.levelkit import NEW_OBJECT_CHARS
         new_chars = [char for char, *_ in LEGEND_NEW]
-        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzX~"))
+        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzXF~"))
         self.assertEqual(set(new_chars), set(NEW_OBJECT_CHARS))
         self.assertEqual(len(new_chars), len(set(new_chars)))
         old_chars = {char for char, *_ in LEGEND}

@@ -32,10 +32,12 @@ from .engine import (
     CHICKEN,
     DOLL,
     DOWN,
+    FIREWORK,
     FISH,
     H_BOMB,
     ICON_TO_CHAR,
     LEFT,
+    PETARDA,
     PLAYER0,
     PLAYER1,
     RIGHT,
@@ -77,6 +79,7 @@ MINI_COLORS = {
     "h": "#ff6bcb",   # balloon ("Баллон")
     "q": "#a6e85a",   # reactive ("Реактив")
     "e": "#ff5c5c",   # petarda ("Петарда")
+    "F": "#ff4fb8",   # firework ("Фейерверк"): bright magenta
     "d": "#ff7ad9",   # doll: pink
     "i": "#c3ccdf",   # stone idol
     "f": "#c89b6a",   # wattle fence
@@ -585,7 +588,7 @@ class GamePage(QWidget):
         Qt.Key.Key_S: DOWN,
     }
 
-    SLIDE_ICONS = (FISH, CHICKEN, H_BOMB, V_BOMB, DOLL)
+    SLIDE_ICONS = (FISH, CHICKEN, H_BOMB, V_BOMB, DOLL, PETARDA, FIREWORK)
 
     def __init__(self, levels: list[Level], save: SaveData, audio: SoundEngine, parent=None):
         super().__init__(parent)
