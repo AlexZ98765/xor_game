@@ -1,7 +1,7 @@
 {
   "format": "xorclone-map-pack",
   "version": 1,
-  "title": "my_maps",
+  "title": "!my_maps",
   "maps": [
     {
       "title": "The Decoder +",
@@ -40,6 +40,7 @@
         "################################"
       ],
       "settings": {
+        "start_message": "Это снова ты?\n\nТут нет ничего особенного.\n\nВсё тот же [Сюрприз (чёрный ящик)]OR^2...",
         "message": [
           {
             "obj_coords": [9,23],
