@@ -1424,17 +1424,18 @@ def _draw_chemical_flask(p: QPainter, t: float) -> None:
 def _draw_fence(p: QPainter, t: float) -> None:
     """X-поле ``f``: искровой энергетический крест (стопорит только куклу)."""
     tt = t or 0.0
-    pulse = 0.5 + 0.5 * math.sin(tt * 6.5)
-    surge = 0.5 + 0.5 * math.sin(tt * 11.0 + 1.2)
-    _glow(p, 12.0, 12.0, 11.5, "#ff7a3d", 0.18 + 0.10 * pulse)
+    pulse = 0.5 + 0.5 * math.sin(tt * 5.2)
+    surge = 0.5 + 0.5 * math.sin(tt * 8.0 + 1.2)
+    beat = 0.5 + 0.5 * math.sin(tt * 3.4 + 0.5)
+    _glow(p, 12.0, 12.0, 11.5, "#ff7a3d", 0.14 + 0.24 * pulse)
     panel = QRectF(2.4, 2.4, 19.2, 19.2)
     grad = QLinearGradient(0.0, 2.4, 0.0, 21.6)
     grad.setColorAt(0.0, QColor("#191426"))
     grad.setColorAt(1.0, QColor("#0b0a16"))
-    p.setPen(_pen("#9c4b52", 0.8, 0.55 + 0.25 * pulse))
+    p.setPen(_pen("#9c4b52", 0.8 + 0.25 * beat, 0.35 + 0.6 * beat))
     p.setBrush(QBrush(grad))
     p.drawRoundedRect(panel, 3.2, 3.2)
-    _glow(p, 12.0, 12.0, 8.5, "#ff4d3d", 0.08 + 0.08 * pulse)
+    _glow(p, 12.0, 12.0, 8.5 + 1.5 * pulse, "#ff4d3d", 0.06 + 0.18 * pulse)
 
     # Four jagged energy arms meeting at a bright, throbbing core.
     arms = (
@@ -1444,61 +1445,77 @@ def _draw_fence(p: QPainter, t: float) -> None:
         ((19.1, 19.1), (16.3, 16.0), (14.6, 14.0), 5.1),
     )
     for (ox, oy), (x1, y1), (x2, y2), phase in arms:
-        j1 = 0.24 * math.sin(tt * 9.0 + phase)
-        j2 = 0.20 * math.sin(tt * 11.5 + phase + 0.9)
+        j1 = 0.46 * math.sin(tt * 7.0 + phase)
+        j2 = 0.38 * math.sin(tt * 8.8 + phase + 0.9)
         path = QPainterPath()
         path.moveTo(ox, oy)
         path.lineTo(x1 + j1, y1 - j1 * 0.6)
         path.lineTo(x2 - j2, y2 + j2 * 0.8)
         path.lineTo(12.0, 12.0)
         p.setBrush(NO_BRUSH)
-        p.setPen(_pen("#ff4d3d", 3.0, 0.22 + 0.14 * pulse))
+        p.setPen(_pen("#ff4d3d", 3.2 + 0.8 * beat, 0.16 + 0.34 * pulse))
         p.drawPath(path)
-        p.setPen(_pen("#ff7a3d", 1.75, 0.82 + 0.16 * surge))
+        p.setPen(_pen("#ff7a3d", 1.75 + 0.35 * pulse, 0.7 + 0.3 * surge))
         p.drawPath(path)
-        p.setPen(_pen("#fff0c2", 0.65, 0.68 + 0.3 * surge))
+        p.setPen(_pen("#fff0c2", 0.65 + 0.25 * pulse, 0.55 + 0.45 * surge))
         p.drawPath(path)
-        flick = 0.5 + 0.5 * math.sin(tt * 12.0 + phase)
-        _glow(p, ox, oy, 1.7 + 0.7 * flick, "#ffb347", 0.42 + 0.25 * flick)
+        flick = 0.5 + 0.5 * math.sin(tt * 9.0 + phase)
+        _glow(p, ox, oy, 1.7 + 1.3 * flick, "#ffb347", 0.35 + 0.4 * flick)
         p.setPen(NO_PEN)
-        p.setBrush(_c("#fffbe8", 0.72 + 0.26 * flick))
-        r = 0.42 + 0.12 * flick
+        p.setBrush(_c("#fffbe8", 0.62 + 0.38 * flick))
+        r = 0.42 + 0.28 * flick
         p.drawEllipse(QPointF(ox, oy), r, r)
 
-    # Charged core with a breathing halo and crossing glints.
-    core_r = 4.0 + 0.55 * pulse
+    # Charged core with a breathing halo and rotating crossing glints.
+    core_r = 3.1 + 1.45 * pulse
     core = QRadialGradient(QPointF(12.0, 12.0), core_r)
     core.setColorAt(0.0, _c("#ffffff", 0.96))
-    core.setColorAt(0.38, _c("#ffd166", 0.72 + 0.1 * surge))
+    core.setColorAt(0.38, _c("#ffd166", 0.55 + 0.3 * surge))
     core.setColorAt(1.0, _c("#ff4d3d", 0.0))
     p.setPen(NO_PEN)
     p.setBrush(QBrush(core))
     p.drawEllipse(QPointF(12.0, 12.0), core_r, core_r)
-    arm_len = 2.3 + 0.55 * pulse
-    p.setPen(_pen("#fff3c4", 0.85, 0.82 + 0.18 * surge))
-    p.drawLine(QPointF(12.0 - arm_len, 12.0), QPointF(12.0 + arm_len, 12.0))
-    p.drawLine(QPointF(12.0, 12.0 - arm_len), QPointF(12.0, 12.0 + arm_len))
-    diag = 1.0 + 0.45 * surge
-    p.setPen(_pen("#ffd166", 0.6, 0.5 + 0.4 * surge))
-    p.drawLine(QPointF(12.0 - diag, 12.0 - diag), QPointF(12.0 + diag, 12.0 + diag))
-    p.drawLine(QPointF(12.0 + diag, 12.0 - diag), QPointF(12.0 - diag, 12.0 + diag))
+    arm_len = 1.9 + 1.0 * pulse
+    angle = tt * 1.9
+    p.setPen(_pen("#fff3c4", 0.85, 0.65 + 0.35 * surge))
+    for k in range(2):
+        ang = angle + k * math.pi / 2.0
+        dx = arm_len * math.cos(ang)
+        dy = arm_len * math.sin(ang)
+        p.drawLine(QPointF(12.0 - dx, 12.0 - dy), QPointF(12.0 + dx, 12.0 + dy))
+    diag = 0.8 + 0.9 * surge
+    p.setPen(_pen("#ffd166", 0.6, 0.35 + 0.6 * surge))
+    ang2 = -angle * 0.7 + math.pi / 4.0
+    for k in range(2):
+        a = ang2 + k * math.pi / 2.0
+        dx = diag * math.cos(a)
+        dy = diag * math.sin(a)
+        p.drawLine(QPointF(12.0 - dx, 12.0 - dy), QPointF(12.0 + dx, 12.0 + dy))
     p.setPen(NO_PEN)
     p.setBrush(_c("#ffffff", 0.95))
-    p.drawEllipse(QPointF(12.0, 12.0), 1.1 + 0.25 * pulse, 1.1 + 0.25 * pulse)
+    p.drawEllipse(QPointF(12.0, 12.0), 0.9 + 0.5 * pulse, 0.9 + 0.5 * pulse)
 
-    # Flickering sparks hanging around the charged cross.
+    # Two energy motes orbiting the core, plus flickering sparks.
+    for phase, col in ((0.0, "#3ee6ff"), (math.pi, "#ff4fb8")):
+        a = tt * 2.3 + phase
+        ox = 12.0 + 6.4 * math.cos(a)
+        oy = 12.0 + 6.4 * math.sin(a)
+        _glow(p, ox, oy, 2.6, col, 0.55)
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#fffbe8", 0.95))
+        p.drawEllipse(QPointF(ox, oy), 0.55, 0.55)
     for sx, sy, col, phase in (
         (8.0, 8.0, "#3ee6ff", 0.0), (16.2, 8.3, "#ff4fb8", 1.1),
         (8.3, 16.4, "#ffd166", 2.2), (16.0, 16.2, "#3ee6ff", 3.3),
         (12.0, 5.2, "#fff0c2", 4.4), (12.0, 18.9, "#fff0c2", 5.5),
     ):
-        fl = 0.5 + 0.5 * math.sin(tt * 10.0 + phase)
+        fl = 0.5 + 0.5 * math.sin(tt * 8.0 + phase)
         p.setPen(NO_PEN)
-        p.setBrush(_c(col, 0.35 + 0.62 * fl))
-        rr = 0.24 + 0.22 * fl
+        p.setBrush(_c(col, 0.2 + 0.8 * fl))
+        rr = 0.2 + 0.38 * fl
         p.drawEllipse(
-            QPointF(sx + 0.15 * math.sin(tt * 7.0 + phase),
-                    sy + 0.15 * math.cos(tt * 8.0 + phase)),
+            QPointF(sx + 0.3 * math.sin(tt * 5.5 + phase),
+                    sy + 0.3 * math.cos(tt * 6.3 + phase)),
             rr, rr,
         )
 

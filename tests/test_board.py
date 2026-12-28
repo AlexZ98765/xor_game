@@ -404,6 +404,15 @@ class BoardResizeTestCase(unittest.TestCase):
             self.assertIsNone(board._cam_anim)
             self.assertFalse(board.grab().isNull())
 
+    def test_x_field_is_in_animated_layer_not_static_base(self):
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (6, 5): "f", (7, 5): "m", (4, 8): "A",
+        })
+        board = self.make_board(rows)
+        self.assertIn((6, 5, "f"), board._fields)
+        self.app.processEvents()
+        self.assertFalse(board.grab().isNull())
+
     def test_zoom_camera_pins_active_shield_on_screen(self):
         board = self.make_board(MICRO_ROWS)
         board.set_zoom_cells(8)
