@@ -643,6 +643,38 @@ class TestExtendedObjects(unittest.TestCase):
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (6, 5))
 
+    def test_stone_idol_breaking_support_drops_resting_bomb(self):
+        # A bomb resting on a support tile smashed by the idol loses its
+        # support and must immediately fall in the same action.
+        for support, expected_event in (
+            ("!", ("wall_broken", 6, 5)),
+            ("f", ("fence_destroyed", 6, 5)),
+            ("l", ("glass_destroyed", 6, 5)),
+            ("K", ("crystal_destroyed", 6, 5)),
+        ):
+            with self.subTest(support=support):
+                st = GameState(room((1, 1, 15, 15), {
+                    (4, 5): "B", (5, 5): "i", (6, 5): support,
+                    (6, 4): "b", (2, 12): "A",
+                }))
+                st.do_move(RIGHT)
+                self.assertIn(expected_event, st.events)
+                self.assertEqual(st.icon_at(6, 15), H_BOMB)
+                self.assertNotIn("explode", [e[0] for e in st.events])
+                self.assertTrue(st.undo())
+                self.assertEqual(char_at(st, 6, 4), "b")
+                self.assertEqual(char_at(st, 6, 5), support)
+
+    def test_stone_idol_cracking_wall_keeps_bomb_supported(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "i", (6, 5): "#",
+            (6, 4): "b", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.icon_at(6, 5), CRACKED_WALL)
+        self.assertEqual(st.icon_at(6, 4), H_BOMB)
+        self.assertNotIn("wall_broken", [e[0] for e in st.events])
+
     def test_stone_idol_border_destructibles_spikes_and_gates(self):
         # The map border never breaks: pushing the idol into it just fails.
         st = GameState(room((1, 1, 15, 15), {
@@ -1239,6 +1271,24 @@ class TestSurpriseAndMessages(unittest.TestCase):
         explode = next(e for e in st.events if e[0] == "explode")
         self.assertEqual(explode[1], PETARDA)
         self.assertEqual(explode[4], ((10, 12, PETARDA),))
+
+    def test_bomb_resting_on_petarda_falls_after_petarda_is_hit(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (7, 5): "B", (8, 5): "c", (9, 5): "#",
+            (5, 5): "e", (5, 4): "b",
+            (2, 12): "A",
+        }))
+        st.do_move(UP)
+        self.assertEqual(st.grid.count(PETARDA), 0)
+        self.assertEqual(st.grid.count(CHICKEN), 0)
+        self.assertEqual(st.icon_at(5, 15), H_BOMB)
+        self.assertNotIn("b", "".join(st.to_rows()[:15]))
+        explode_icons = [e[1] for e in st.events if e[0] == "explode"]
+        self.assertEqual(explode_icons, [PETARDA])
+        self.assertTrue(st.undo())
+        self.assertEqual(char_at(st, 5, 4), "b")
+        self.assertEqual(char_at(st, 5, 5), "e")
+        self.assertEqual(char_at(st, 8, 5), "c")
 
     def test_explosion_activates_configured_surprise_and_undo_rolls_back(self):
         rows = room((1, 1, 15, 15), {

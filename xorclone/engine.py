@@ -1041,6 +1041,17 @@ class GameState:
         # Sanity: the attacker tile is gone from the origin cell as well.
         if self.icon_at(ax, ay) == attacker and attacker not in (PLAYER0, PLAYER1):
             self.grid[ay * W + ax] = SPACE
+        # Movers resting on the petarda (or on the consumed attacker) lose
+        # their support and must continue moving in the same action.
+        specs: list[tuple[int, int, int]] = []
+        for cx, cy in ((px, py), (ax, ay)):
+            specs.extend((
+                (cx, cy - 1, DOWN),
+                (cx, cy + 1, UP),
+                (cx - 1, cy, RIGHT),
+                (cx + 1, cy, LEFT),
+            ))
+        self._spawn_blast_chains(specs)
 
     def _explode_process_detonator(self, detlnk: _Link) -> None:
         detmv = detlnk.xmv
@@ -1209,6 +1220,7 @@ class GameState:
         ram_x0, ram_y0 = pmv.to_x, pmv.to_y
         omv = Move(ram_x0, ram_y0, 0, pmv.dir)
         moved = False
+        wake_cells: list[tuple[int, int]] = []
         while True:
             res = self._move_object_init(omv)
             if res == CT_PASS:
@@ -1225,6 +1237,9 @@ class GameState:
                     self.events.append(("glass_destroyed", nx, ny))
                 elif destroyed == CRYSTAL:
                     self.events.append(("crystal_destroyed", nx, ny))
+                if destroyed in (H_FIELD, V_FIELD, FENCE, GLASS, CRYSTAL):
+                    if (nx, ny) not in wake_cells:
+                        wake_cells.append((nx, ny))
                 self._enter_cell(nx, ny)
                 omv.from_x, omv.from_y = nx, ny
                 moved = True
@@ -1246,6 +1261,8 @@ class GameState:
                 else:
                     grid[ti] = SPACE
                     self.events.append(("wall_broken", tx, ty))
+                    if (tx, ty) not in wake_cells:
+                        wake_cells.append((tx, ty))
                 self._vacate_cell(omv.from_x, omv.from_y)
                 self._wake_perpendicular_movers(omv.from_x, omv.from_y, pmv.dir)
                 moved = True
@@ -1266,6 +1283,12 @@ class GameState:
         self.players[self.cur] = (ram_x0, ram_y0)
         pmv.from_obj = pmv.to_obj
         pmv.from_x, pmv.from_y = ram_x0, ram_y0
+        # Support tiles smashed by the idol release any movers resting on
+        # them; wake them after the idol/shield movement has settled.
+        for wx, wy in wake_cells:
+            if (wx, wy) == (omv.from_x, omv.from_y):
+                continue
+            self._wake_perpendicular_movers(wx, wy, pmv.dir)
         return True
 
     def _pushed_process_new_pos(self, omv: Move) -> None:
