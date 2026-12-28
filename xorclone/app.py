@@ -153,7 +153,8 @@ class MainWindow(QMainWindow):
         # return path lands on the maps that are being played.
         if not self._play_custom_levels(levels, 0, from_editor=False, editor_return=True):
             return
-        self.editor.set_pack(levels, 0, source=Path(path).name)
+        self.editor.set_pack(levels, 0, source=Path(path).name,
+                             file_path=path)
 
     def _return_to_editor(self) -> None:
         """Return to the editor after playing a map launched from it."""

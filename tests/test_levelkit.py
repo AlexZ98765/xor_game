@@ -51,9 +51,9 @@ class TestValidate(unittest.TestCase):
         bad[5] = bad[5][:5] + "Z" + bad[5][6:]
         self.assertTrue(any("Неизвестный символ" in e for e in validate_rows(bad).errors))
 
-        no_b = [r.replace("B", ".") for r in rows]
+        no_b = [r.replace("A", ".") for r in rows]
         self.assertTrue(any("Квестор" in e for e in validate_rows(no_b).errors))
-        no_a = [r.replace("A", ".") for r in rows]
+        no_a = [r.replace("B", ".") for r in rows]
         self.assertTrue(any("Магус" in e for e in validate_rows(no_a).errors))
         no_g = [r.replace("G", ".") for r in rows]
         self.assertTrue(any("выход" in e for e in validate_rows(no_g).errors))
@@ -75,7 +75,7 @@ class TestValidate(unittest.TestCase):
         rows = [list(r) for r in original]
         rows[0] = ["m"] * 32
         rows[31] = ["."] * 32
-        rows[10][0] = "B"
+        rows[10][0] = "A"
         rows[10][31] = "G"
         rows[5][31] = "!"  # an existing wall variant on the frame is kept
         fixed = levelkit.enforce_border_walls("".join(r) for r in rows)
@@ -88,7 +88,7 @@ class TestValidate(unittest.TestCase):
         for y in range(1, 31):
             self.assertEqual(fixed[y][1:31], original[y][1:31])
         # short and malformed input is padded to a 32x32 walled grid
-        short = levelkit.enforce_border_walls(["...", "B"])
+        short = levelkit.enforce_border_walls(["...", "A"])
         self.assertEqual(len(short), 32)
         self.assertTrue(all(len(r) == 32 for r in short))
         self.assertTrue(set(short[0]) <= {"#", "!"})
@@ -237,7 +237,7 @@ class TestValidate(unittest.TestCase):
         from tests.helpers import make_rows
 
         def rows_with(**placements):
-            base = {(4, 4): "B", (5, 4): "A", (8, 4): "G", (9, 4): "m"}
+            base = {(4, 4): "A", (5, 4): "B", (8, 4): "G", (9, 4): "m"}
             base.update({tuple(map(int, k.split(","))): v for k, v in placements.items()})
             return make_rows(((4, 4, 20, 18),), base)
 
@@ -434,7 +434,7 @@ class TestValidate(unittest.TestCase):
         from tests.helpers import make_rows
 
         def rows_with(placements):
-            base = {(2, 2): "B", (29, 29): "A", (28, 28): "G"}
+            base = {(2, 2): "A", (29, 29): "B", (28, 28): "G"}
             base.update(placements)
             return make_rows(((1, 1, 30, 30),), base)
 
@@ -526,7 +526,7 @@ class TestFormats(unittest.TestCase):
     def test_template_has_expected_objects(self):
         lv = template_level()
         c = lv.counts()
-        self.assertEqual((c["A"], c["B"]), (1, 1))
+        self.assertEqual((c["B"], c["A"]), (1, 1))
         self.assertEqual(c["G"], 1)
         self.assertGreaterEqual(c["m"], 1)
 
@@ -724,7 +724,7 @@ class TestFormats(unittest.TestCase):
         self.assertTrue(any("Густой туман" in e for e in v.errors), v.errors)
 
         # renumber keeps each level's settings attached.
-        moved = renumber([template_level("A"), Level(2, "B", rows, settings)])
+        moved = renumber([template_level("B"), Level(2, "A", rows, settings)])
         self.assertEqual(moved[0].settings, LevelSettings())
         self.assertEqual(moved[1].settings, settings)
 

@@ -715,9 +715,9 @@ def _embed(local: list[list[str]], ox: int, oy: int,
             gx = ox + lx
             if 0 <= gx < W:
                 grid[gy][gx] = ch
-    grid[oy + start[1]][ox + start[0]] = "B"
+    grid[oy + start[1]][ox + start[0]] = "A"
     # Remote wall niche for the second shield; no interaction with the arena.
-    grid[28][28] = "A"
+    grid[28][28] = "B"
     return tuple("".join(row) for row in grid)
 
 
@@ -1282,9 +1282,9 @@ def _build_study(rng: random.Random, difficulty: str, diff: Difficulty,
     bx = rng.randint(7, 24)
     by = rng.randint(7, 24)
     gx, gy = bx + dx, by + dy
-    grid[by][bx] = "B"
+    grid[by][bx] = "A"
     grid[gy][gx] = "G"
-    grid[2][2] = "A"
+    grid[2][2] = "B"
     rows = _rows_of(grid)
     res = solve(rows)
     if not (res.solved and res.min_moves == 1 and len(res.instant_wins) == 1

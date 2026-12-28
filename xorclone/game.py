@@ -156,9 +156,9 @@ def _bar(p: QPainter, rect: QRectF, fraction: float, color_from: str,
 # ---------------------------------------------------------------------------
 def _minimap_color(ch: str, state: GameState) -> str:
     """Colour for one minimap glyph: active shield is white, reserve is grey."""
-    if ch == "B":
-        return MINI_SHIELD_ACTIVE if state.cur == 0 else MINI_SHIELD_INACTIVE
     if ch == "A":
+        return MINI_SHIELD_ACTIVE if state.cur == 0 else MINI_SHIELD_INACTIVE
+    if ch == "B":
         return MINI_SHIELD_ACTIVE if state.cur == 1 else MINI_SHIELD_INACTIVE
     return MINI_COLORS.get(ch, "#8592b3")
 

@@ -15,8 +15,8 @@ from PySide6.QtWidgets import QWidget
 
 from . import animations, config, theme, tiles
 from .engine import (
-    BALLOON, CHICKEN, DOLL, EXIT, FENCE, FIREWORK, FISH, H_BOMB, H_FIELD,
-    ICON_TO_CHAR, MASK, PETARDA, PLAYER0, PLAYER1, RAM,
+    BALLOON, CHICKEN, CRYSTAL, DOLL, EXIT, FENCE, FIREWORK, FISH, GLASS,
+    H_BOMB, H_FIELD, ICON_TO_CHAR, MASK, PETARDA, PLAYER0, PLAYER1, RAM,
     RIGHT_BOMB, SWIFT, TELEPORT, UP_BOMB,
     V_BOMB, V_FIELD, GameState, W, H,
 )
@@ -624,6 +624,8 @@ class BoardView(QWidget):
             if icon == H_FIELD: self._fields.append((idx % W, idx // W, "g"))
             elif icon == V_FIELD: self._fields.append((idx % W, idx // W, "w"))
             elif icon == FENCE: self._fields.append((idx % W, idx // W, "f"))
+            elif icon == GLASS: self._fields.append((idx % W, idx // W, "l"))
+            elif icon == CRYSTAL: self._fields.append((idx % W, idx // W, "K"))
             elif icon == TELEPORT: self._teleports.append((idx % W, idx // W))
             elif icon == EXIT: self._exits.append((idx % W, idx // W))
 
@@ -1295,7 +1297,7 @@ class BoardView(QWidget):
                     if (gx, gy) in anim_lookup:
                         continue
                     ch = ICON_TO_CHAR[st.grid[base + gx]]
-                    if ch in (".", "g", "w", "f", "G", "T", "A", "B", "?"):
+                    if ch in (".", "g", "w", "f", "l", "K", "G", "T", "A", "B", "?"):
                         continue
                     tx, ty = (gx - vx) * cs, (gy - vy) * cs
                     tiles.draw_tile(
@@ -1355,7 +1357,7 @@ class BoardView(QWidget):
 
             ch = ICON_TO_CHAR[new_grid[gy * W + gx]]
             st = self.state
-            if ch not in (".", "g", "w", "f", "G", "T", "A", "B", "?"):
+            if ch not in (".", "g", "w", "f", "l", "K", "G", "T", "A", "B", "?"):
                 tiles.draw_tile(
                     p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis,
                     exit_open=exit_open,

@@ -39,4 +39,4 @@ def room(
 
 # The two shields are mandatory on every map; these helpers put them far away
 # from the action unless a test explicitly places them.
-DEFAULT_SHIELDS = {(2, 2): "B", (29, 29): "A"}
+DEFAULT_SHIELDS = {(2, 2): "A", (29, 29): "B"}

@@ -15,16 +15,16 @@ from xorclone.solver import (
     solve,
 )
 
-MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 7): "A"})
-STUDY_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "G", (4, 7): "A"})
+MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "A", (5, 5): "m", (6, 5): "G", (4, 7): "B"})
+STUDY_ROWS = room((4, 4, 8, 8), {(4, 5): "A", (5, 5): "G", (4, 7): "B"})
 # Magus (A) must collect a mask and reach the exit; Questor (B) is elsewhere.
 DUO_ROWS = room((4, 4, 14, 14), {
-    (5, 5): "B", (6, 5): "m", (7, 5): "G",
-    (10, 10): "A", (11, 10): "m", (9, 10): "G",
+    (5, 5): "A", (6, 5): "m", (7, 5): "G",
+    (10, 10): "B", (11, 10): "m", (9, 10): "G",
 })
 # The exit is sealed in a one-tile chamber: no reachable route exists.
 UNSOLVABLE_ROWS = room((4, 4, 8, 8), {
-    (4, 5): "B", (4, 7): "A", (6, 5): "G",
+    (4, 5): "A", (4, 7): "B", (6, 5): "G",
     (5, 5): "#", (7, 5): "#", (6, 4): "#", (6, 6): "#",
 })
 
@@ -92,7 +92,7 @@ class TestSolver(unittest.TestCase):
         # A sits behind B in the one-cell corridor; B must toggle the lever and
         # pass through the gate to collect the mask and reach the exit.
         rows = room((2, 5, 8, 5), {
-            (2, 5): "A", (3, 5): "B", (4, 5): "L", (6, 5): "n",
+            (2, 5): "B", (3, 5): "A", (4, 5): "L", (6, 5): "n",
             (7, 5): "m", (8, 5): "G",
         })
         res = solve(rows)
@@ -111,7 +111,7 @@ class TestSolver(unittest.TestCase):
 
     def test_solver_uses_pressure_plate_and_both_shields(self):
         rows = room((4, 5, 8, 5), {
-            (4, 5): "B", (5, 5): "o", (6, 5): "A", (7, 5): "N", (8, 5): "G",
+            (4, 5): "A", (5, 5): "o", (6, 5): "B", (7, 5): "N", (8, 5): "G",
         })
         res = solve(rows)
         self.assertTrue(res.solved)
@@ -121,7 +121,7 @@ class TestSolver(unittest.TestCase):
         self.assertEqual(final.status, STATUS_WON)
         # Without the plate the gate stays closed: the exit is unreachable.
         closed_rows = room((3, 5, 8, 5), {
-            (3, 5): "B", (4, 5): "A", (7, 5): "N", (8, 5): "G",
+            (3, 5): "A", (4, 5): "B", (7, 5): "N", (8, 5): "G",
         })
         self.assertFalse(solve(closed_rows).solved)
 

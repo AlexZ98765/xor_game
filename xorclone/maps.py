@@ -72,8 +72,8 @@ TILE_HASHES: dict[str, str] = {
     "7c070157": "t",   # map piece
     "202a65da": "G",   # exit door
     "78aa273c": "T",   # "Beam Me Up Scotty" teleport
-    "614d701b": "A",   # Magus shield (starts active)
-    "d794ffa3": "B",   # Questor shield
+    "614d701b": "B",   # Magus shield
+    "d794ffa3": "A",   # Questor shield (starts active)
 }
 
 SHEET_TITLES: list[str] = [

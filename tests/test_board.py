@@ -17,9 +17,9 @@ from xorclone.engine import DOWN, LEFT, RIGHT, UP, GameState  # noqa: E402
 from xorclone.maps import LevelSettings  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
 
-MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 7): "A"})
+MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "A", (5, 5): "m", (6, 5): "G", (4, 7): "B"})
 # Shield sits in the top-left corner so the zoomed camera is exactly (0, 0).
-CORNER_ROWS = room((2, 2, 8, 8), {(2, 2): "B", (3, 2): "m", (4, 2): "G", (5, 7): "A"})
+CORNER_ROWS = room((2, 2, 8, 8), {(2, 2): "A", (3, 2): "m", (4, 2): "G", (5, 7): "B"})
 
 
 class BoardResizeTestCase(unittest.TestCase):
@@ -165,7 +165,7 @@ class BoardResizeTestCase(unittest.TestCase):
     def test_new_movers_emit_slide_effects(self):
         from xorclone.engine import BALLOON, RAM, RIGHT_BOMB, SWIFT, UP_BOMB
 
-        board = self.make_board(room((1, 1, 15, 15), {(4, 5): "B", (4, 7): "A"}))
+        board = self.make_board(room((1, 1, 15, 15), {(4, 5): "A", (4, 7): "B"}))
         board.clear_effects()
         slides = board.notify_events([
             ("move", SWIFT, 2, 2, 6, 2),
@@ -185,7 +185,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_extended_tiles_render_on_the_board(self):
         symbols = "*!ruhqfeilLoNn><^vzXK"
-        placements = {(2, 2): "B", (29, 29): "A", (28, 28): "G"}
+        placements = {(2, 2): "A", (29, 29): "B", (28, 28): "G"}
         for i, ch in enumerate(symbols):
             placements[(3 + i, 5)] = ch
         board = self.make_board(room((1, 1, 30, 30), placements))
@@ -199,7 +199,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_little_sun_and_undo_remove_and_restore_fog(self):
         rows = room((1, 1, 30, 30), {
-            (4, 5): "B", (5, 5): "*", (28, 28): "A", (27, 27): "G",
+            (4, 5): "A", (5, 5): "*", (28, 28): "B", (27, 27): "G",
         })
         board = self.make_board(rows)
         board.grab()
@@ -234,8 +234,8 @@ class BoardResizeTestCase(unittest.TestCase):
 
         def check(wall_char: str, event_kind: str, hold_char: str):
             rows = room((1, 1, 15, 15), {
-                (4, 5): "B", (5, 5): "i", (6, 5): ".", (7, 5): ".",
-                (8, 5): wall_char, (2, 12): "A",
+                (4, 5): "A", (5, 5): "i", (6, 5): ".", (7, 5): ".",
+                (8, 5): wall_char, (2, 12): "B",
             })
             board = self.make_board(rows)
             board.grab()
@@ -263,7 +263,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
         # Directly adjacent wall: no slide, the impact effect is immediate.
         rows = room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "i", (6, 5): "#", (2, 12): "A",
+            (4, 5): "A", (5, 5): "i", (6, 5): "#", (2, 12): "B",
         })
         board = self.make_board(rows)
         board.grab()
@@ -278,7 +278,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_gate_state_change_forces_full_base_redraw(self):
         rows = room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "o", (7, 5): "N", (9, 5): "m", (2, 12): "A",
+            (4, 5): "A", (5, 5): "o", (7, 5): "N", (9, 5): "m", (2, 12): "B",
         })
         board = self.make_board(rows)
         board.grab()
@@ -406,12 +406,45 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_x_field_is_in_animated_layer_not_static_base(self):
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (6, 5): "f", (7, 5): "m", (4, 8): "A",
+            (4, 5): "A", (6, 5): "f", (7, 5): "m", (4, 8): "B",
         })
         board = self.make_board(rows)
         self.assertIn((6, 5, "f"), board._fields)
         self.app.processEvents()
         self.assertFalse(board.grab().isNull())
+
+    def test_glass_and_crystal_are_in_animated_layer_not_static_base(self):
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "A", (6, 5): "l", (7, 5): "K", (4, 8): "B",
+        })
+        board = self.make_board(rows)
+        self.assertIn((6, 5, "l"), board._fields)
+        self.assertIn((7, 5, "K"), board._fields)
+        self.app.processEvents()
+        self.assertFalse(board.grab().isNull())
+
+    def test_glass_and_crystal_animate_over_time(self):
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from xorclone import tiles
+
+        def render(ch: str, t: float) -> QImage:
+            img = QImage(96, 96, QImage.Format.Format_ARGB32)
+            img.fill(QColor(0, 0, 0, 0))
+            p = QPainter(img)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            tiles.draw_tile(p, 12, 12, 72, ch, t=t)
+            p.end()
+            return img
+
+        for ch in ("l", "K"):
+            with self.subTest(ch=ch):
+                a = render(ch, 0.0)
+                b = render(ch, 0.9)
+                changed = sum(
+                    1 for y in range(a.height()) for x in range(a.width())
+                    if a.pixel(x, y) != b.pixel(x, y)
+                )
+                self.assertGreater(changed, 20)
 
     def test_zoom_camera_pins_active_shield_on_screen(self):
         board = self.make_board(MICRO_ROWS)
@@ -459,7 +492,7 @@ class BoardResizeTestCase(unittest.TestCase):
         # At the map edge the camera target does not change, so there is no
         # pan/pin: the shield moves on screen normally.
         edge_board = self.make_board(
-            room((0, 0, 12, 12), {(0, 1): "B", (2, 2): "A"}))
+            room((0, 0, 12, 12), {(0, 1): "A", (2, 2): "B"}))
         edge_board.set_zoom_cells(8)
         self.app.processEvents()
         self.assertEqual((edge_board._cam_x, edge_board._cam_y), (0, 0))
@@ -471,7 +504,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_zoom_camera_leads_three_cells_towards_movement(self):
         rows = room((1, 1, 30, 30), {
-            (15, 15): "B", (28, 28): "A", (2, 29): "G",
+            (15, 15): "A", (28, 28): "B", (2, 29): "G",
         })
         board = self.make_board(rows)
         board.set_zoom_cells(8)
@@ -526,7 +559,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_zoom_16_camera_uses_same_rules_as_8(self):
         rows = room((1, 1, 30, 30), {
-            (15, 15): "B", (28, 28): "A", (2, 29): "G",
+            (15, 15): "A", (28, 28): "B", (2, 29): "G",
         })
         board = self.make_board(rows)
         board.set_zoom_cells(16)
@@ -645,7 +678,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_zoom_waits_for_death_animation_before_focusing_second_shield(self):
         rows = room((1, 1, 30, 30), {
-            (6, 5): "B", (7, 5): "z", (20, 20): "A", (2, 29): "G",
+            (6, 5): "A", (7, 5): "z", (20, 20): "B", (2, 29): "G",
         })
         board = self.make_board(rows)
         board._time = 0.0
@@ -747,7 +780,7 @@ class BoardResizeTestCase(unittest.TestCase):
         from xorclone.engine import CHICKEN, FISH, RIGHT, GameState
 
         rows = room((1, 1, 15, 15), {
-            (2, 2): "A", (3, 2): "s", (15, 15): "B",
+            (2, 2): "B", (3, 2): "s", (15, 15): "A",
             (2, 3): "#", (3, 3): "g", (4, 3): "w",
             (5, 3): "c", (6, 3): "c", (7, 3): "c",
         })
@@ -831,7 +864,7 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_dense_fog_renders_as_regular_fog_even_over_revealed_cells(self):
         rows = room((1, 1, 20, 20), {
-            (2, 2): "B", (18, 18): "A", (19, 19): "G",
+            (2, 2): "A", (18, 18): "B", (19, 19): "G",
         })
         settings = LevelSettings(dense_fog=((6, 6), (10, 10)))
         board = self.make_board(rows, settings=settings)

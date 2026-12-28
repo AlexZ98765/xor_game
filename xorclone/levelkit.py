@@ -73,8 +73,8 @@ TILE_NAMES: dict[str, str] = {
     "l": "Стеклянный забор",
     "K": "Кристалл",
     "T": "Телепорт",
-    "A": "Магус (A)",
-    "B": "Квестор (B)",
+    "A": "Квестор (A)",
+    "B": "Магус (B)",
     "X": "Сюрприз (чёрный ящик)",
 }
 
@@ -141,7 +141,7 @@ class Validation:
 
     @property
     def shields(self) -> tuple[int, int]:
-        return self.counts.get("B", 0), self.counts.get("A", 0)
+        return self.counts.get("A", 0), self.counts.get("B", 0)
 
     def summary(self) -> str:
         if self.errors:
@@ -266,10 +266,10 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
             counts[ch] = counts.get(ch, 0) + 1
     v.counts = counts
 
-    if counts.get("B", 0) != 1:
-        v.errors.append(f"Нужен ровно один щит Квестор (B), сейчас {counts.get('B', 0)}")
     if counts.get("A", 0) != 1:
-        v.errors.append(f"Нужен ровно один щит Магус (A), сейчас {counts.get('A', 0)}")
+        v.errors.append(f"Нужен ровно один щит Квестор (A), сейчас {counts.get('A', 0)}")
+    if counts.get("B", 0) != 1:
+        v.errors.append(f"Нужен ровно один щит Магус (B), сейчас {counts.get('B', 0)}")
     if counts.get("G", 0) < 1:
         v.errors.append("Нужен хотя бы один выход (G)")
 
@@ -458,8 +458,8 @@ def template_level(title: str = "Новая карта") -> Level:
         for x in range(1, W - 1):
             rows[y][x] = "."
     placements = {
-        (9, 15): "B",
-        (9, 19): "A",
+        (9, 15): "A",
+        (9, 19): "B",
         (13, 15): "m",
         (16, 15): "m",
         (19, 15): "m",

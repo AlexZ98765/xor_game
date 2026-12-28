@@ -64,7 +64,7 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(spec["always_on"], config.ANIMATION_ALWAYS_ON[name], name)
 
     def test_fog_reveal_radius_is_read_from_config(self):
-        rows = room((1, 1, 30, 30), {(15, 15): "B", (28, 28): "A", (29, 29): "G"})
+        rows = room((1, 1, 30, 30), {(15, 15): "A", (28, 28): "B", (29, 29): "G"})
         board = BoardView()
         board.resize(520, 520)
         self.addCleanup(board.close)

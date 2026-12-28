@@ -121,7 +121,7 @@ def _m1_local() -> tuple[str, ...]:
     g[10][5] = "G"
     g[10][7] = "b"
     g[11][7] = "#"
-    g[1][1] = "B"
+    g[1][1] = "A"
     return _rows(g)
 
 
@@ -139,7 +139,7 @@ def _m2_local() -> tuple[str, ...]:
     g[8][8] = "c"
     g[8][7] = "m"
     g[9][7] = "#"
-    g[1][10] = "B"
+    g[1][10] = "A"
     return _rows(g)
 
 
@@ -171,7 +171,7 @@ def _m3_local() -> tuple[str, ...]:
         g[7][x] = "#"
     g[10][9] = "#"
     g[10][10] = "#"
-    g[2][2] = "B"
+    g[2][2] = "A"
     return _rows(g)
 
 
@@ -193,7 +193,7 @@ def _m4_local() -> tuple[str, ...]:
     left[5][2] = "g"
     for x in (1, 3, 4, 5, 6):
         left[6][x] = "#"
-    left[5][4] = "B"
+    left[5][4] = "A"
     _paste(canvas, _rows(left), 1, 1)
     # Right room 7x6: V-field gate to mask + exit; reserve shield A
     right = _room(7, 6)
@@ -204,7 +204,7 @@ def _m4_local() -> tuple[str, ...]:
     right[3][4] = "w"
     right[3][5] = "m"
     right[3][6] = "G"
-    right[4][4] = "A"
+    right[4][4] = "B"
     _paste(canvas, _rows(right), 10, 1)
     return _rows(canvas)
 
@@ -234,7 +234,7 @@ def _m5_local() -> tuple[str, ...]:
     g[10][5] = "T"      # T1 replaces the vault exit; revealed by the bomb
     g[10][7] = "b"
     g[11][7] = "#"
-    g[1][1] = "B"
+    g[1][1] = "A"
     # ---------- hall and R2 teleport gateway ----------
     g[7][18] = "#"      # catches the fish pushed into the R2 pit
     g[7][13] = "#"      # wall below T2 shaft: fallen fish plugs it
@@ -295,7 +295,7 @@ def _m6_local() -> tuple[str, ...]:
         g[4][x] = "."
     g[4][1] = "."
     g[4][4] = "."
-    g[4][2] = "B"
+    g[4][2] = "A"
     # make top and irrelevant rows walls for a clean compact room
     for x in range(1, 11):
         if x != 5:
@@ -332,7 +332,7 @@ def _m7_local() -> tuple[str, ...]:
     g[2][6] = "#"
     g[2][8] = "#"
     g[7][7] = "#"
-    g[6][2] = "B"
+    g[6][2] = "A"
     return _rows(g)
 
 
@@ -483,7 +483,7 @@ def build_example(key: str) -> tuple[str, ...]:
     _paste(grid, local, ox, oy)
     if not mech.dual_shield:
         # Second shield is parked in a remote wall niche; the active one is B.
-        grid[28][28] = "A"
+        grid[28][28] = "B"
     return tuple("".join(row) for row in grid)
 
 
@@ -672,8 +672,8 @@ def combine_parallel(a: str, b: str) -> tuple[str, ...]:
     for row in lb:
         chars = list(row)
         for i, ch in enumerate(chars):
-            if ch == "B":
-                chars[i] = "A"
+            if ch == "A":
+                chars[i] = "B"
         lb2.append("".join(chars))
     w1 = len(la[0])
     w2 = len(lb2[0])

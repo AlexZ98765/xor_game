@@ -199,7 +199,7 @@ class TestGenerator(unittest.TestCase):
         # Compact room/rooms inside the 32x32 field; exit is unreachable by
         # plain walking (a shot/field sequence must open the path).
         non_wall = [(x, y) for y, row in enumerate(gen.rows)
-                    for x, ch in enumerate(row) if ch not in "#" and ch != "A"]
+                    for x, ch in enumerate(row) if ch not in "#" and ch != "B"]
         xs = [x for x, _ in non_wall]
         ys = [y for _, y in non_wall]
         self.assertLessEqual(max(xs) - min(xs) + 1, 20)
@@ -209,9 +209,9 @@ class TestGenerator(unittest.TestCase):
         exits = _find(gen.rows, "G")
         self.assertEqual(len(exits), 1)
         g = exits[0]
-        b = _find(gen.rows, "B")[0]
+        b = _find(gen.rows, "A")[0]
         self.assertNotIn(g, _static_reach(gen.rows, b))
-        self.assertEqual(len(_find(gen.rows, "A")), 1)
+        self.assertEqual(len(_find(gen.rows, "B")), 1)
 
     # ------------------------------------------------------------------ study
     def test_study_is_a_unique_one_move_puzzle(self):
@@ -384,7 +384,7 @@ class TestGenerator(unittest.TestCase):
 
     # ---------------------------------------------------------- solution audit
     def test_analyze_solution_counts_actions_not_walking_steps(self):
-        rows = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (8, 5): "G", (2, 2): "A"})
+        rows = room((4, 4, 8, 8), {(4, 5): "A", (5, 5): "m", (8, 5): "G", (2, 2): "B"})
         res = solve(rows)
         self.assertTrue(res.solved)
         self.assertEqual(res.min_moves, 4)
@@ -396,18 +396,18 @@ class TestGenerator(unittest.TestCase):
         self.assertIn("сбор маски", analysis.actions_text)
 
     def test_analyze_solution_distinguishes_pushes_from_gravity(self):
-        pushed = room((4, 4, 14, 14), {(5, 8): "B", (6, 8): "s", (2, 2): "A"})
+        pushed = room((4, 4, 14, 14), {(5, 8): "A", (6, 8): "s", (2, 2): "B"})
         self.assertEqual(analyze_solution(pushed, (RIGHT,)).actions, ("push:s",))
-        dropped = room((4, 4, 14, 14), {(6, 9): "B", (6, 8): "s", (2, 2): "A"})
+        dropped = room((4, 4, 14, 14), {(6, 9): "A", (6, 8): "s", (2, 2): "B"})
         self.assertEqual(analyze_solution(dropped, (LEFT,)).actions, ("fall:s",))
-        rows = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (8, 5): "G", (2, 2): "A"})
+        rows = room((4, 4, 8, 8), {(4, 5): "A", (5, 5): "m", (8, 5): "G", (2, 2): "B"})
         self.assertEqual(analyze_solution(rows, (RIGHT, RIGHT, RIGHT, RIGHT)).actions,
                          ("mask", "exit"))
 
     def test_object_push_analysis_counts_same_object_repeatedly(self):
         # Same fish is pushed twice along the bottom border: one concrete
         # object, two presses, not two different objects.
-        rows = room((4, 4, 14, 14), {(5, 14): "B", (6, 14): "s", (13, 4): "A"})
+        rows = room((4, 4, 14, 14), {(5, 14): "A", (6, 14): "s", (13, 4): "B"})
         info = analyze_object_pushes(rows, (RIGHT, RIGHT))
         self.assertEqual(info.direct_pushes, 2)
         self.assertEqual(info.max_one_object, 2)

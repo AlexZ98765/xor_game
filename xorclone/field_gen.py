@@ -107,7 +107,7 @@ def _base_layout(rng: random.Random, *, w: int, h: int,
     ex, ey = take()
     sx, sy = take()
     g[oy + ey][ox + ex] = "G"
-    g[oy + sy][ox + sx] = "B"
+    g[oy + sy][ox + sx] = "A"
     return g, cells, used, ox, oy, take
 
 
@@ -142,7 +142,7 @@ def _make_field_layout(rng: random.Random, w: int = 10, h: int = 8):
     if p:
         x, y = p
         g[oy + y][ox + x] = "d"
-    g[28][28] = "A"
+    g[28][28] = "B"
     return tuple("".join(row) for row in g)
 
 
@@ -158,7 +158,7 @@ def _make_doll_layout(rng: random.Random, w: int = 9, h: int = 7):
         if p:
             x, y = p
             g[oy + y][ox + x] = "d"
-    g[28][28] = "A"
+    g[28][28] = "B"
     return tuple("".join(row) for row in g)
 
 
@@ -173,7 +173,7 @@ def _static_player_can_reach_all(rows: tuple[str, ...]) -> bool:
     masks: list[tuple[int, int]] = []
     for y, row in enumerate(rows):
         for x, ch in enumerate(row):
-            if ch == "B":
+            if ch == "A":
                 start = (x, y)
             elif ch == "G":
                 goal = (x, y)

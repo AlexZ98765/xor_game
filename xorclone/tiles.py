@@ -106,13 +106,24 @@ def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
         p.drawPath(path)
         if cracked:
             crack = QPainterPath()
-            crack.moveTo(13.6, 2.6)
-            crack.lineTo(11.6, 7.0)
-            crack.lineTo(14.0, 9.8)
-            crack.lineTo(11.8, 13.4)
-            crack.lineTo(13.2, 17.0)
-            p.setPen(_pen("#ffb86b", 1.0, 0.55))
+            crack.moveTo(13.9, 2.6)
+            crack.lineTo(12.7, 5.4)
+            crack.lineTo(14.0, 7.5)
+            crack.lineTo(11.5, 10.2)
+            crack.lineTo(12.8, 13.4)
+            crack.lineTo(11.6, 17.2)
+            crack.lineTo(12.4, 20.4)
+            branch = QPainterPath()
+            branch.moveTo(14.0, 7.5)
+            branch.lineTo(16.1, 8.6)
+            branch.moveTo(11.5, 10.2)
+            branch.lineTo(8.9, 11.4)
+            branch.moveTo(12.8, 13.4)
+            branch.lineTo(15.0, 14.7)
+            p.setPen(_pen("#ffb86b", 0.9, 0.48))
             p.drawPath(crack)
+            p.setPen(_pen("#ffb86b", 0.7, 0.42))
+            p.drawPath(branch)
         return
 
     p.setPen(NO_PEN)
@@ -159,17 +170,39 @@ def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
 
     if cracked:
         crack = QPainterPath()
-        crack.moveTo(13.8, 1.6)
-        crack.lineTo(11.5, 6.6)
-        crack.lineTo(14.2, 9.6)
-        crack.lineTo(11.7, 13.4)
-        crack.lineTo(13.3, 17.6)
-        crack.lineTo(12.2, 22.2)
+        crack.moveTo(14.0, 1.9)
+        crack.lineTo(12.7, 4.1)
+        crack.lineTo(14.1, 5.6)
+        crack.lineTo(11.6, 7.3)
+        crack.lineTo(13.1, 9.4)
+        crack.lineTo(10.4, 10.8)
+        crack.lineTo(12.2, 12.9)
+        crack.lineTo(11.1, 15.3)
+        crack.lineTo(13.4, 17.4)
+        crack.lineTo(11.8, 19.6)
+        crack.lineTo(12.4, 22.0)
+        branches = QPainterPath()
+        branches.moveTo(14.1, 5.6)
+        branches.lineTo(16.4, 6.6)
+        branches.lineTo(17.3, 8.4)
+        branches.moveTo(13.1, 9.4)
+        branches.lineTo(15.1, 10.6)
+        branches.lineTo(16.2, 12.3)
+        branches.moveTo(10.4, 10.8)
+        branches.lineTo(8.5, 11.6)
+        branches.lineTo(7.4, 13.1)
+        branches.moveTo(11.1, 15.3)
+        branches.lineTo(9.4, 16.7)
+        branches.lineTo(8.8, 18.6)
         p.setBrush(NO_BRUSH)
-        p.setPen(_pen("#2a1602", 1.7, 0.55))
+        p.setPen(_pen("#2a1602", 1.55, 0.50))
         p.drawPath(crack)
+        p.setPen(_pen("#2a1602", 1.15, 0.42))
+        p.drawPath(branches)
         p.setPen(_pen("#ffc078", 1.05, 0.92))
         p.drawPath(crack)
+        p.setPen(_pen("#ffc078", 0.72, 0.82))
+        p.drawPath(branches)
 
 
 # ---------------------------------------------------------------------------
@@ -673,7 +706,8 @@ def _draw_doll(p: QPainter, t: float) -> None:
 #         QPointF(cx - 2.9, cy), QPointF(cx - 0.85, cy - 0.85),
 #     ]))
 
-def _smooth_closed_path(path: QPainterPath, iterations: int = 2) -> QPainterPath:
+def _smooth_closed_path(path: QPainterPath, iterations: int = 1,
+                        scale: float = 1.0) -> QPainterPath:
     """Round sharp joints of a filled path with Chaikin corner cutting."""
     poly = path.toFillPolygon()
     pts = [(pt.x(), pt.y()) for pt in poly]
@@ -690,6 +724,11 @@ def _smooth_closed_path(path: QPainterPath, iterations: int = 2) -> QPainterPath
             nxt.append((0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1))
             nxt.append((0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1))
         pts = nxt
+    if scale != 1.0 and pts:
+        cx = sum(x for x, _y in pts) / len(pts)
+        cy = sum(y for _x, y in pts) / len(pts)
+        pts = [(cx + (x - cx) * scale, cy + (y - cy) * scale)
+               for x, y in pts]
     out = QPainterPath()
     out.addPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
     out.closeSubpath()
@@ -705,43 +744,44 @@ def _map_piece_path() -> QPainterPath:
     if _MAP_PIECE_PATH is not None:
         return _MAP_PIECE_PATH
     body = QPainterPath()
-    body.addRoundedRect(QRectF(4.6, 6.0, 12.0, 12.0), 1.1, 1.1)
+    body.addRoundedRect(QRectF(4.6, 6.0, 12.0, 12.0), 0.55, 0.55)
+    # Top and left sockets use the same circle/offset as the right tab.
     blank = QPainterPath()
-    blank.addEllipse(QPointF(10.6, 7.0), 3.0, 3.0)
+    blank.addEllipse(QPointF(10.6, 8.0), 2.6, 2.6)
     body = body.subtracted(blank)
     blank = QPainterPath()
-    blank.addEllipse(QPointF(6.0, 12.0), 3.0, 3.0)
+    blank.addEllipse(QPointF(6.6, 12.0), 2.6, 2.6)
     body = body.subtracted(blank)
     tab = QPainterPath()
     tab.addEllipse(QPointF(18.6, 12.0), 2.6, 2.6)
     body = body.united(tab)
-    _MAP_PIECE_PATH = _smooth_closed_path(body, 2)
+    _MAP_PIECE_PATH = _smooth_closed_path(body, 1, scale=1.015)
     return _MAP_PIECE_PATH
 
 
 def _draw_map_piece(p: QPainter, t: float) -> None:
     """Фрагмент карты: неоновая голограмма-пазл с плавными краями."""
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
-    _glow(p, 12.0, 12.0, 12.0, "#63f2ff", 0.18 + 0.08 * pulse)
-    _glow(p, 13.4, 12.2, 8.0, "#ff5cd6", 0.10 + 0.05 * pulse)
+    _glow(p, 12.0, 12.0, 12.0, "#63f2ff", 0.15 + 0.07 * pulse)
+    _glow(p, 13.4, 12.2, 8.0, "#ff5cd6", 0.08 + 0.04 * pulse)
     body = _map_piece_path()
     grad = QLinearGradient(4.0, 5.0, 19.0, 19.0)
     grad.setColorAt(0.0, QColor("#34478e"))
     grad.setColorAt(0.52, QColor("#1d2860"))
     grad.setColorAt(1.0, QColor("#10163a"))
     p.setBrush(QBrush(grad))
-    p.setPen(_pen("#74f4ff", 1.15, 0.96))
+    p.setPen(_pen("#74f4ff", 0.80, 0.95))
     p.drawPath(body)
 
     p.save()
     p.setClipPath(body)
-    # Neon inner rim.
+    # Thin neon inner rim.
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#5eeaff", 2.1, 0.50))
+    p.setPen(_pen("#5eeaff", 1.0, 0.30))
     p.drawPath(body)
     # Holographic grid clipped to the piece.
-    for color, alpha in (("#63f2ff", 0.30), ("#ff5cd6", 0.24)):
-        p.setPen(_pen(color, 0.45, alpha))
+    for color, alpha in (("#63f2ff", 0.27), ("#ff5cd6", 0.22)):
+        p.setPen(_pen(color, 0.40, alpha))
         for k in range(-2, 5):
             off = k * 4.0
             p.drawLine(QPointF(4.0 + off, 5.0), QPointF(8.0 + off, 21.0))
@@ -752,7 +792,7 @@ def _draw_map_piece(p: QPainter, t: float) -> None:
 
     # Glowing holographic compass star.
     star_cx, star_cy = 12.6, 13.6
-    _glow(p, star_cx, star_cy, 5.1, "#ff5cd6", 0.38)
+    _glow(p, star_cx, star_cy, 5.1, "#ff5cd6", 0.36)
 
     def draw_star(outer: float, inner: float, rotate: float,
                   top: str, bottom: str) -> None:
@@ -1198,77 +1238,199 @@ def _draw_swift(p: QPainter, t: float, style: int | None = None) -> None:
 
 
 def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
-    """Ёж: надувающаяся фиолетовая рыба-шар с алыми колючками, летит вправо."""
+    """Ёж: красно-коралловая рыба-шар с тёмными плавниками и кремовым брюхом."""
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
-    puff = 0.30 + 0.70 * pulse          # how inflated the fish currently is
-    _glow(p, 12.0, 12.2, 12.2, "#ff4d8d", 0.24 + 0.10 * pulse)
-    cx, cy = 11.8, 12.2
-    body_r = 5.2 + 0.9 * puff
+    puff = 0.28 + 0.72 * pulse
+    cx, cy = 12.2, 12.0
+    body_r = 5.45 + 0.45 * puff
+    s = body_r / 5.8
+    p.save()
+    p.translate(1.40, 0.33)
+    _glow(p, 12.0, 12.1, 12.2, "#ff5a5f", 0.22 + 0.08 * pulse)
 
-    # fan tail on the left
-    p.setPen(NO_PEN)
-    p.setBrush(QColor("#8a5cff"))
-    p.drawPolygon(QPolygonF([
-        QPointF(6.8, 12.2), QPointF(1.6, 8.6), QPointF(3.9, 12.2),
-        QPointF(1.6, 15.8),
-    ]))
-    # small dorsal fin peeking behind the body
-    p.setBrush(_c("#ff9cc4", 0.95))
-    p.drawPolygon(QPolygonF([
-        QPointF(9.6, 7.0), QPointF(12.4, 4.6), QPointF(14.0, 7.4),
-    ]))
+    # wavy dark-brown tail on the left
+    tail = QPainterPath()
+    tail.moveTo(7.5, 12.2)
+    tail.cubicTo(6.3, 11.0, 4.9, 8.6, 4.0, 7.2)
+    tail.cubicTo(3.3, 6.2, 2.2, 6.5, 1.9, 7.7)
+    tail.cubicTo(1.7, 8.8, 2.4, 9.7, 3.4, 10.6)
+    tail.cubicTo(2.2, 10.3, 1.1, 11.0, 1.2, 12.1)
+    tail.cubicTo(1.3, 13.1, 2.4, 13.5, 3.4, 13.4)
+    tail.cubicTo(2.4, 14.3, 1.7, 15.7, 2.0, 16.8)
+    tail.cubicTo(2.4, 17.8, 3.6, 17.7, 4.3, 16.7)
+    tail.cubicTo(5.2, 15.4, 6.2, 14.1, 7.5, 13.4)
+    tail.closeSubpath()
+    tg = QLinearGradient(1.5, 6.5, 7.5, 17.5)
+    tg.setColorAt(0.0, QColor("#6b302b"))
+    tg.setColorAt(1.0, QColor("#4a1e1e"))
+    p.setBrush(QBrush(tg))
+    p.setPen(_pen("#3d181b", 0.42, 0.8))
+    p.drawPath(tail)
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#8a4a40", 0.45, 0.62))
+    for ex, ey in ((3.0, 8.0), (3.1, 16.0)):
+        p.drawLine(QPointF(6.8, 12.7), QPointF(ex, ey))
 
-    # inflating spines around the round body (drawn behind it)
+    # wavy dorsal fin behind the top of the body
+    dorsal = QPainterPath()
+    dorsal.moveTo(6.8, 9.5)
+    dorsal.cubicTo(5.6, 8.1, 5.6, 6.4, 6.7, 5.7)
+    dorsal.cubicTo(7.3, 5.3, 7.9, 5.5, 8.4, 6.05)
+    dorsal.cubicTo(8.9, 4.7, 10.0, 3.75, 11.4, 3.75)
+    dorsal.cubicTo(12.9, 3.75, 14.2, 4.7, 15.0, 6.25)
+    dorsal.cubicTo(13.2, 5.8, 11.3, 6.15, 9.9, 7.2)
+    dorsal.cubicTo(8.8, 8.05, 7.9, 8.95, 7.5, 10.0)
+    dorsal.closeSubpath()
+    dg = QLinearGradient(6.0, 4.0, 14.5, 9.5)
+    dg.setColorAt(0.0, QColor("#6a302b"))
+    dg.setColorAt(1.0, QColor("#4b1f1f"))
+    p.setBrush(QBrush(dg))
+    p.setPen(_pen("#3d181b", 0.42, 0.8))
+    p.drawPath(dorsal)
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#8a4a40", 0.42, 0.58))
+    p.drawLine(QPointF(7.4, 8.2), QPointF(6.9, 6.4))
+    p.drawLine(QPointF(8.4, 7.5), QPointF(9.8, 5.0))
+
+    # short round spines: coral above, warm cream below
     n = 12
     for i in range(n):
-        ang = math.tau * i / n + 0.06 * math.sin(t * 1.6 + i)
-        half = 0.105
-        r0 = body_r - 0.4
-        r1 = body_r + 2.1 + 1.3 * puff + (0.55 if i % 2 == 0 else 0.0)
-        p.setBrush(QColor("#ff1f5a" if i % 2 == 0 else "#ff5c9a"))
+        ang = math.tau * i / n + 0.045 * math.sin(t * 1.5 + i)
+        half = 0.132
+        r0 = body_r - 0.35
+        r1 = body_r + 1.35 + 0.45 * puff + (0.26 if i % 2 == 0 else 0.0)
+        if math.sin(ang) > 0.32:
+            col = "#e8c184" if i % 2 == 0 else "#d8aa6e"
+        else:
+            col = "#d85b60" if i % 2 == 0 else "#e77b79"
+        p.setBrush(QColor(col))
         p.drawPolygon(QPolygonF([
-            QPointF(cx + r0 * math.cos(ang - half), cy + r0 * math.sin(ang - half)),
+            QPointF(cx + r0 * math.cos(ang - half),
+                    cy + r0 * math.sin(ang - half)),
             QPointF(cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
-            QPointF(cx + r0 * math.cos(ang + half), cy + r0 * math.sin(ang + half)),
+            QPointF(cx + r0 * math.cos(ang + half),
+                    cy + r0 * math.sin(ang + half)),
         ]))
 
-    # round inflated body
+    # round body: coral top, cream belly
     body = QPainterPath()
-    body.addEllipse(QPointF(cx, cy), body_r + 0.35, body_r)
-    grad = QRadialGradient(QPointF(cx - 1.7, cy - 2.1), body_r * 2.3)
-    grad.setColorAt(0.0, QColor("#f2e9ff"))
-    grad.setColorAt(0.42, QColor("#c9a8ff"))
-    grad.setColorAt(0.78, QColor("#8054e6"))
-    grad.setColorAt(1.0, QColor("#3b1f8f"))
-    p.setBrush(QBrush(grad))
-    p.setPen(_pen("#ff7fb0", 1.15, 0.94))
+    body.addEllipse(QPointF(cx, cy), body_r + 0.18, body_r)
+    bg = QRadialGradient(QPointF(cx - 1.8 * s, cy - 2.0 * s), body_r * 2.15)
+    bg.setColorAt(0.0, QColor("#ec8179"))
+    bg.setColorAt(0.42, QColor("#d95f61"))
+    bg.setColorAt(0.80, QColor("#c64f57"))
+    bg.setColorAt(1.0, QColor("#ae3e4c"))
+    p.setBrush(QBrush(bg))
+    p.setPen(_pen("#ffb2a2", 0.62, 0.55))
     p.drawPath(body)
-    # thin raspberry inner rim
-    p.setPen(_pen("#ffc7dd", 0.65, 0.55))
-    p.setBrush(NO_BRUSH)
-    p.drawEllipse(QPointF(cx, cy), body_r - 0.05, body_r - 0.42)
 
-    # pale belly
+    p.save()
+    p.setClipPath(body)
+
+    # cream lower belly with a wavy top edge
+    belly = QPainterPath()
+    belly.moveTo(cx - body_r - 0.6, cy + 2.4)
+    belly.cubicTo(cx - 3.5, cy + 1.5, cx - 1.6, cy + 1.25,
+                  cx + 0.1, cy + 1.75)
+    belly.cubicTo(cx + 2.1, cy + 2.35, cx + 3.6, cy + 1.35,
+                  cx + body_r + 0.7, cy + 0.35)
+    belly.lineTo(cx + body_r + 0.8, cy + body_r + 0.8)
+    belly.lineTo(cx - body_r - 0.8, cy + body_r + 0.8)
+    belly.closeSubpath()
+    blg = QLinearGradient(0.0, cy + 1.0, 0.0, cy + body_r)
+    blg.setColorAt(0.0, QColor("#f0d29c"))
+    blg.setColorAt(1.0, QColor("#d9ad6e"))
+    p.setBrush(QBrush(blg))
     p.setPen(NO_PEN)
-    p.setBrush(_c("#ffe9f0", 0.58))
-    p.drawEllipse(QPointF(cx + 0.6, cy + 2.6), body_r * 0.52, body_r * 0.34)
+    p.drawPath(belly)
 
-    # big eye on the right side
-    p.setBrush(QColor("#ffffff"))
-    p.drawEllipse(QPointF(14.4, 10.5), 1.55, 1.55)
-    p.setBrush(QColor("#1b1245"))
-    p.drawEllipse(QPointF(14.75, 10.6), 0.82, 0.82)
-    p.setBrush(_c("#ffffff", 0.9))
-    p.drawEllipse(QPointF(14.5, 10.3), 0.3, 0.3)
+    # lighter pink blotches on the red upper body
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#f0938e", 0.55))
+    for dx, dy, rx, ry, rot in (
+        (-2.05, -1.55, 1.55, 0.82, -28.0),
+        (-0.15, -0.55, 0.95, 0.55, -18.0),
+    ):
+        p.save()
+        p.translate(cx + dx * s, cy + dy * s)
+        p.rotate(rot)
+        p.drawEllipse(QPointF(0.0, 0.0), rx * s, ry * s)
+        p.restore()
 
-    # puffing lips and rosy cheek
-    p.setBrush(_c("#ff8ad8", 0.45))
-    p.drawEllipse(QPointF(12.3, 13.7), 1.0, 0.6)
-    p.setBrush(QColor("#ff8ad8"))
-    p.drawEllipse(QPointF(17.0, 13.0), 0.9, 0.55)
+    # short dark strokes across the body and belly
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#5a1a70", 1.0, 0.9))
-    p.drawArc(QRectF(14.4, 12.3, 3.0, 2.2), 120 * 16, 160 * 16)
+    p.setPen(_pen("#5a2624", 0.42, 0.72))
+    for x0, y0, x1, y1 in (
+        (-4.25, -1.35, -4.75, -1.85),
+        (-2.90, -3.05, -2.95, -3.70),
+        (-0.65, -3.55, -0.45, -4.10),
+        (2.45, -3.00, 2.95, -3.45),
+        (3.85, -1.35, 4.45, -1.10),
+        (3.65, 1.42, 4.20, 1.62),
+        (-3.75, 1.35, -4.35, 1.72),
+    ):
+        p.drawLine(QPointF(cx + x0 * s, cy + y0 * s),
+                   QPointF(cx + x1 * s, cy + y1 * s))
+    p.setPen(_pen("#6b3a2e", 0.40, 0.62))
+    for x0, y0, x1, y1 in (
+        (-2.65, 3.10, -3.00, 3.65),
+        (1.15, 3.55, 1.35, 4.08),
+        (2.70, 2.70, 3.08, 3.20),
+    ):
+        p.drawLine(QPointF(cx + x0 * s, cy + y0 * s),
+                   QPointF(cx + x1 * s, cy + y1 * s))
+
+    p.restore()
+
+    # dark pectoral fin on the side
+    fin = QPainterPath()
+    fin.moveTo(cx - 2.45 * s, cy - 0.05 * s)
+    fin.cubicTo(cx - 1.25 * s, cy - 0.65 * s, cx - 0.10 * s, cy - 0.05 * s,
+                cx + 0.08 * s, cy + 0.95 * s)
+    fin.cubicTo(cx - 0.38 * s, cy + 2.12 * s, cx - 1.75 * s, cy + 2.38 * s,
+                cx - 2.80 * s, cy + 1.55 * s)
+    fin.closeSubpath()
+    fg = QLinearGradient(cx - 2.5 * s, cy - 0.3 * s,
+                         cx - 0.2 * s, cy + 2.0 * s)
+    fg.setColorAt(0.0, QColor("#6a302b"))
+    fg.setColorAt(1.0, QColor("#4a1e1e"))
+    p.setBrush(QBrush(fg))
+    p.setPen(_pen("#3d181b", 0.36, 0.82))
+    p.drawPath(fin)
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#d0837b", 0.38, 0.58))
+    p.drawLine(QPointF(cx - 1.55 * s, cy + 0.45 * s),
+               QPointF(cx - 0.30 * s, cy + 1.15 * s))
+    p.drawLine(QPointF(cx - 1.75 * s, cy + 0.78 * s),
+               QPointF(cx - 0.72 * s, cy + 1.80 * s))
+
+    # big eye with a dark eyebrow
+    ex, ey = cx + 2.75 * s, cy - 1.72 * s
+    p.setPen(NO_PEN)
+    p.setBrush(QColor("#fff1d9"))
+    p.drawEllipse(QPointF(ex, ey), 1.50 * s, 1.50 * s)
+    p.setBrush(QColor("#102b34"))
+    p.drawEllipse(QPointF(ex + 0.20 * s, ey + 0.08 * s), 0.86 * s, 0.86 * s)
+    p.setBrush(_c("#ffffff", 0.95))
+    p.drawEllipse(QPointF(ex - 0.10 * s, ey - 0.22 * s), 0.29 * s, 0.29 * s)
+    brow = QPainterPath()
+    brow.moveTo(ex - 1.25 * s, ey - 1.65 * s)
+    brow.cubicTo(ex - 0.45 * s, ey - 2.20 * s,
+                 ex + 0.65 * s, ey - 2.15 * s,
+                 ex + 1.35 * s, ey - 1.55 * s)
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#4b211f", 0.82 * s, 0.95))
+    p.drawPath(brow)
+
+    # round open mouth with rosy lips on the right
+    mx, my = cx + body_r + 0.02, cy + 0.82 * s
+    p.setPen(_pen("#b94a58", 0.45, 0.65))
+    p.setBrush(QColor("#d96572"))
+    p.drawEllipse(QPointF(mx, my), 1.05, 1.42)
+    p.setPen(_pen("#ff9ca1", 0.45, 0.45))
+    p.setBrush(QColor("#0f2a33"))
+    p.drawEllipse(QPointF(mx + 0.06, my), 0.62, 0.94)
+    p.restore()
 
 
 def _draw_dynamite_stick(p: QPainter, x: float, top: float, bottom: float,
@@ -1613,6 +1775,28 @@ def _draw_glass(p: QPainter, t: float) -> None:
     p.setBrush(QBrush(grad))
     p.setPen(_pen("#d6f7ff", 1.15, 0.9))
     p.drawPath(pane)
+    # Running diagonal glint across the glass pane.
+    cycle = ((t or 0.0) / 2.4) % 1.0
+    x_bot = -7.0 + cycle * 34.0
+    x_top = x_bot + 6.2
+    p.save()
+    p.setClipPath(pane)
+    p.setPen(NO_PEN)
+    for half, color, alpha in (
+        (2.1, "#eaffff", 0.30 + 0.10 * pulse),
+        (0.55, "#ffffff", 0.52 + 0.12 * pulse),
+    ):
+        band = QPolygonF([
+            QPointF(x_bot - half, 20.8), QPointF(x_bot + half, 20.8),
+            QPointF(x_top + half, 3.2), QPointF(x_top - half, 3.2),
+        ])
+        g = QLinearGradient(x_bot - half, 0.0, x_bot + half, 0.0)
+        g.setColorAt(0.0, _c(color, 0.0))
+        g.setColorAt(0.5, _c(color, alpha))
+        g.setColorAt(1.0, _c(color, 0.0))
+        p.setBrush(QBrush(g))
+        p.drawPolygon(band)
+    p.restore()
     # diagonal highlights
     p.setBrush(NO_BRUSH)
     p.setPen(_pen("#ffffff", 1.25, 0.55))
@@ -1680,17 +1864,22 @@ def _draw_crystal(p: QPainter, t: float) -> None:
     p.drawPolygon(QPolygonF([QPointF(*pt)
                              for pt in (top, right, bottom, left)]))
 
-    # Мерцающие блики на гранях.
-    for sx, sy, base in ((16.8, 6.0, 1.0), (6.2, 17.4, 0.75)):
-        a = 0.5 + 0.4 * (0.5 + 0.5 * math.sin(tt * 4.0 + sx))
-        r = base * (0.85 + 0.25 * pulse)
-        p.setPen(_pen("#ffffff", 0.9, a))
+    # Небольшие мерцающие блики на гранях.
+    for sx, sy, base, phase in (
+        (16.5, 15.2, 0.85, 0.0),
+        (7.5, 15.6, 0.70, 2.0),
+        (15.8, 7.7, 0.55, 4.0),
+    ):
+        tw = 0.5 + 0.5 * math.sin(tt * 4.2 + phase)
+        a = 0.12 + 0.84 * tw
+        r = base * (0.55 + 0.55 * tw)
+        p.setPen(_pen("#ffffff", 0.85, a))
         p.drawLine(QPointF(sx - r, sy), QPointF(sx + r, sy))
         p.drawLine(QPointF(sx, sy - r), QPointF(sx, sy + r))
         p.setPen(NO_PEN)
         p.setBrush(_c("#fffbe8", a))
-        p.drawEllipse(QPointF(sx, sy), max(0.35, r * 0.45),
-                      max(0.35, r * 0.45))
+        p.drawEllipse(QPointF(sx, sy), max(0.28, r * 0.42),
+                      max(0.28, r * 0.42))
 
 
 def _draw_ram(p: QPainter, t: float) -> None:
@@ -2295,8 +2484,8 @@ HANDLERS = {
     "*": lambda p, t, **k: _draw_sun(p, t),
     "G": lambda p, t, exit_open=True, **k: _draw_exit(p, t, exit_open),
     "T": lambda p, t, **k: _draw_teleport(p, t),
-    "B": lambda p, t, active=True, **k: draw_shield(p, 0, active, t),
-    "A": lambda p, t, active=True, **k: draw_shield(p, 1, active, t),
+    "A": lambda p, t, active=True, **k: draw_shield(p, 0, active, t),
+    "B": lambda p, t, active=True, **k: draw_shield(p, 1, active, t),
     "r": lambda p, t, **k: _draw_swift(p, t),
     "u": lambda p, t, **k: _draw_hedgehog_fish(p, t),
     "h": lambda p, t, **k: _draw_hydrogen_balloon(p, t),

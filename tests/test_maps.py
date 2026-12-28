@@ -63,8 +63,8 @@ class TestExtractLevels(unittest.TestCase):
         for lv in self.levels:
             with self.subTest(level=lv.number):
                 c = Counter("".join(lv.rows))
-                self.assertEqual(c["A"], 1, "exactly one Magus shield")
-                self.assertEqual(c["B"], 1, "exactly one Questor shield")
+                self.assertEqual(c["B"], 1, "exactly one Magus shield")
+                self.assertEqual(c["A"], 1, "exactly one Questor shield")
                 self.assertEqual(c["t"], 4, "four map pieces")
                 self.assertGreaterEqual(c["G"], 1, "at least one exit")
                 # only known legend characters are used

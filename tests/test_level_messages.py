@@ -45,8 +45,8 @@ class TestLevelMessages(unittest.TestCase):
             "H-поле (голубое)": "g",
             "V-поле": "w",
             "Сюрприз": "X",
-            "Квестор": "B",
-            "Магус": "A",
+            "Квестор": "A",
+            "Магус": "B",
         }
         for name, expected in names.items():
             with self.subTest(name=name):

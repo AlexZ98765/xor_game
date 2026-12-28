@@ -74,7 +74,7 @@ def replay(state: GameState, keys: str) -> None:
 
 class TestStepAndUndo(unittest.TestCase):
     def test_plain_step_costs_one_move(self):
-        st = GameState(room(placements={(6, 6): "B", (2, 2): "A"}))
+        st = GameState(room(placements={(6, 6): "A", (2, 2): "B"}))
         self.assertEqual(st.status, STATUS_PLAYING)
         self.assertEqual(st.cur, 0)
         self.assertEqual(st.moves_used, 0)
@@ -88,7 +88,7 @@ class TestStepAndUndo(unittest.TestCase):
         self.assertTrue(st.can_undo)
 
     def test_blocked_move_is_free_and_records_nothing(self):
-        st = GameState(room(placements={(4, 5): "B", (2, 2): "A"}))
+        st = GameState(room(placements={(4, 5): "A", (2, 2): "B"}))
         st.do_move(LEFT)  # (3, 5) is the wall surrounding the room
         self.assertEqual(st.status, STATUS_PLAYING)
         self.assertEqual(st.active_pos(), (4, 5))
@@ -97,7 +97,7 @@ class TestStepAndUndo(unittest.TestCase):
         self.assertFalse(st.can_undo)
 
     def test_undo_restores_position_and_move_counter(self):
-        st = GameState(room(placements={(6, 6): "B", (2, 2): "A"}))
+        st = GameState(room(placements={(6, 6): "A", (2, 2): "B"}))
         rows0 = st.to_rows()
         st.do_move(RIGHT)
         st.do_move(DOWN)
@@ -112,7 +112,7 @@ class TestStepAndUndo(unittest.TestCase):
         self.assertFalse(st.undo())
 
     def test_undo_after_fatal_state(self):
-        st = GameState(room(placements={(6, 6): "B", (2, 2): "A"}), max_moves=1)
+        st = GameState(room(placements={(6, 6): "A", (2, 2): "B"}), max_moves=1)
         st.do_move(RIGHT)
         self.assertEqual(st.status, STATUS_OUT_OF_MOVES)
         self.assertTrue(st.can_undo)
@@ -122,7 +122,7 @@ class TestStepAndUndo(unittest.TestCase):
         self.assertEqual(st.active_pos(), (6, 6))
 
     def test_swap_costs_a_move_and_can_be_undone(self):
-        st = GameState(room(placements={(5, 5): "B", (8, 8): "A"}))
+        st = GameState(room(placements={(5, 5): "A", (8, 8): "B"}))
         self.assertTrue(st.swap())
         self.assertEqual(st.cur, 1)
         self.assertEqual(st.moves_used, 1)
@@ -139,7 +139,7 @@ class TestStepAndUndo(unittest.TestCase):
 
     def test_cannot_swap_to_dead_shield(self):
         st = GameState(make_rows(open_rects=((4, 4, 14, 14),), placements={
-            (10, 10): "B", (7, 10): "A", (11, 10): "c",
+            (10, 10): "A", (7, 10): "B", (11, 10): "c",
         }))
         st.do_move(UP)  # moving up frees the row so the chicken runs left over A
         self.assertEqual(st.alive, [True, False])
@@ -153,7 +153,7 @@ class TestStepAndUndo(unittest.TestCase):
 
 class TestPickupsAndExit(unittest.TestCase):
     def test_masks_and_locked_exit(self):
-        st = GameState(room((4, 4, 8, 8), {(5, 5): "B", (6, 5): "G", (5, 6): "m", (2, 2): "A"}))
+        st = GameState(room((4, 4, 8, 8), {(5, 5): "A", (6, 5): "G", (5, 6): "m", (2, 2): "B"}))
         self.assertEqual(st.mask_total, 1)
         self.assertEqual(st.masks_collected, 0)
 
@@ -168,7 +168,7 @@ class TestPickupsAndExit(unittest.TestCase):
         st.do_move(DOWN)  # collect the mask
         self.assertEqual(st.masks_collected, 1)
         self.assertEqual(st.masks_left(), 0)
-        self.assertEqual(char_at(st, 5, 6), "B")  # the shield took the mask's place
+        self.assertEqual(char_at(st, 5, 6), "A")  # the shield took the mask's place
         self.assertIn(("collect", "mask", 5, 6), st.events)
         self.assertEqual(st.moves_used, 1)
 
@@ -183,7 +183,7 @@ class TestPickupsAndExit(unittest.TestCase):
 
     def test_two_masks_then_exit(self):
         st = GameState(room(placements={
-            (5, 5): "B", (6, 5): "m", (7, 5): "m", (8, 5): "G", (2, 2): "A",
+            (5, 5): "A", (6, 5): "m", (7, 5): "m", (8, 5): "G", (2, 2): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.masks_collected, st.moves_used), (1, 1))
@@ -195,7 +195,7 @@ class TestPickupsAndExit(unittest.TestCase):
 
     def test_map_pieces_set_bits_in_scan_order(self):
         st = GameState(room(placements={
-            (5, 5): "B", (6, 5): "t", (7, 5): "t", (8, 5): "t", (9, 5): "t", (2, 2): "A",
+            (5, 5): "A", (6, 5): "t", (7, 5): "t", (8, 5): "t", (9, 5): "t", (2, 2): "B",
         }))
         self.assertEqual(st.have_map, 0)
         seen = []
@@ -206,7 +206,7 @@ class TestPickupsAndExit(unittest.TestCase):
         self.assertEqual(seen, [0b0001, 0b0011, 0b0111, 0b1111])
 
     def test_wall_switch_toggles_visibility_only(self):
-        st = GameState(room(placements={(5, 5): "B", (6, 5): "x", (2, 2): "A"}))
+        st = GameState(room(placements={(5, 5): "A", (6, 5): "x", (2, 2): "B"}))
         self.assertTrue(st.wall_vis)
         st.do_move(RIGHT)
         self.assertFalse(st.wall_vis)
@@ -227,7 +227,7 @@ class TestPickupsAndExit(unittest.TestCase):
 
 class TestGravityAndObjects(unittest.TestCase):
     def test_fish_falls_to_the_floor_when_player_steps_away(self):
-        st = GameState(room(placements={(10, 10): "B", (10, 9): "s", (2, 2): "A"}))
+        st = GameState(room(placements={(10, 10): "A", (10, 9): "s", (2, 2): "B"}))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (11, 10))
         self.assertEqual(char_at(st, 10, 14), "s")
@@ -235,7 +235,7 @@ class TestGravityAndObjects(unittest.TestCase):
         self.assertEqual(st.moves_used, 1)
 
     def test_chicken_runs_left_and_kills_a_shield(self):
-        st = GameState(room(placements={(10, 10): "B", (7, 10): "A", (11, 10): "c"}))
+        st = GameState(room(placements={(10, 10): "A", (7, 10): "B", (11, 10): "c"}))
         st.do_move(UP)
         self.assertEqual(st.alive, [True, False])
         self.assertIsNone(st.player_pos(1))
@@ -246,7 +246,7 @@ class TestGravityAndObjects(unittest.TestCase):
         self.assertEqual(st.status, STATUS_PLAYING)
 
     def test_doll_slides_until_blocked(self):
-        st = GameState(room(placements={(6, 10): "B", (7, 10): "d", (2, 2): "A"}))
+        st = GameState(room(placements={(6, 10): "A", (7, 10): "d", (2, 2): "B"}))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (7, 10))
         self.assertEqual(char_at(st, 14, 10), "d")
@@ -262,7 +262,7 @@ class TestGravityAndObjects(unittest.TestCase):
 
     def test_h_bomb_falls_onto_bomb_and_explodes(self):
         st = GameState(room(placements={
-            (10, 10): "B", (10, 9): "b", (10, 12): "b", (11, 12): "m", (2, 2): "A",
+            (10, 10): "A", (10, 9): "b", (10, 12): "b", (11, 12): "m", (2, 2): "B",
         }))
         st.do_move(RIGHT)
         names = [e[0] for e in st.events]
@@ -283,7 +283,7 @@ class TestGravityAndObjects(unittest.TestCase):
 
     def test_fields_filter_by_direction(self):
         # green H-field: horizontal pass, vertical block
-        st = GameState(room(placements={(5, 5): "B", (6, 5): "g", (5, 6): "g", (2, 2): "A"}))
+        st = GameState(room(placements={(5, 5): "A", (6, 5): "g", (5, 6): "g", (2, 2): "B"}))
         st.do_move(DOWN)
         self.assertEqual(st.active_pos(), (5, 5))
         self.assertEqual(st.moves_used, 0)
@@ -292,7 +292,7 @@ class TestGravityAndObjects(unittest.TestCase):
         self.assertEqual(st.moves_used, 1)
 
         # cyan V-field: vertical pass, horizontal block
-        st = GameState(room(placements={(5, 5): "B", (6, 5): "w", (5, 6): "w", (2, 2): "A"}))
+        st = GameState(room(placements={(5, 5): "A", (6, 5): "w", (5, 6): "w", (2, 2): "B"}))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (5, 5))
         self.assertEqual(st.moves_used, 0)
@@ -302,7 +302,7 @@ class TestGravityAndObjects(unittest.TestCase):
 
     def test_teleport_pair_moves_shield_next_to_partner_pad(self):
         st = GameState(room(placements={
-            (5, 6): "B", (6, 6): "T", (10, 6): "T", (2, 2): "A",
+            (5, 6): "A", (6, 6): "T", (10, 6): "T", (2, 2): "B",
         }))
         st.do_move(RIGHT)  # steps onto the entry pad at (6, 6)
         self.assertEqual(st.active_pos(), (11, 6))
@@ -315,8 +315,8 @@ class TestGravityAndObjects(unittest.TestCase):
 
     def test_teleport_pairs_by_numeric_ids_and_keeps_default_pair(self):
         rows = room((1, 1, 25, 25), {
-            (5, 6): "B", (6, 6): "T", (12, 6): "T",
-            (6, 12): "T", (12, 12): "T", (2, 2): "A", (24, 24): "G",
+            (5, 6): "A", (6, 6): "T", (12, 6): "T",
+            (6, 12): "T", (12, 12): "T", (2, 2): "B", (24, 24): "G",
         })
         settings = LevelSettings(teleports=((6, 12, 9, False), (12, 12, 9, False)))
         st = GameState(rows, settings=settings)
@@ -325,8 +325,8 @@ class TestGravityAndObjects(unittest.TestCase):
         self.assertIn(("teleport", PLAYER0, 5, 6, 13, 6), st.events)
 
         rows2 = room((1, 1, 25, 25), {
-            (5, 12): "B", (6, 6): "T", (12, 6): "T",
-            (6, 12): "T", (12, 12): "T", (2, 2): "A", (24, 24): "G",
+            (5, 12): "A", (6, 6): "T", (12, 6): "T",
+            (6, 12): "T", (12, 12): "T", (2, 2): "B", (24, 24): "G",
         })
         st2 = GameState(rows2, settings=settings)
         st2.do_move(RIGHT)  # ID 9 pair: (6, 12) -> (12, 12)
@@ -335,8 +335,8 @@ class TestGravityAndObjects(unittest.TestCase):
 
         # A single pad with a positive ID has no partner and does not move.
         rows3 = room((1, 1, 25, 25), {
-            (5, 6): "B", (6, 6): "T", (12, 6): "T",
-            (2, 2): "A", (24, 24): "G",
+            (5, 6): "A", (6, 6): "T", (12, 6): "T",
+            (2, 2): "B", (24, 24): "G",
         })
         lonely = LevelSettings(teleports=((6, 6, 4, False),))
         st3 = GameState(rows3, settings=lonely)
@@ -346,8 +346,8 @@ class TestGravityAndObjects(unittest.TestCase):
 
     def test_teleport_entry_only_allows_entering_but_blocks_arrival(self):
         rows = room((1, 1, 25, 25), {
-            (5, 6): "B", (6, 6): "T", (12, 6): "T",
-            (2, 2): "A", (24, 24): "G",
+            (5, 6): "A", (6, 6): "T", (12, 6): "T",
+            (2, 2): "B", (24, 24): "G",
         })
         settings = LevelSettings(teleports=((6, 6, 3, True), (12, 6, 3, False)))
         # Stepping onto the entry-only pad lets the shield enter and exit
@@ -360,8 +360,8 @@ class TestGravityAndObjects(unittest.TestCase):
         # Stepping onto the normal partner tries to arrive at the entry-only
         # pad, which is forbidden: the shield stays where it was.
         reverse = room((1, 1, 25, 25), {
-            (11, 6): "B", (6, 6): "T", (12, 6): "T",
-            (2, 2): "A", (24, 24): "G",
+            (11, 6): "A", (6, 6): "T", (12, 6): "T",
+            (2, 2): "B", (24, 24): "G",
         })
         st2 = GameState(reverse, settings=settings)
         st2.do_move(RIGHT)
@@ -383,7 +383,7 @@ class TestGravityAndObjects(unittest.TestCase):
 
 class TestLimitsAndValidation(unittest.TestCase):
     def test_out_of_moves_and_undo(self):
-        st = GameState(room(placements={(5, 5): "B", (2, 2): "A"}), max_moves=1)
+        st = GameState(room(placements={(5, 5): "A", (2, 2): "B"}), max_moves=1)
         st.do_move(RIGHT)
         self.assertEqual(st.status, STATUS_OUT_OF_MOVES)
         self.assertEqual(st.moves_remaining, 0)
@@ -404,15 +404,15 @@ class TestLimitsAndValidation(unittest.TestCase):
         with self.assertRaises(ValueError):
             GameState(("###",))
         with self.assertRaises(ValueError):
-            GameState(make_rows(placements={(5, 5): "B"}))
-        good = make_rows(placements={(5, 5): "B", (6, 6): "A"})
+            GameState(make_rows(placements={(5, 5): "A"}))
+        good = make_rows(placements={(5, 5): "A", (6, 6): "B"})
         bad_row = list(good)
         bad_row[3] = "#" * 31 + "?"
         with self.assertRaises(ValueError):
             GameState(bad_row)
 
     def test_clone_is_independent(self):
-        st = GameState(room(placements={(6, 6): "B", (3, 3): "A"}))
+        st = GameState(room(placements={(6, 6): "A", (3, 3): "B"}))
         st.do_move(RIGHT)
         copy = st.clone()
         self.assertEqual(copy.to_rows(), st.to_rows())
@@ -431,8 +431,8 @@ class TestExtendedObjects(unittest.TestCase):
         # B picks the mask that supports the hedgehog from the right, then
         # steps back: vacating (6, 6) sends the hedgehog rolling to the right.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 5): "B", (6, 6): "m", (5, 6): "u",
-            (8, 6): "f", (9, 6): "l", (10, 6): "m", (2, 12): "A",
+            (6, 5): "A", (6, 6): "m", (5, 6): "u",
+            (8, 6): "f", (9, 6): "l", (10, 6): "m", (2, 12): "B",
         }))
         st.do_move(DOWN)
         self.assertEqual(st.masks_collected, 1)
@@ -451,7 +451,7 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_hedgehog_flying_into_a_shield_kills_it(self):
         st = GameState(room((1, 1, 15, 15), {
-            (6, 5): "B", (6, 6): "m", (5, 6): "u", (2, 12): "A",
+            (6, 5): "A", (6, 6): "m", (5, 6): "u", (2, 12): "B",
         }))
         st.do_move(DOWN)   # onto the supporting mask
         st.do_move(RIGHT)  # stays in the flight path, leaving the mask cell free
@@ -465,7 +465,7 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_hedgehog_and_chicken_mutually_support_each_other(self):
         st = GameState(room((1, 1, 15, 15), {
-            (5, 6): "u", (6, 6): "c", (2, 12): "B", (4, 12): "A",
+            (5, 6): "u", (6, 6): "c", (2, 12): "A", (4, 12): "B",
         }))
         # mutually stuck: neither can enter the cell occupied by the other
         st.do_move(RIGHT)
@@ -476,8 +476,8 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_swift_rises_through_glass_and_stops_at_mask(self):
         st = GameState(room((1, 1, 15, 15), {
-            (6, 6): "B", (5, 6): "m", (5, 7): "r",
-            (5, 4): "l", (5, 3): "m", (2, 12): "A",
+            (6, 6): "A", (5, 6): "m", (5, 7): "r",
+            (5, 4): "l", (5, 3): "m", (2, 12): "B",
         }))
         st.do_move(LEFT)   # pick the mask above the swift
         self.assertEqual(st.masks_collected, 1)
@@ -492,7 +492,7 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_swift_and_fish_mutually_support_each_other(self):
         st = GameState(room((1, 1, 15, 15), {
-            (5, 5): "s", (5, 6): "r", (2, 12): "B", (4, 12): "A",
+            (5, 5): "s", (5, 6): "r", (2, 12): "A", (4, 12): "B",
         }))
         # the fish presses down on the swift, the swift rises into the fish
         st.do_move(RIGHT)
@@ -502,9 +502,9 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_up_bomb_rises_and_explodes_horizontally(self):
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "h", (5, 4): "m",
+            (4, 5): "A", (5, 5): "h", (5, 4): "m",
             (6, 2): "b", (5, 2): "z", (7, 2): "n", (4, 2): "m",
-            (2, 12): "A",
+            (2, 12): "B",
         }))
         self.assertEqual(st.device_at(7, 2), LEVER_GATE)
         st.do_move(RIGHT)  # pushes the up-bomb off its support; it rises into b
@@ -527,8 +527,8 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_right_bomb_flies_right_and_explodes_vertically(self):
         st = GameState(room((1, 1, 15, 15), {
-            (5, 6): "B", (5, 5): "q", (6, 5): "m",
-            (8, 4): "p", (8, 5): "m", (8, 6): "m", (2, 12): "A",
+            (5, 6): "A", (5, 5): "q", (6, 5): "m",
+            (8, 4): "p", (8, 5): "m", (8, 6): "m", (2, 12): "B",
         }))
         st.do_move(UP)  # pushes the right-bomb up off its support
         self.assertEqual(st.active_pos(), (5, 5))
@@ -548,7 +548,7 @@ class TestExtendedObjects(unittest.TestCase):
     def test_fence_stops_doll_but_breaks_from_shield_and_gravity(self):
         # Doll slides one cell, then stops at the fence.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "d", (7, 5): "f", (10, 5): "m", (2, 12): "A",
+            (4, 5): "A", (5, 5): "d", (7, 5): "f", (10, 5): "m", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (5, 5))
@@ -559,7 +559,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # Pushing directly into a fence fails as well.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "d", (6, 5): "f", (2, 12): "A",
+            (4, 5): "A", (5, 5): "d", (6, 5): "f", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
@@ -568,7 +568,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # The shield breaks a fence by stepping into it.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "f", (6, 5): "m", (2, 12): "A",
+            (4, 5): "A", (5, 5): "f", (6, 5): "m", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.active_pos(), st.moves_used), ((5, 5), 1))
@@ -577,7 +577,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # A falling fish breaks the fence and continues to the floor.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 6): "B", (5, 6): "m", (5, 5): "s", (5, 7): "f", (2, 12): "A",
+            (6, 6): "A", (5, 6): "m", (5, 5): "s", (5, 7): "f", (2, 12): "B",
         }))
         st.do_move(LEFT)
         st.do_move(RIGHT)
@@ -588,7 +588,7 @@ class TestExtendedObjects(unittest.TestCase):
     def test_glass_blocks_shield_doll_and_pushed_fish(self):
         # Shield is blocked by glass.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "l", (2, 12): "A",
+            (4, 5): "A", (5, 5): "l", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
@@ -598,7 +598,7 @@ class TestExtendedObjects(unittest.TestCase):
         for obj in ("d", "s"):
             with self.subTest(obj=obj):
                 st = GameState(room((1, 1, 15, 15), {
-                    (4, 5): "B", (5, 5): obj, (6, 5): "l", (2, 12): "A",
+                    (4, 5): "A", (5, 5): obj, (6, 5): "l", (2, 12): "B",
                 }))
                 st.do_move(RIGHT)
                 self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
@@ -607,7 +607,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # A self-moving fish breaks through glass.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 6): "B", (5, 6): "m", (5, 5): "s", (5, 7): "l", (2, 12): "A",
+            (6, 6): "A", (5, 6): "m", (5, 5): "s", (5, 7): "l", (2, 12): "B",
         }))
         st.do_move(LEFT)
         st.do_move(RIGHT)
@@ -618,7 +618,7 @@ class TestExtendedObjects(unittest.TestCase):
     def test_stone_idol_cracks_and_breaks_walls(self):
         # Wall -> cracked wall; the idol vanishes and the shield takes its cell.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "i", (6, 5): "#", (2, 12): "A",
+            (4, 5): "A", (5, 5): "i", (6, 5): "#", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (5, 5))
@@ -634,7 +634,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # Cracked wall -> floor; the shield can step through afterwards.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "i", (6, 5): "!", (2, 12): "A",
+            (4, 5): "A", (5, 5): "i", (6, 5): "!", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.icon_at(6, 5), SPACE)
@@ -654,8 +654,8 @@ class TestExtendedObjects(unittest.TestCase):
         ):
             with self.subTest(support=support):
                 st = GameState(room((1, 1, 15, 15), {
-                    (4, 5): "B", (5, 5): "i", (6, 5): support,
-                    (6, 4): "b", (2, 12): "A",
+                    (4, 5): "A", (5, 5): "i", (6, 5): support,
+                    (6, 4): "b", (2, 12): "B",
                 }))
                 st.do_move(RIGHT)
                 self.assertIn(expected_event, st.events)
@@ -680,7 +680,7 @@ class TestExtendedObjects(unittest.TestCase):
                 bx, by = rx + dx, ry + dy
                 st = GameState(room((1, 1, 15, 15), {
                     (mx, my): ch, (sx, sy): "!", (rx, ry): "i",
-                    (bx, by): "B", (14, 14): "A",
+                    (bx, by): "A", (14, 14): "B",
                 }))
                 st.do_move(move_const[opposite[md]])
                 self.assertIn(("wall_broken", sx, sy), st.events)
@@ -689,8 +689,8 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_stone_idol_cracking_wall_keeps_bomb_supported(self):
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "i", (6, 5): "#",
-            (6, 4): "b", (2, 12): "A",
+            (4, 5): "A", (5, 5): "i", (6, 5): "#",
+            (6, 4): "b", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.icon_at(6, 5), CRACKED_WALL)
@@ -700,7 +700,7 @@ class TestExtendedObjects(unittest.TestCase):
     def test_stone_idol_border_destructibles_spikes_and_gates(self):
         # The map border never breaks: pushing the idol into it just fails.
         st = GameState(room((1, 1, 15, 15), {
-            (2, 5): "B", (1, 5): "i", (2, 12): "A",
+            (2, 5): "A", (1, 5): "i", (2, 12): "B",
         }))
         st.do_move(LEFT)
         self.assertEqual((st.active_pos(), st.moves_used), ((2, 5), 0))
@@ -716,8 +716,8 @@ class TestExtendedObjects(unittest.TestCase):
         ):
             with self.subTest(ch=ch):
                 st = GameState(room((1, 1, 15, 15), {
-                    (4, 5): "B", (5, 5): "i", (6, 5): ch,
-                    (8, 5): "m", (2, 12): "A",
+                    (4, 5): "A", (5, 5): "i", (6, 5): ch,
+                    (8, 5): "m", (2, 12): "B",
                 }))
                 st.do_move(RIGHT)
                 self.assertEqual(st.active_pos(), (5, 5))
@@ -732,8 +732,8 @@ class TestExtendedObjects(unittest.TestCase):
         for ch, icon in (("g", H_FIELD), ("w", V_FIELD)):
             with self.subTest(direction="down", ch=ch):
                 st = GameState(room((1, 1, 15, 15), {
-                    (5, 4): "B", (5, 5): "i", (5, 6): ch,
-                    (5, 8): "m", (2, 12): "A",
+                    (5, 4): "A", (5, 5): "i", (5, 6): ch,
+                    (5, 8): "m", (2, 12): "B",
                 }))
                 st.do_move(DOWN)
                 self.assertEqual(st.active_pos(), (5, 5))
@@ -743,7 +743,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # Fence breaks and the idol keeps sliding until the next obstacle.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "i", (6, 5): "f", (7, 5): ".", (8, 5): "m", (2, 12): "A",
+            (4, 5): "A", (5, 5): "i", (6, 5): "f", (7, 5): ".", (8, 5): "m", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (5, 5))
@@ -754,7 +754,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # Spikes destroy the idol while the shield takes its starting cell.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "i", (6, 5): "z", (2, 12): "A",
+            (4, 5): "A", (5, 5): "i", (6, 5): "z", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (5, 5))
@@ -765,7 +765,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # Closed gate blocks the idol; an open lever-gate lets it pass through.
         st = GameState(room((1, 1, 15, 15), {
-            (3, 5): "B", (4, 5): "i", (5, 5): "n", (7, 5): "m", (2, 12): "A",
+            (3, 5): "A", (4, 5): "i", (5, 5): "n", (7, 5): "m", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.active_pos(), st.moves_used), ((3, 5), 0))
@@ -773,8 +773,8 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertEqual(st.icon_at(5, 5), LEVER_GATE)
 
         st = GameState(room((1, 1, 15, 15), {
-            (2, 5): "B", (3, 5): "L", (4, 5): "i", (5, 5): "n",
-            (6, 5): ".", (7, 5): "m", (2, 12): "A",
+            (2, 5): "A", (3, 5): "L", (4, 5): "i", (5, 5): "n",
+            (6, 5): ".", (7, 5): "m", (2, 12): "B",
         }))
         st.do_move(RIGHT)  # onto the lever, gate opens
         self.assertTrue(st.lever_on)
@@ -789,7 +789,7 @@ class TestExtendedObjects(unittest.TestCase):
     def test_hedgehog_kills_shield_destroys_pushed_and_falling_objects(self):
         # Shield steps into the hedgehog and dies; the other shield takes over.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "z", (2, 12): "A",
+            (4, 5): "A", (5, 5): "z", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.alive, [False, True])
@@ -809,7 +809,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # A pushed object disappears; the hedgehog stays.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "s", (6, 5): "z", (2, 12): "A",
+            (4, 5): "A", (5, 5): "s", (6, 5): "z", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (5, 5))
@@ -821,7 +821,7 @@ class TestExtendedObjects(unittest.TestCase):
 
         # A falling object disappears as well.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 6): "B", (5, 6): "m", (5, 5): "s", (5, 7): "z", (2, 12): "A",
+            (6, 6): "A", (5, 6): "m", (5, 5): "s", (5, 7): "z", (2, 12): "B",
         }))
         st.do_move(LEFT)
         st.do_move(RIGHT)
@@ -844,8 +844,8 @@ class TestExtendedObjects(unittest.TestCase):
         for mover, start, dest in cases:
             with self.subTest(mover=mover):
                 rows = room((1, 1, 15, 15), {
-                    (5, 7): "B", (6, 7): "L", (8, 8): "n",
-                    start: mover, (2, 12): "A",
+                    (5, 7): "A", (6, 7): "L", (8, 8): "n",
+                    start: mover, (2, 12): "B",
                 })
                 st = GameState(rows)
                 # gate is closed at first: the object rests against it
@@ -865,8 +865,8 @@ class TestExtendedObjects(unittest.TestCase):
         # Plate gate: pressing the plate opens it and a fish resting on the
         # gate falls through in the same move.
         rows = room((1, 1, 15, 15), {
-            (5, 7): "B", (6, 7): "o", (8, 8): "N", (8, 7): "s",
-            (2, 12): "A",
+            (5, 7): "A", (6, 7): "o", (8, 8): "N", (8, 7): "s",
+            (2, 12): "B",
         })
         st = GameState(rows)
         self.assertFalse(st.gate_open_at(8, 8))
@@ -879,8 +879,8 @@ class TestExtendedObjects(unittest.TestCase):
         # Open gates pass pushed dolls as well; the gate floor device is
         # restored after the doll slides through.
         rows = room((1, 1, 15, 15), {
-            (2, 5): "B", (3, 5): "L", (4, 5): "d", (6, 5): "n",
-            (8, 5): "m", (2, 12): "A",
+            (2, 5): "A", (3, 5): "L", (4, 5): "d", (6, 5): "n",
+            (8, 5): "m", (2, 12): "B",
         })
         st = GameState(rows)
         st.do_move(RIGHT)  # onto the lever
@@ -894,9 +894,9 @@ class TestExtendedObjects(unittest.TestCase):
         # Column of three fish falls onto a hedgehog: every fish must vanish,
         # none may stay hovering one step above the spikes.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 7): "B", (5, 7): "m",
+            (6, 7): "A", (5, 7): "m",
             (5, 6): "s", (5, 5): "s", (5, 4): "s", (5, 8): "z",
-            (2, 12): "A",
+            (2, 12): "B",
         }))
         st.do_move(LEFT)   # pick the mask supporting the column
         st.do_move(RIGHT)  # step away, the column falls into the hedgehog
@@ -912,9 +912,9 @@ class TestExtendedObjects(unittest.TestCase):
 
         # The same works for a horizontal chain of hedgehogs flying right.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 4): "B", (4, 5): "m",
+            (4, 4): "A", (4, 5): "m",
             (1, 5): "u", (2, 5): "u", (3, 5): "u", (5, 5): "z",
-            (2, 12): "A",
+            (2, 12): "B",
         }))
         st.do_move(DOWN)  # onto the mask
         st.do_move(UP)    # off it: hedgehogs fly right into the black hole
@@ -926,7 +926,7 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_little_sun_and_undo_lifts_and_restores_fog(self):
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "*", (2, 12): "A",
+            (4, 5): "A", (5, 5): "*", (2, 12): "B",
         }))
         self.assertFalse(st.sun_found)
         self.assertEqual(st.icon_at(5, 5), SUN)
@@ -950,8 +950,8 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_lever_toggles_lever_gate_and_restores_floor_device(self):
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "L", (6, 5): ".", (7, 5): "n",
-            (9, 5): "m", (2, 12): "A",
+            (4, 5): "A", (5, 5): "L", (6, 5): ".", (7, 5): "n",
+            (9, 5): "m", (2, 12): "B",
         }))
         self.assertFalse(st.lever_on)
         self.assertFalse(st.gate_open_at(7, 5))
@@ -991,18 +991,18 @@ class TestExtendedObjects(unittest.TestCase):
 
         # A closed lever-gate blocks a shield.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 5): "B", (7, 5): "n", (2, 12): "A",
+            (6, 5): "A", (7, 5): "n", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.active_pos(), st.moves_used), ((6, 5), 0))
 
     def test_pressure_plate_opens_plate_gate_only_while_occupied(self):
         rows = room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "o", (7, 5): "N", (9, 5): "m",
+            (4, 5): "A", (5, 5): "o", (7, 5): "N", (9, 5): "m",
         })
         plain = list(rows)
         line = list(plain[5])
-        line[6] = "A"  # second shield right next to the plate-gate
+        line[6] = "B"  # second shield right next to the plate-gate
         plain[5] = "".join(line)
         st = GameState(plain)
         self.assertEqual(st.player_pos(1), (6, 5))
@@ -1050,14 +1050,14 @@ class TestExtendedObjects(unittest.TestCase):
             with self.subTest(ch=ch):
                 # cannot enter from the opposite side
                 st = GameState(room(room_rows, {
-                    after: "B", mid: ch, (2, 12): "A",
+                    after: "A", mid: ch, (2, 12): "B",
                 }))
                 st.do_move(opposite[direction])
                 self.assertEqual((st.active_pos(), st.moves_used), (after, 0))
 
                 # enter, then only continuing along the arrow is allowed
                 st = GameState(room(room_rows, {
-                    start: "B", mid: ch, (2, 12): "A",
+                    start: "A", mid: ch, (2, 12): "B",
                 }))
                 st.do_move(direction)
                 self.assertEqual((st.active_pos(), st.moves_used), (mid, 1))
@@ -1071,7 +1071,7 @@ class TestExtendedObjects(unittest.TestCase):
 
     def test_cracked_wall_is_solid_and_roundtrips(self):
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "!", (2, 12): "A",
+            (4, 5): "A", (5, 5): "!", (2, 12): "B",
         }))
         self.assertEqual(st.icon_at(5, 5), CRACKED_WALL)
         self.assertEqual(char_at(st, 5, 5), "!")
@@ -1142,8 +1142,8 @@ class TestRealLevelReplays(unittest.TestCase):
 class TestSurpriseAndMessages(unittest.TestCase):
     def _surprise_rows(self):
         return room((1, 1, 15, 12), {
-            (4, 6): "B", (5, 6): "m", (6, 6): "m", (7, 6): "G",
-            (10, 10): "m", (4, 7): "X", (2, 10): "A",
+            (4, 6): "A", (5, 6): "m", (6, 6): "m", (7, 6): "G",
+            (10, 10): "m", (4, 7): "X", (2, 10): "B",
         })
 
     def test_configured_surprise_lowers_exit_goal(self):
@@ -1178,7 +1178,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
         self.assertEqual(st.mask_goal, 3)
         self.assertNotIn("surprise", [e[0] for e in st.events])
         self.assertIn(("collect", "surprise", 4, 7), st.events)
-        self.assertEqual(char_at(st, 4, 7), "B")
+        self.assertEqual(char_at(st, 4, 7), "A")
 
     def test_configured_surprise_activation_raises_goal_and_undo_restores(self):
         rows = self._surprise_rows()
@@ -1251,8 +1251,8 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_explosion_surprise_extra_moves_and_undo(self):
         rows = room((1, 1, 15, 15), {
-            (10, 10): "B", (10, 9): "b", (10, 12): "b", (11, 12): "X",
-            (5, 14): "m", (6, 14): "m", (7, 14): "m", (2, 2): "A",
+            (10, 10): "A", (10, 9): "b", (10, 12): "b", (11, 12): "X",
+            (5, 14): "m", (6, 14): "m", (7, 14): "m", (2, 2): "B",
         })
         settings = LevelSettings(min_masks=((11, 12, 2),),
                                  extra_moves=((11, 12, 4),))
@@ -1288,8 +1288,8 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_petarda_slides_like_doll_when_pushed_by_shield(self):
         rows = room((2, 2, 14, 14), {
-            (3, 5): "B", (4, 5): "e", (8, 5): "#",
-            (12, 12): "A", (13, 13): "G",
+            (3, 5): "A", (4, 5): "e", (8, 5): "#",
+            (12, 12): "B", (13, 13): "G",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1305,8 +1305,8 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_doll_does_not_activate_petarda(self):
         rows = room((2, 2, 14, 14), {
-            (3, 5): "B", (4, 5): "d", (6, 5): "e",
-            (12, 12): "A", (13, 13): "G",
+            (3, 5): "A", (4, 5): "d", (6, 5): "e",
+            (12, 12): "B", (13, 13): "G",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1318,8 +1318,8 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_fish_hitting_petarda_destroys_only_itself_and_petarda(self):
         rows = room((1, 1, 15, 15), {
-            (9, 5): "B", (9, 4): "s", (9, 6): "e",
-            (8, 6): "m", (10, 6): "m", (2, 12): "A", (13, 13): "G",
+            (9, 5): "A", (9, 4): "s", (9, 6): "e",
+            (8, 6): "m", (10, 6): "m", (2, 12): "B", (13, 13): "G",
         })
         st = GameState(rows)
         st.do_move(RIGHT)  # B vacates (9, 5): fish falls onto petarda
@@ -1344,8 +1344,8 @@ class TestSurpriseAndMessages(unittest.TestCase):
         # Chicken runs left into the petarda after the shield removes its
         # support on the right (wall at (9, 5) keeps the row closed).
         rows = room((1, 1, 15, 15), {
-            (7, 5): "B", (8, 5): "c", (9, 5): "#", (5, 5): "e",
-            (5, 4): "m", (5, 6): "m", (2, 12): "A", (13, 13): "G",
+            (7, 5): "A", (8, 5): "c", (9, 5): "#", (5, 5): "e",
+            (5, 4): "m", (5, 6): "m", (2, 12): "B", (13, 13): "G",
         })
         st = GameState(rows)
         st.do_move(UP)
@@ -1360,8 +1360,8 @@ class TestSurpriseAndMessages(unittest.TestCase):
         # A falling Bomb (H-bomb) hits the petarda below: no horizontal
         # blast, both the bomb and the petarda are gone, neighbours survive.
         rows = room((1, 1, 15, 15), {
-            (10, 10): "B", (10, 9): "b", (10, 12): "e",
-            (9, 12): "m", (11, 12): "m", (2, 2): "A", (14, 14): "G",
+            (10, 10): "A", (10, 9): "b", (10, 12): "e",
+            (9, 12): "m", (11, 12): "m", (2, 2): "B", (14, 14): "G",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1376,9 +1376,9 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_bomb_resting_on_petarda_falls_after_petarda_is_hit(self):
         st = GameState(room((1, 1, 15, 15), {
-            (7, 5): "B", (8, 5): "c", (9, 5): "#",
+            (7, 5): "A", (8, 5): "c", (9, 5): "#",
             (5, 5): "e", (5, 4): "b",
-            (2, 12): "A",
+            (2, 12): "B",
         }))
         st.do_move(UP)
         self.assertEqual(st.grid.count(PETARDA), 0)
@@ -1425,7 +1425,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
                             continue
                         st = GameState(room((1, 1, 15, 15), {
                             (px, py): "e", (mx, my): ch,
-                            (bx, by): "B", (ax, ay): ach, (14, 14): "A",
+                            (bx, by): "A", (ax, ay): ach, (14, 14): "B",
                         }))
                         st.do_move(move_const[bm])
                         self.assertEqual(st.grid.count(PETARDA), 0)
@@ -1439,8 +1439,8 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_explosion_activates_configured_surprise_and_undo_rolls_back(self):
         rows = room((1, 1, 15, 15), {
-            (10, 10): "B", (10, 9): "b", (10, 12): "b", (11, 12): "X",
-            (5, 14): "m", (6, 14): "m", (7, 14): "m", (2, 2): "A",
+            (10, 10): "A", (10, 9): "b", (10, 12): "b", (11, 12): "X",
+            (5, 14): "m", (6, 14): "m", (7, 14): "m", (2, 2): "B",
         })
         settings = LevelSettings(min_masks=((11, 12, 2),))
         st = GameState(rows, settings=settings)
@@ -1455,7 +1455,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_message_on_mask_fires_once_and_undo_restores_it(self):
         rows = room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G", (2, 12): "A",
+            (4, 5): "A", (5, 5): "m", (6, 5): "m", (7, 5): "G", (2, 12): "B",
         })
         settings = LevelSettings(messages=((5, 5, "Первая маска"),))
         st = GameState(rows, settings=settings)
@@ -1473,7 +1473,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_message_on_wall_fires_once_on_bump(self):
         rows = room((4, 4, 8, 8), {
-            (4, 4): "B", (5, 4): "G", (4, 7): "A",
+            (4, 4): "A", (5, 4): "G", (4, 7): "B",
         })
         st = GameState(rows, settings=LevelSettings(messages=((3, 4, "Стена!"),)))
         st.do_move(LEFT)
@@ -1486,12 +1486,12 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_message_on_broken_fence_restores_with_undo(self):
         rows = room((1, 1, 10, 10), {
-            (4, 5): "B", (5, 5): "f", (6, 5): "G", (2, 8): "A",
+            (4, 5): "A", (5, 5): "f", (6, 5): "G", (2, 8): "B",
         })
         st = GameState(rows, settings=LevelSettings(messages=((5, 5, "Хрусь"),)))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (5, 5))
-        self.assertEqual(char_at(st, 5, 5), "B")
+        self.assertEqual(char_at(st, 5, 5), "A")
         self.assertEqual([e for e in st.events if e[0] == "message"],
                          [("message", 5, 5, "Хрусь")])
         self.assertTrue(st.undo())
@@ -1502,7 +1502,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_preview_move_reports_active_message_without_changing_state(self):
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "T", (8, 5): "T", (4, 8): "A",
+            (4, 5): "A", (5, 5): "T", (8, 5): "T", (4, 8): "B",
         })
         settings = LevelSettings(messages=((5, 5, "Вход в телепорт"),))
         st = GameState(rows, settings=settings)
@@ -1515,14 +1515,14 @@ class TestSurpriseAndMessages(unittest.TestCase):
         self.assertEqual(st.events, [])
         self.assertEqual(st.icon_at(5, 5), TELEPORT)
         # A blocked bump does not count as an object action.
-        blocked_rows = room((4, 4, 8, 8), {(4, 5): "B", (4, 7): "A"})
+        blocked_rows = room((4, 4, 8, 8), {(4, 5): "A", (4, 7): "B"})
         blocked = GameState(blocked_rows,
                             settings=LevelSettings(messages=((3, 5, "Стена"),)))
         self.assertEqual(blocked.preview_move(LEFT)[0], False)
 
     def test_begin_active_move_steps_onto_object_before_effect(self):
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 8): "A",
+            (4, 5): "A", (5, 5): "m", (6, 5): "G", (4, 8): "B",
         })
         settings = LevelSettings(messages=((5, 5, "Маска с секретом"),))
         st = GameState(rows, settings=settings)
@@ -1534,7 +1534,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
         self.assertEqual(st.active_pos(), (5, 5))
         self.assertEqual(st.moves_used, 1)
         self.assertEqual(st.masks_collected, 0)
-        self.assertEqual(char_at(st, 5, 5), "B")
+        self.assertEqual(char_at(st, 5, 5), "A")
         self.assertEqual(pre.masks_collected, 0)
         self.assertEqual(pre.active_pos(), (4, 5))
         # Applying the precomputed result performs the mask pickup once.
@@ -1542,7 +1542,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
         self.assertEqual(st.active_pos(), (5, 5))
         self.assertEqual(st.moves_used, 1)
         self.assertEqual(st.masks_collected, 1)
-        self.assertEqual(char_at(st, 5, 5), "B")
+        self.assertEqual(char_at(st, 5, 5), "A")
         self.assertTrue(st.undo())
         self.assertEqual(st.active_pos(), (4, 5))
         self.assertEqual(st.masks_collected, 0)
@@ -1550,7 +1550,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
 
     def test_exit_door_message_is_emitted_before_win_event(self):
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 8): "A",
+            (4, 5): "A", (5, 5): "m", (6, 5): "G", (4, 8): "B",
         })
         settings = LevelSettings(messages=((6, 5, "Дверь открыта"),))
         st = GameState(rows, settings=settings)
@@ -1570,7 +1570,7 @@ class TestSurpriseAndMessages(unittest.TestCase):
 class TestFirework(unittest.TestCase):
     def test_firework_slides_like_doll_and_stops_on_passive_objects(self):
         rows = room((1, 1, 15, 15), {
-            (2, 15): "B", (3, 15): "F", (8, 15): "m", (14, 15): "A",
+            (2, 15): "A", (3, 15): "F", (8, 15): "m", (14, 15): "B",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1581,11 +1581,11 @@ class TestFirework(unittest.TestCase):
         self.assertEqual(st.moves_used, 1)
         self.assertTrue(st.undo())
         self.assertEqual(char_at(st, 3, 15), "F")
-        self.assertEqual(char_at(st, 2, 15), "B")
+        self.assertEqual(char_at(st, 2, 15), "A")
 
     def test_firework_hitting_bomb_explodes_cross_without_bomb_chain(self):
         rows = room((1, 1, 15, 17), {
-            (2, 15): "B",
+            (2, 15): "A",
             (3, 15): "F",
             # Trigger bomb rests on a mask; the mask is diagonally outside
             # the firework cross and must survive.
@@ -1599,7 +1599,7 @@ class TestFirework(unittest.TestCase):
             (7, 14): "m",
             # Diagonal/outer cells that must survive.
             (6, 14): "m", (8, 14): "m", (7, 13): "m",
-            (14, 17): "A",
+            (14, 17): "B",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1629,15 +1629,15 @@ class TestFirework(unittest.TestCase):
         self.assertEqual(char_at(st, 8, 15), "b")
         self.assertEqual(char_at(st, 7, 16), "b")
         self.assertEqual(char_at(st, 7, 14), "m")
-        self.assertEqual(char_at(st, 2, 15), "B")
+        self.assertEqual(char_at(st, 2, 15), "A")
         self.assertEqual(st.masks_destroyed, 0)
 
     def test_active_objects_hitting_firework_explode_it(self):
         # Fish falls onto the firework.
         st = GameState(room((1, 1, 15, 16), {
-            (8, 12): "s", (8, 13): "B", (8, 15): "F",
+            (8, 12): "s", (8, 13): "A", (8, 15): "F",
             (7, 15): "m", (9, 15): "m", (8, 16): "m",
-            (7, 14): "m", (9, 14): "m", (14, 16): "A",
+            (7, 14): "m", (9, 14): "m", (14, 16): "B",
         }))
         st.do_move(RIGHT)
         expl = next(e for e in st.events if e[0] == "explode")
@@ -1654,9 +1654,9 @@ class TestFirework(unittest.TestCase):
 
         # Chicken runs left into the firework.
         st = GameState(room((1, 1, 15, 15), {
-            (7, 5): "B", (8, 5): "c", (6, 5): "F",
+            (7, 5): "A", (8, 5): "c", (6, 5): "F",
             (5, 5): "m", (6, 4): "m", (6, 6): "m",
-            (5, 4): "m", (2, 12): "A",
+            (5, 4): "m", (2, 12): "B",
         }))
         st.do_move(UP)
         expl = next(e for e in st.events if e[0] == "explode")
@@ -1671,8 +1671,8 @@ class TestFirework(unittest.TestCase):
 
         # Hedgehog flies right into the firework.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 5): "B", (6, 6): "m", (5, 6): "u",
-            (8, 6): "F", (2, 12): "A",
+            (6, 5): "A", (6, 6): "m", (5, 6): "u",
+            (8, 6): "F", (2, 12): "B",
         }))
         st.do_move(DOWN)
         st.do_move(UP)
@@ -1686,8 +1686,8 @@ class TestFirework(unittest.TestCase):
 
         # Swift rises into the firework from below.
         st = GameState(room((1, 1, 15, 15), {
-            (6, 6): "B", (5, 6): "m", (5, 7): "r",
-            (5, 4): "F", (2, 12): "A",
+            (6, 6): "A", (5, 6): "m", (5, 7): "r",
+            (5, 4): "F", (2, 12): "B",
         }))
         st.do_move(LEFT)
         st.do_move(RIGHT)
@@ -1701,7 +1701,7 @@ class TestFirework(unittest.TestCase):
 
     def test_pushing_fish_into_firework_explodes_it(self):
         st = GameState(room((1, 1, 15, 15), {
-            (4, 15): "B", (5, 15): "s", (6, 15): "F", (14, 15): "A",
+            (4, 15): "A", (5, 15): "s", (6, 15): "F", (14, 15): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (4, 15))
@@ -1720,9 +1720,9 @@ class TestFirework(unittest.TestCase):
 
     def test_pushing_firework_into_adjacent_bomb_hits_the_pusher(self):
         rows = room((1, 1, 15, 16), {
-            (2, 15): "B", (3, 15): "F",
+            (2, 15): "A", (3, 15): "F",
             (4, 15): "b", (4, 16): "m",
-            (14, 16): "A",
+            (14, 16): "B",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1746,13 +1746,13 @@ class TestFirework(unittest.TestCase):
         self.assertIn(("death", 0, 3, 15), st.events)
         self.assertTrue(st.undo())
         self.assertEqual(st.cur, 0)
-        self.assertEqual(char_at(st, 2, 15), "B")
+        self.assertEqual(char_at(st, 2, 15), "A")
         self.assertEqual(char_at(st, 3, 15), "F")
         self.assertEqual(char_at(st, 4, 15), "b")
 
     def test_firework_sliding_into_second_shield_explodes_it(self):
         rows = room((1, 1, 15, 15), {
-            (2, 15): "B", (3, 15): "F", (8, 15): "A",
+            (2, 15): "A", (3, 15): "F", (8, 15): "B",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1771,7 +1771,7 @@ class TestFirework(unittest.TestCase):
     def test_firework_and_petarda_trigger_each_other(self):
         # Firework slides into a petarda: firework explodes in place.
         rows = room((1, 1, 15, 15), {
-            (2, 15): "B", (3, 15): "F", (8, 15): "e", (14, 15): "A",
+            (2, 15): "A", (3, 15): "F", (8, 15): "e", (14, 15): "B",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1785,7 +1785,7 @@ class TestFirework(unittest.TestCase):
         # A pushed petarda slides into a stationary firework: the firework
         # explodes at its own cell and destroys the petarda.
         rows = room((1, 1, 15, 15), {
-            (2, 15): "B", (3, 15): "e", (8, 15): "F", (14, 15): "A",
+            (2, 15): "A", (3, 15): "e", (8, 15): "F", (14, 15): "B",
         })
         st = GameState(rows)
         st.do_move(RIGHT)
@@ -1811,7 +1811,7 @@ class TestFirework(unittest.TestCase):
                 bx, by = px + 2 * dx, py + 2 * dy
                 st = GameState(room((1, 1, 15, 15), {
                     (px, py): "e", (mx, my): ch, (fx, fy): "F",
-                    (bx, by): "B", (14, 14): "A",
+                    (bx, by): "A", (14, 14): "B",
                 }))
                 # The shield pushes the firework into the petarda; the
                 # explosion clears the petarda and must release the mover.
@@ -1824,10 +1824,10 @@ class TestFirework(unittest.TestCase):
 
     def test_falling_bomb_touching_firework_explodes_it_without_chain(self):
         rows = room((1, 1, 15, 16), {
-            (8, 12): "b", (8, 13): "B", (8, 15): "F",
+            (8, 12): "b", (8, 13): "A", (8, 15): "F",
             (7, 15): "m", (9, 15): "m", (8, 16): "m",
             (7, 14): "m", (9, 14): "m",
-            (14, 16): "A",
+            (14, 16): "B",
         })
         st = GameState(rows)
         st.do_move(RIGHT)  # shield leaves (8,13); bomb falls onto firework
@@ -1853,7 +1853,7 @@ class TestCrystal(unittest.TestCase):
             with self.subTest(resting=ch):
                 st = GameState(room((1, 1, 15, 15), {
                     (5, 5): ch, (5, 6): "K",
-                    (2, 12): "B", (4, 12): "A",
+                    (2, 12): "A", (4, 12): "B",
                 }))
                 self.assertEqual(st.icon_at(5, 5), icon)
                 st.do_move(RIGHT)
@@ -1866,8 +1866,8 @@ class TestCrystal(unittest.TestCase):
         for ch, icon in (("s", FISH), ("b", H_BOMB)):
             with self.subTest(pushed=ch):
                 st = GameState(room((1, 1, 15, 15), {
-                    (4, 5): "B", (5, 5): ch, (5, 6): "m",
-                    (6, 6): "K", (2, 12): "A",
+                    (4, 5): "A", (5, 5): ch, (5, 6): "m",
+                    (6, 6): "K", (2, 12): "B",
                 }))
                 st.do_move(RIGHT)
                 self.assertEqual(st.active_pos(), (5, 5))
@@ -1881,7 +1881,7 @@ class TestCrystal(unittest.TestCase):
         # Pushing an active element into the crystal's side is blocked and
         # does not break it either.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "s", (6, 5): "K", (2, 12): "A",
+            (4, 5): "A", (5, 5): "s", (6, 5): "K", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
@@ -1895,8 +1895,8 @@ class TestCrystal(unittest.TestCase):
         for ch, icon in (("s", FISH), ("b", H_BOMB)):
             with self.subTest(mover=ch):
                 st = GameState(room((1, 1, 15, 15), {
-                    (6, 6): "B", (5, 6): "m", (5, 5): ch,
-                    (5, 7): "K", (2, 12): "A",
+                    (6, 6): "A", (5, 6): "m", (5, 5): ch,
+                    (5, 7): "K", (2, 12): "B",
                 }))
                 st.do_move(LEFT)   # pick the supporting mask
                 st.do_move(RIGHT)  # step away; mover falls onto the crystal
@@ -1911,7 +1911,7 @@ class TestCrystal(unittest.TestCase):
     def test_shield_cannot_break_crystal(self):
         # Walking into the crystal: blocked, crystal stays, move fails.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "K", (2, 12): "A",
+            (4, 5): "A", (5, 5): "K", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
@@ -1922,7 +1922,7 @@ class TestCrystal(unittest.TestCase):
         for obj in ("d", "e", "F"):
             with self.subTest(obj=obj):
                 st = GameState(room((1, 1, 15, 15), {
-                    (2, 5): "B", (3, 5): obj, (6, 5): "K", (2, 12): "A",
+                    (2, 5): "A", (3, 5): obj, (6, 5): "K", (2, 12): "B",
                 }))
                 st.do_move(RIGHT)
                 self.assertEqual(st.active_pos(), (3, 5))
@@ -1935,7 +1935,7 @@ class TestCrystal(unittest.TestCase):
 
         # A directly adjacent crystal simply blocks the push.
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "d", (6, 5): "K", (2, 12): "A",
+            (4, 5): "A", (5, 5): "d", (6, 5): "K", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
@@ -1944,7 +1944,7 @@ class TestCrystal(unittest.TestCase):
 
     def test_stone_idol_shatters_crystal_and_continues_sliding(self):
         st = GameState(room((1, 1, 15, 15), {
-            (4, 5): "B", (5, 5): "i", (6, 5): "K", (7, 5): "#", (2, 12): "A",
+            (4, 5): "A", (5, 5): "i", (6, 5): "K", (7, 5): "#", (2, 12): "B",
         }))
         st.do_move(RIGHT)
         self.assertEqual(st.active_pos(), (5, 5))
@@ -1958,8 +1958,8 @@ class TestCrystal(unittest.TestCase):
 
     def test_explosion_destroys_crystal(self):
         st = GameState(room((1, 1, 15, 15), {
-            (10, 10): "B", (10, 9): "b", (10, 12): "b",
-            (9, 12): "K", (2, 14): "A",
+            (10, 10): "A", (10, 9): "b", (10, 12): "b",
+            (9, 12): "K", (2, 14): "B",
         }))
         st.do_move(RIGHT)  # falling bomb hits the lower bomb; blast clears (9,12)
         self.assertEqual(st.icon_at(9, 12), SPACE)
@@ -1974,7 +1974,7 @@ class TestCrystal(unittest.TestCase):
 class TestDenseFog(unittest.TestCase):
     def _rows(self):
         return room((1, 1, 25, 25), {
-            (5, 5): "B", (20, 20): "A", (24, 24): "G",
+            (5, 5): "A", (20, 20): "B", (24, 24): "G",
         })
 
     def test_initial_fog_clears_only_around_shields(self):
@@ -2013,7 +2013,7 @@ class TestDenseFog(unittest.TestCase):
 
     def test_sun_clears_all_dense_fog_and_undo_brings_it_back(self):
         rows = room((1, 1, 20, 20), {
-            (5, 5): "B", (6, 5): "*", (18, 18): "A", (19, 19): "G",
+            (5, 5): "A", (6, 5): "*", (18, 18): "B", (19, 19): "G",
         })
         settings = LevelSettings(dense_fog=((10, 10), (11, 11)))
         st = GameState(rows, settings=settings)

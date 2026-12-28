@@ -43,8 +43,8 @@ from xorclone.solver import SWAP, parse_solution  # noqa: E402
 from xorclone.storage import SaveData  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
 
-MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 7): "A"})
-STUDY_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "G", (4, 7): "A"})
+MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "A", (5, 5): "m", (6, 5): "G", (4, 7): "B"})
+STUDY_ROWS = room((4, 4, 8, 8), {(4, 5): "A", (5, 5): "G", (4, 7): "B"})
 
 
 def _pump(ms: int = 60) -> None:
@@ -231,7 +231,7 @@ class TestEditorBoard(QtCase):
         rows[31] = ["G"] * 32
         for y in range(1, 31):
             rows[y][0] = "."
-            rows[y][31] = "B"
+            rows[y][31] = "A"
         board = EditorBoard()
         self.track(board)
         board.set_rows(["".join(r) for r in rows])
@@ -247,7 +247,7 @@ class TestEditorBoard(QtCase):
         for y in range(1, 31):
             self.assertEqual(out[y][1:31], original[y][1:31])
         # malformed, short rows are sanitised to a valid 32x32 frame
-        board.set_rows(["....", "B"])
+        board.set_rows(["....", "A"])
         short = board.rows()
         self.assertEqual(len(short), 32)
         self.assertTrue(all(len(r) == 32 for r in short))
@@ -423,16 +423,16 @@ class TestEditorPage(QtCase):
         self.assertEqual(editor.list_maps.count(), 1)
 
         bad = template_level("Bad")
-        rows = [r.replace("B", ".") for r in bad.rows]
+        rows = [r.replace("A", ".") for r in bad.rows]
         editor.set_pack([Level(1, "Bad", tuple(rows))])
         self.assertFalse(editor.btn_play.isEnabled())
         self.assertIn("ошибка", editor.lbl_status.text())
         self.assertIn("Квестор", editor.lbl_notes.text())
 
         # painting a new shield B fixes the map and re-enables Play
-        editor.palette.set_tile("B")
-        editor._on_tile_changed("B")
-        editor.board.apply_cell(10, 10, "B")
+        editor.palette.set_tile("A")
+        editor._on_tile_changed("A")
+        editor.board.apply_cell(10, 10, "A")
         _pump(20)
         self.assertTrue(editor.validation_of(0).ok)
         self.assertTrue(editor.btn_play.isEnabled())
@@ -1344,12 +1344,12 @@ class TestEditorPage(QtCase):
 
         # Reordering maps keeps each map's settings with it.
         editor.set_pack([
-            Level(1, "A", rows, LevelSettings(min_masks=((10, 10, 1),))),
-            Level(2, "B", template_level("B").rows,
+            Level(1, "B", rows, LevelSettings(min_masks=((10, 10, 1),))),
+            Level(2, "A", template_level("A").rows,
                   LevelSettings(messages=((12, 10, "B-забор"),))),
         ], 0)
         self.assertTrue(editor.move_level(0, 1))
-        self.assertEqual([lv.title for lv in editor.levels], ["B", "A"])
+        self.assertEqual([lv.title for lv in editor.levels], ["A", "B"])
         self.assertEqual(editor.levels[0].settings.message_at(12, 10), "B-забор")
         self.assertEqual(editor.levels[1].settings.min_masks, ((10, 10, 1),))
 
@@ -1406,6 +1406,62 @@ class TestEditorPage(QtCase):
         editor.set_pack([template_level("Solo")], 0)
         editor.save_pack(txt_path)
         self.assertEqual(len(editor.load_pack(txt_path)), 1)
+
+    def test_open_file_bar_direct_save_and_close(self):
+        editor = self.make_editor()
+        self.assertIsNone(editor.file_path)
+        self.assertTrue(editor.file_bar.isHidden())
+        self.assertEqual(editor.btn_save.text(), "Сохранить…")
+        editor.set_pack(_custom_pack(), 0)
+        editor.board.apply_cell(11, 11, "m")
+        _pump(20)
+        path = self._case_dir / "bar_test.json"
+        with mock.patch("xorclone.editor.QFileDialog.getSaveFileName",
+                        return_value=(str(path),
+                                      "Набор карт XOR (*.json *.xormap)")) as dlg:
+            editor._on_save()
+        self.assertEqual(dlg.call_count, 1)
+        self.assertEqual(editor.file_path, path.resolve())
+        self.assertTrue(editor.file_bar.isVisible())
+        self.assertIn(path.name, editor.lbl_file_path.text())
+        self.assertIn(str(path.resolve()), editor.lbl_file_path.text())
+        self.assertIn(path.name, editor.lbl_sub.text())
+        self.assertEqual(editor.btn_save.text(), "Сохранить")
+        self.assertFalse(editor.dirty)
+
+        # Subsequent saves write directly to the same file without a dialog.
+        editor.board.apply_cell(12, 11, "m")
+        _pump(20)
+        self.assertTrue(editor.dirty)
+        with mock.patch("xorclone.editor.QFileDialog.getSaveFileName") as dlg:
+            editor._on_save()
+        dlg.assert_not_called()
+        self.assertFalse(editor.dirty)
+        self.assertEqual(load_map_file(path)[0].rows[11][12], "m")
+
+        # Closing a dirty file asks first; reject keeps the file open.
+        editor.board.apply_cell(13, 11, "m")
+        _pump(20)
+        with mock.patch("xorclone.editor.dialogs.ask_confirm",
+                        return_value=False) as ask:
+            editor._on_close_file()
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(editor.file_path, path.resolve())
+        self.assertTrue(editor.file_bar.isVisible())
+
+        # Accept resets to a clean draft, hides the bar and clears history.
+        with mock.patch("xorclone.editor.dialogs.ask_confirm",
+                        return_value=True) as ask:
+            editor._on_close_file()
+        self.assertEqual(ask.call_count, 1)
+        self.assertIsNone(editor.file_path)
+        self.assertFalse(editor.file_bar.isVisible())
+        self.assertEqual(editor.btn_save.text(), "Сохранить…")
+        self.assertFalse(editor.dirty)
+        self.assertEqual(len(editor.levels), 1)
+        self.assertEqual(editor.levels[0].title, "Новая карта")
+        self.assertEqual(editor.lbl_sub.text(), "32×32 · рамка заблокирована")
+        self.assertFalse(editor.undo())
 
     def test_load_pack_error_keeps_existing_set(self):
         editor = self.make_editor()
@@ -1616,7 +1672,7 @@ class TestEditorPage(QtCase):
         broken = list(original)
         broken[0] = "." * 32
         broken[31] = "G" * 32
-        broken[16] = "." + original[16][1:31] + "B"
+        broken[16] = "." + original[16][1:31] + "A"
         editor.set_pack([Level(1, "Holes", tuple(broken))])
         fixed = editor.current_level().rows
         self.assertTrue(set(fixed[0]) <= {"#", "!"})

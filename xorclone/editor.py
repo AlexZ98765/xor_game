@@ -1579,6 +1579,7 @@ class EditorPage(QWidget):
         self.levels: list[Level] = [template_level()]
         self.current = 0
         self.dirty = False
+        self.file_path: Path | None = None
         self._syncing = False
         # Clipboard belongs to the editor page, not to a map, so it survives
         # switching maps, loading another pack or navigating to the menu.
@@ -1666,6 +1667,42 @@ class EditorPage(QWidget):
         self.btn_save.clicked.connect(self._on_save)
         self.btn_help.clicked.connect(self._on_editor_help)
         root.addLayout(header)
+
+        # Bar with the path of the currently opened file and a close button.
+        self.file_bar = QFrame()
+        self.file_bar.setObjectName("fileBar")
+        self.file_bar.setStyleSheet(
+            "QFrame#fileBar { background: rgba(62, 230, 255, 0.08); "
+            "border: 1px solid rgba(62, 230, 255, 0.30); border-radius: 9px; }"
+            "QFrame#fileBar QLabel { color: #b9f4ff; font-size: 11px; "
+            "font-weight: 600; background: transparent; border: none; }"
+        )
+        file_row = QHBoxLayout(self.file_bar)
+        file_row.setContentsMargins(12, 5, 6, 5)
+        file_row.setSpacing(8)
+        self.lbl_file_path = QLabel("")
+        self.lbl_file_path.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.lbl_file_path.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.btn_close_file = QPushButton("Закрыть файл")
+        self.btn_close_file.setProperty("kind", "ghost")
+        self.btn_close_file.setToolTip(
+            "Закрыть открытый файл и начать с чистой карты"
+        )
+        self.btn_close_file.setFixedHeight(26)
+        self.btn_close_file.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_file.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_close_file.setStyleSheet(
+            "padding: 3px 10px; font-size: 11px; border-radius: 7px;"
+        )
+        self.btn_close_file.clicked.connect(self._on_close_file)
+        file_row.addWidget(self.lbl_file_path, 1)
+        file_row.addWidget(self.btn_close_file, 0)
+        self.file_bar.setVisible(False)
+        root.addWidget(self.file_bar)
 
         # --------------------------------------------------------------- body
         body = QHBoxLayout()
@@ -2708,6 +2745,10 @@ class EditorPage(QWidget):
         ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
         shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
         key = event.key()
+        if event.matches(QKeySequence.StandardKey.Save):
+            self._on_save()
+            event.accept()
+            return
         if event.matches(QKeySequence.StandardKey.Undo) and not shift:
             if self.undo():
                 event.accept()
@@ -2867,7 +2908,7 @@ class EditorPage(QWidget):
             self.lbl_status.setStyleSheet(f"color: {theme.RED}; font-size: 13px; font-weight: 700; background: transparent; border: none;")
         self.lbl_details.setText(
             f"Маски: {c.get('m', 0)}  ·  Выходы: {c.get('G', 0)}  ·  Фрагменты: {c.get('t', 0)}\n"
-            f"Щит B: {c.get('B', 0)}  ·  Щит A: {c.get('A', 0)}  ·  Телепорты: {c.get('T', 0)}"
+            f"Щит A: {c.get('A', 0)}  ·  Щит B: {c.get('B', 0)}  ·  Телепорты: {c.get('T', 0)}"
         )
         notes: list[str] = []
         if v.errors:
@@ -2894,7 +2935,31 @@ class EditorPage(QWidget):
         return validate_level(self.levels[index], check_gravity=True)
 
     # ------------------------------------------------------------------ public API
+    def _set_file_path(self, path: str | Path | None) -> None:
+        self.file_path = Path(path).resolve() if path is not None else None
+        self._refresh_file_bar()
+
+    def _refresh_file_bar(self) -> None:
+        if not hasattr(self, "file_bar"):
+            return
+        path = self.file_path
+        if path is None:
+            self.file_bar.setVisible(False)
+            self.lbl_file_path.setText("")
+            self.lbl_file_path.setToolTip("")
+            if hasattr(self, "btn_save"):
+                self.btn_save.setText("Сохранить…")
+                self.btn_save.setToolTip("Сохранить текущий набор карт в файл")
+            return
+        self.lbl_file_path.setText(f"Открыт файл:  {path}")
+        self.lbl_file_path.setToolTip(str(path))
+        self.file_bar.setVisible(True)
+        if hasattr(self, "btn_save"):
+            self.btn_save.setText("Сохранить")
+            self.btn_save.setToolTip(f"Сохранить изменения в {path.name}")
+
     def set_pack(self, levels, index: int = 0, source: str = "", *,
+                 file_path: str | Path | None = None,
                  record: bool = True) -> None:
         """Replace the working set (e.g. after loading a file or from generator).
 
@@ -2913,6 +2978,7 @@ class EditorPage(QWidget):
         self.levels = lvls
         self.current = max(0, min(len(lvls) - 1, int(index)))
         self.dirty = False
+        self._set_file_path(file_path)
         self._refresh_list()
         self._load_into_ui(self.current)
         if source:
@@ -2989,8 +3055,11 @@ class EditorPage(QWidget):
         return self.levels[-1]
 
     def load_pack(self, path: str | Path) -> list[Level]:
-        levels = load_map_file(path)
-        self.set_pack(levels, 0, source=Path(path).name)
+        source_path = Path(path)
+        levels = load_map_file(source_path)
+        self.set_pack(levels, 0, source=source_path.name,
+                      file_path=source_path)
+        self._last_dir = str(source_path.parent)
         self.audio.play("click")
         return self.levels
 
@@ -2999,9 +3068,12 @@ class EditorPage(QWidget):
 
     def save_pack(self, path: str | Path) -> Path:
         self._sync_current()
-        dest = save_map_file(path, self.levels, title=Path(path).stem)
+        target = Path(path)
+        dest = save_map_file(target, self.levels, title=target.stem)
         self.dirty = False
-        self.lbl_sub.setText(f"Сохранено: {Path(path).name}  ·  карт: {len(self.levels)}")
+        self._set_file_path(dest)
+        self._last_dir = str(Path(dest).parent)
+        self.lbl_sub.setText(f"Сохранено: {Path(dest).name}  ·  карт: {len(self.levels)}")
         self.audio.play("click")
         return dest
 
@@ -3070,7 +3142,8 @@ class EditorPage(QWidget):
         self._title_edit_open = False
         if len(self.levels) <= 1:
             # Keep one draft so the editor always has something to show.
-            self.set_pack([template_level("Новая карта")], 0, record=False)
+            self.set_pack([template_level("Новая карта")], 0,
+                          file_path=self.file_path, record=False)
             self._mark_dirty()
             self._commit_page_edit(snap)
             self.audio.play("click")
@@ -3099,6 +3172,12 @@ class EditorPage(QWidget):
             dialogs.show_warning(self, "Не удалось открыть карты", str(exc))
 
     def _on_save(self) -> None:
+        if self.file_path is not None:
+            try:
+                self.save_pack(self.file_path)
+            except Exception as exc:
+                dialogs.show_warning(self, "Не удалось сохранить", str(exc))
+            return
         start_dir = getattr(self, "_last_dir", str(Path.cwd()))
         path, selected = QFileDialog.getSaveFileName(
             self, "Сохранить карты XOR", str(Path(start_dir) / "my_maps.json"),
@@ -3112,6 +3191,25 @@ class EditorPage(QWidget):
             self.save_pack(path)
         except Exception as exc:
             dialogs.show_warning(self, "Не удалось сохранить", str(exc))
+
+    def _on_close_file(self) -> None:
+        if self.file_path is None:
+            return
+        if self.dirty:
+            close_file = dialogs.ask_confirm(
+                self, "Закрыть файл?",
+                f"В файле «{self.file_path.name}» есть несохранённые изменения.\n"
+                "Закрыть его без сохранения?",
+                accept_text="Закрыть без сохранения", reject_text="Остаться",
+                accept_kind="danger",
+            )
+            if not close_file:
+                return
+        self.audio.play("click")
+        self._title_edit_open = False
+        self.clear_undo_history()
+        self.set_pack([template_level()], 0, record=False)
+        self._update_history_ui()
 
     def _on_export_set(self) -> None:
         start_dir = getattr(self, "_last_dir", str(Path.cwd()))

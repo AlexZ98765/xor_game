@@ -28,9 +28,9 @@ from xorclone.menu import LevelCard  # noqa: E402
 from xorclone.storage import SaveData  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
 
-MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 7): "A"})
+MICRO_ROWS = room((4, 4, 8, 8), {(4, 5): "A", (5, 5): "m", (6, 5): "G", (4, 7): "B"})
 
-DEATH_ROWS = room((4, 4, 14, 14), {(10, 10): "B", (7, 10): "A", (11, 10): "c", (6, 6): "m", (8, 8): "G"})
+DEATH_ROWS = room((4, 4, 14, 14), {(10, 10): "A", (7, 10): "B", (11, 10): "c", (6, 6): "m", (8, 8): "G"})
 
 
 def _pump(ms: int = 80) -> None:
@@ -568,8 +568,8 @@ class TestGameplayScreen(UITestCase):
     def test_surprise_hud_counter_animation_popup_and_undo(self):
         import unittest.mock as mock
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",
-            (4, 6): "X", (4, 8): "A", (9, 9): "m",
+            (4, 5): "A", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "B", (9, 9): "m",
         })
         settings = LevelSettings(min_masks=((4, 6, 2),))
         levels = [Level(n, f"Surprise {n}", rows, settings)
@@ -630,8 +630,8 @@ class TestGameplayScreen(UITestCase):
 
     def test_surprise_extra_moves_hud_popup_and_undo(self):
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",
-            (4, 6): "X", (4, 8): "A", (9, 9): "m",
+            (4, 5): "A", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "B", (9, 9): "m",
         })
         settings = LevelSettings(extra_moves=((4, 6, 5),))
         levels = [Level(n, f"Moves {n}", rows, settings)
@@ -661,8 +661,8 @@ class TestGameplayScreen(UITestCase):
 
     def test_surprise_lowers_masks_needed_to_open_exit_in_ui(self):
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",
-            (4, 6): "X", (4, 8): "A", (9, 9): "m",
+            (4, 5): "A", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "B", (9, 9): "m",
         })
         settings = LevelSettings(min_masks=((4, 6, 2),))
         levels = [Level(n, f"Surprise {n}", rows, settings)
@@ -682,7 +682,7 @@ class TestGameplayScreen(UITestCase):
 
     def test_dense_fog_clears_next_to_shield_and_undo_restores(self):
         rows = room((4, 4, 12, 12), {
-            (4, 5): "B", (6, 5): "m", (7, 5): "G", (4, 8): "A",
+            (4, 5): "A", (6, 5): "m", (7, 5): "G", (4, 8): "B",
         })
         settings = LevelSettings(dense_fog=((6, 5), (10, 10)))
         levels = [Level(n, f"Dense fog {n}", rows, settings)
@@ -716,7 +716,7 @@ class TestGameplayScreen(UITestCase):
 
     def test_dense_fog_is_cleared_by_sun_and_undo_restores_it(self):
         rows = room((4, 4, 12, 12), {
-            (4, 5): "B", (5, 5): "*", (4, 8): "A", (9, 8): "G",
+            (4, 5): "A", (5, 5): "*", (4, 8): "B", (9, 8): "G",
         })
         settings = LevelSettings(dense_fog=((10, 5), (10, 6)))
         levels = [Level(n, f"Dense sun {n}", rows, settings)
@@ -735,8 +735,8 @@ class TestGameplayScreen(UITestCase):
     def test_surprise_counter_and_custom_message_popups_do_not_overlap(self):
         import unittest.mock as mock
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",
-            (4, 6): "X", (4, 8): "A", (9, 9): "m",
+            (4, 5): "A", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "B", (9, 9): "m",
         })
         settings = LevelSettings(
             messages=((4, 6, "Секрет Сюрприза"),),
@@ -771,7 +771,7 @@ class TestGameplayScreen(UITestCase):
     def test_object_message_popup_once_and_undo_restores_it(self):
         import unittest.mock as mock
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G", (4, 8): "A",
+            (4, 5): "A", (5, 5): "m", (6, 5): "m", (7, 5): "G", (4, 8): "B",
         })
         settings = LevelSettings(messages=((5, 5, "Первая маска!"),))
         levels = [Level(n, f"Message {n}", rows, settings)
@@ -816,7 +816,7 @@ class TestGameplayScreen(UITestCase):
         # Teleport pad with a configured message: shield waits for the
         # popup before actually teleporting.
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "T", (8, 5): "T", (4, 8): "A",
+            (4, 5): "A", (5, 5): "T", (8, 5): "T", (4, 8): "B",
         })
         settings = LevelSettings(messages=((5, 5, "Вход в телепорт"),))
         levels = [Level(n, f"Teleport msg {n}", rows, settings)
@@ -848,7 +848,7 @@ class TestGameplayScreen(UITestCase):
         # Exit door with a message: the message is shown while the level is
         # not won yet, then the winning move runs after the popup.
         rows = room((4, 4, 10, 10), {
-            (4, 5): "B", (5, 5): "m", (6, 5): "G", (4, 8): "A",
+            (4, 5): "A", (5, 5): "m", (6, 5): "G", (4, 8): "B",
         })
         settings = LevelSettings(messages=((6, 5, "Дверь открыта"),))
         levels = [Level(n, f"Exit msg {n}", rows, settings)
@@ -937,7 +937,7 @@ class TestGameplayScreen(UITestCase):
 
     def test_sun_undo_returns_sun_tile_and_fog_veil(self):
         rows = room((1, 1, 30, 30), {
-            (4, 5): "B", (5, 5): "*", (2, 2): "A", (28, 28): "G",
+            (4, 5): "A", (5, 5): "*", (2, 2): "B", (28, 28): "G",
         })
         levels = [Level(n, f"Sun {n}", rows) for n in range(1, LEVEL_COUNT + 1)]
         win, g = self._game(levels)
@@ -1300,16 +1300,16 @@ class TestAnimationSettingsAndMinimap(UITestCase):
         self.assertEqual(MINI_COLORS["T"], "#3b82f6")   # blue teleport
 
         rows = room((1, 1, 30, 30), {
-            (2, 2): "B", (3, 2): "A",
+            (2, 2): "A", (3, 2): "B",
             (4, 4): "d", (5, 4): "g", (6, 4): "w", (7, 4): "T",
         })
         state = GameState(rows)
         state.have_map = 0b1111
-        self.assertEqual(_minimap_color("B", state), MINI_SHIELD_ACTIVE)
-        self.assertEqual(_minimap_color("A", state), MINI_SHIELD_INACTIVE)
-        state.cur = 1
-        self.assertEqual(_minimap_color("B", state), MINI_SHIELD_INACTIVE)
         self.assertEqual(_minimap_color("A", state), MINI_SHIELD_ACTIVE)
+        self.assertEqual(_minimap_color("B", state), MINI_SHIELD_INACTIVE)
+        state.cur = 1
+        self.assertEqual(_minimap_color("A", state), MINI_SHIELD_INACTIVE)
+        self.assertEqual(_minimap_color("B", state), MINI_SHIELD_ACTIVE)
         state.cur = 0
 
         img = QImage(128, 128, QImage.Format.Format_ARGB32)
@@ -1369,7 +1369,7 @@ class TestFieldTileVisuals(UITestCase):
         for ch in "*ruhqfeilLoNn><^vzXFK":
             self.assertIn(ch, MINI_COLORS)
         rows = room((1, 1, 30, 30), {
-            (2, 2): "B", (29, 29): "A",
+            (2, 2): "A", (29, 29): "B",
             (5, 5): "n", (6, 5): "L", (7, 5): "f", (8, 5): "l",
             (9, 5): "i", (10, 5): "z", (11, 5): ">",
         })
@@ -1395,7 +1395,7 @@ class TestFieldTileVisuals(UITestCase):
 
         # The little sun reveals every minimap quadrant without map pieces.
         sun_rows = room((1, 1, 30, 30), {
-            (2, 2): "B", (29, 29): "A", (20, 20): "m",
+            (2, 2): "A", (29, 29): "B", (20, 20): "m",
         })
         sun_state = GameState(sun_rows)
         sun_state.have_map = 0
