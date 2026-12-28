@@ -97,10 +97,12 @@ class MenuPage(QWidget):
     open_requested = Signal()
     quit_requested = Signal()
 
-    def __init__(self, save: SaveData, audio: SoundEngine, parent=None):
+    def __init__(self, save: SaveData, audio: SoundEngine, parent=None,
+                 hard_levels=None):
         super().__init__(parent)
         self.save = save
         self.audio = audio
+        self.hard_levels = dict(hard_levels or {})
         self._t0 = time.monotonic()
         self._time = 0.0
         self._last = self._t0
@@ -207,6 +209,12 @@ class MenuPage(QWidget):
                 self._timer.start()
         elif self._timer.isActive():
             self._timer.stop()
+
+    def hard_row_visible(self) -> bool:
+        """Whether the advanced (hard) progress row is unlocked."""
+        return bool(self.hard_levels) and (
+            self.save.all_base_completed or show_all_levels()
+        )
 
     def refresh(self) -> None:
         done = self.save.completed_count
@@ -336,6 +344,7 @@ class MenuPage(QWidget):
         total_w = count * tile_w + (count - 1) * gap
         x0 = (w - total_w) / 2.0
         ly = sub_y + 54.0
+        number_font_px = 15 if count <= 15 else max(9, int(tile_w * 0.55))
         current_no = next_available_level(self.save.completed.keys())
         for i in range(count):
             level_no = i + 1
@@ -355,7 +364,6 @@ class MenuPage(QWidget):
             p.drawRoundedRect(r, 7.0, 7.0)
             # Level number stays in the background; the current level number
             # is highlighted so it does not look inactive among locked ones.
-            number_font_px = 15 if count <= 15 else max(9, int(tile_w * 0.55))
             p.setFont(theme.mono_font(number_font_px, QFont.Weight.Bold))
             p.setPen(QColor(theme.CYAN) if current else QColor("#2f4068"))
             p.drawText(r, AMP.AlignCenter, str(level_no))
@@ -363,11 +371,49 @@ class MenuPage(QWidget):
                 p.setFont(theme.ui_font(14, QFont.Weight.Bold))
                 p.setPen(QColor(theme.GREEN))
                 p.drawText(r, AMP.AlignCenter, "✓")
+
+        # Once the advanced set is open, show its own progress strip under the
+        # base levels; missing hard variants are dim placeholders.
+        show_hard = self.hard_row_visible()
+        hard_ly = ly + tile_h + 5.0
+        if show_hard:
+            for i in range(count):
+                level_no = i + 1
+                x = x0 + i * (tile_w + gap)
+                r = QRectF(x, hard_ly, tile_w, tile_h)
+                has_hard = level_no in self.hard_levels
+                hard_done = has_hard and self.save.is_hard_completed(level_no)
+                if not has_hard:
+                    p.setPen(QPen(_c(theme.BORDER, 0.50), 1.0))
+                    p.setBrush(_c("#0a1020", 0.70))
+                    p.drawRoundedRect(r, 7.0, 7.0)
+                    p.setFont(theme.ui_font(11, QFont.Weight.Bold))
+                    p.setPen(_c(theme.DIM, 0.55))
+                    p.drawText(r, AMP.AlignCenter, "—")
+                    continue
+                if hard_done:
+                    p.setPen(QPen(_c(theme.AMBER, 0.90), 1.3))
+                    p.setBrush(_c(theme.AMBER, 0.15))
+                else:
+                    p.setPen(QPen(_c(theme.AMBER, 0.58), 1.1))
+                    p.setBrush(_c(theme.AMBER, 0.065))
+                p.drawRoundedRect(r, 7.0, 7.0)
+                p.setFont(theme.mono_font(number_font_px, QFont.Weight.Bold))
+                p.setPen(QColor("#7b6431") if hard_done else QColor(theme.AMBER))
+                p.drawText(r, AMP.AlignCenter, str(level_no))
+                if hard_done:
+                    p.setFont(theme.ui_font(14, QFont.Weight.Bold))
+                    p.setPen(QColor(theme.AMBER))
+                    p.drawText(r, AMP.AlignCenter, "✓")
+
         p.setFont(theme.ui_font(11, QFont.Weight.Normal, 0.4))
         p.setPen(QColor(theme.DIM))
-        p.drawText(QRectF(0.0, ly + tile_h + 6.0, w, 18.0),
-                   AMP.AlignHCenter | AMP.AlignVCenter,
-                   "Зелёная галочка — пройден; голубая рамка — текущий уровень")
+        hint = "Зелёная галочка — пройден; голубая рамка — текущий уровень"
+        if show_hard:
+            hint += " · золотая строка — усложнённые уровни"
+        hint_y = (hard_ly + tile_h if show_hard else ly + tile_h) + 6.0
+        p.drawText(QRectF(0.0, hint_y, w, 18.0),
+                   AMP.AlignHCenter | AMP.AlignVCenter, hint)
         p.end()
 
 class LevelCard(QWidget):

@@ -1036,6 +1036,36 @@ class TestGameplayScreen(UITestCase):
             self.assertTrue(win.game.hard)
             self.assertEqual(win.game.level.title, "Hard Five")
 
+    def test_menu_shows_hard_progress_row_when_hard_set_is_open(self):
+        hard = {
+            1: Level(1, "Hard One", MICRO_ROWS),
+            3: Level(3, "Hard Three", MICRO_ROWS),
+        }
+        win = self.make_window(_micro_levels(), hard_levels=hard)
+        self.assertFalse(win.menu.hard_row_visible())
+        win._show_menu()
+        _pump(40)
+        self.assertFalse(win.menu.grab().isNull())
+
+        self.save.completed = {
+            n: {"moves": 10 + n, "score": 10 + n}
+            for n in range(1, LEVEL_COUNT + 1)
+        }
+        self.save.record_hard_completion(1, 42)
+        win._show_menu()
+        _pump(40)
+        self.assertTrue(win.menu.hard_row_visible())
+        self.assertFalse(win.menu.grab().isNull())
+
+        # SHOW_ALL_LEVELS opens the advanced row without completing all 15.
+        self.save.completed = {}
+        with mock.patch.object(config, "SHOW_ALL_LEVELS", True):
+            self.assertTrue(win.menu.hard_row_visible())
+        # A window with no hard variants never paints an empty second row.
+        for num, lv in list(win.menu.hard_levels.items()):
+            win.menu.hard_levels.pop(num)
+        self.assertFalse(win.menu.hard_row_visible())
+
     def test_completing_all_15_levels_shows_unlock_notice(self):
         hard = {1: Level(1, "Hard Micro", MICRO_ROWS)}
         win = self.make_window(_micro_levels(), hard_levels=hard)

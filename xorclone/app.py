@@ -47,7 +47,8 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
 
-        self.menu = MenuPage(self.save, self.audio)
+        self.menu = MenuPage(self.save, self.audio,
+                             hard_levels=self.hard_levels)
         self.levels_page = LevelSelectPage(
             self.builtin_levels, self.save, self.audio,
             hard_levels=self.hard_levels)
