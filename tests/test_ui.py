@@ -628,6 +628,37 @@ class TestGameplayScreen(UITestCase):
             self.assertEqual(g.board.active_popups()[0]["text"],
                              "Количество масок выросло!")
 
+    def test_surprise_extra_moves_hud_popup_and_undo(self):
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "A", (9, 9): "m",
+        })
+        settings = LevelSettings(extra_moves=((4, 6, 5),))
+        levels = [Level(n, f"Moves {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        initial = g.state.max_moves
+        self.assertEqual(g.state.moves_remaining, initial)
+        self.assertIn(f"Лимит: {initial} ходов", g.lbl_sub.text())
+
+        _key(g, Qt.Key.Key_Down)
+        self.assertEqual(g.state.active_pos(), (4, 6))
+        self.assertEqual(g.state.max_moves, initial + 5)
+        self.assertEqual(g.state.moves_remaining, initial + 4)
+        self.assertEqual(g.state.moves_used, 1)
+        self.assertIn(f"Лимит: {initial + 5} ходов", g.lbl_sub.text())
+        popups = g.board.active_popups()
+        self.assertEqual([p["text"] for p in popups],
+                         ["Дополнительные ходы!"])
+        self.assertEqual(popups[0]["big_number"], "+5")
+        self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (4.0, 6.0))
+
+        _key(g, Qt.Key.Key_Z)
+        self.assertEqual(g.state.max_moves, initial)
+        self.assertEqual(g.state.moves_remaining, initial)
+        self.assertEqual(g.state.moves_used, 0)
+        self.assertIn(f"Лимит: {initial} ходов", g.lbl_sub.text())
+
     def test_surprise_lowers_masks_needed_to_open_exit_in_ui(self):
         rows = room((4, 4, 10, 10), {
             (4, 5): "B", (5, 5): "m", (6, 5): "m", (7, 5): "G",

@@ -1180,6 +1180,94 @@ class TestEditorPage(QtCase):
         self.assertEqual(editor.current_level().settings.message_at(12, 10),
                          "Не трогать!")
 
+    def test_surprise_extra_moves_dialog_validation_and_copy(self):
+        editor = self.make_editor()
+        base = [list(r) for r in template_level("Moves").rows]
+        base[10][10] = "X"
+        base[10][12] = "f"
+        rows = tuple("".join(r) for r in base)
+        editor.set_pack([Level(1, "Moves", rows)], 0)
+
+        # Extra moves belong to the Surprise box only.
+        self.assertFalse(editor.edit_object_settings(12, 10, extra_moves=3))
+        self.assertTrue(editor.edit_object_settings(10, 10, extra_moves=4))
+        settings = editor.current_level().settings
+        self.assertEqual(settings.extra_moves, ((10, 10, 4),))
+        self.assertEqual(settings.extra_moves_at(10, 10), 4)
+        self.assertTrue(editor.edit_object_settings(10, 10, min_masks=2))
+        self.assertEqual(editor.current_level().settings.min_masks,
+                         ((10, 10, 2),))
+        self.assertEqual(editor.current_level().settings.extra_moves,
+                         ((10, 10, 4),))
+
+        # The Surprise dialog shows and saves both fields.
+        dlg = editor.open_object_settings(10, 10)
+        self.assertIsNotNone(dlg)
+        self.assertIsNotNone(dlg.spin_extra_moves)
+        self.assertEqual(dlg.spin_min_masks.value(), 2)
+        self.assertEqual(dlg.spin_extra_moves.value(), 4)
+        dlg.spin_min_masks.setValue(1)
+        dlg.spin_extra_moves.setValue(6)
+        dlg.accept()
+        _pump(40)
+        settings = editor.current_level().settings
+        self.assertEqual(settings.min_masks, ((10, 10, 1),))
+        self.assertEqual(settings.extra_moves, ((10, 10, 6),))
+
+        # Save/load keeps the extra-moves setting.
+        path = self._case_dir / "moves.json"
+        editor.save_pack(path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["maps"][0]["settings"]["extra_moves"][0],
+                         {"obj_coords": [10, 10], "moves": 6})
+        editor.set_pack([template_level("Other")], 0)
+        loaded = editor.load_pack(path)
+        self.assertEqual(loaded[0].settings.extra_moves, ((10, 10, 6),))
+
+        # Swapping cells moves extra moves together with the X tile.
+        swapped = editor._swap_cell_settings(loaded[0].settings,
+                                             (10, 10), (11, 10))
+        self.assertEqual(swapped.extra_moves, ((11, 10, 6),))
+
+        # Overwriting X prunes its extra-moves setting.
+        editor.set_pack([
+            Level(1, "Prune", rows, LevelSettings(extra_moves=((10, 10, 4),))),
+        ], 0)
+        self.assertTrue(editor.board.apply_cell(10, 10, "."))
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.extra_moves, ())
+
+        # Clipboard copies extra moves with the Surprise tile.
+        editor.set_pack([
+            Level(1, "Clip", rows, LevelSettings(extra_moves=((10, 10, 4),))),
+        ], 0)
+        editor.board.set_selection((10, 10, 10, 10))
+        _pump(10)
+        self.assertTrue(editor.copy_selection())
+        self.assertEqual(editor.clipboard_settings["extra_moves"],
+                         {(0, 0): 4})
+        editor.board.clear_selection()
+        self.assertTrue(editor.board.apply_cell(10, 10, "."))
+        _pump(20)
+        editor.board.set_selection((20, 20, 20, 20))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.extra_moves,
+                         ((20, 20, 4),))
+
+        # Undo/redo of the extra-moves edit.
+        editor.set_pack([Level(1, "Undo", rows)], 0)
+        editor._undo_stack.clear()
+        editor._redo_stack.clear()
+        editor._update_history_ui()
+        self.assertTrue(editor.edit_object_settings(10, 10, extra_moves=5))
+        self.assertTrue(editor.undo())
+        self.assertEqual(editor.current_level().settings.extra_moves, ())
+        self.assertTrue(editor.redo())
+        self.assertEqual(editor.current_level().settings.extra_moves,
+                         ((10, 10, 5),))
+
     def test_only_one_surprise_can_be_placed_or_pasted(self):
         editor = self.make_editor()
         editor.set_pack([template_level("One X")], 0)

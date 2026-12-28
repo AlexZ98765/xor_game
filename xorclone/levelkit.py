@@ -346,6 +346,16 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
                     f"Сюрприз в ({x + 1}, {y + 1}): нужно {count} масок, "
                     f"а на карте всего {total_masks}"
                 )
+        for x, y, _moves in level.settings.extra_moves:
+            if not (0 <= x < W and 0 <= y < H):
+                v.errors.append(f"Дополнительные ходы в ({x}, {y}) вне карты")
+                continue
+            ch = rows[y][x]
+            if ch != SURPRISE_CHAR:
+                v.errors.append(
+                    f"Дополнительные ходы в ({x + 1}, {y + 1}) привязаны к клетке "
+                    f"«{ch}», а не к объекту Сюрприз (X)"
+                )
 
         for x, y in level.settings.dense_fog:
             if not (0 <= x < W and 0 <= y < H):

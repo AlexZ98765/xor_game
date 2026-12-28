@@ -343,6 +343,16 @@ class TestValidate(unittest.TestCase):
         self.assertFalse(v.ok)
         self.assertTrue(any("всего" in e for e in v.errors))
 
+        good_moves = Level(1, "Moves", rows,
+                           LevelSettings(extra_moves=((15, 15, 7),)))
+        self.assertTrue(validate_level(good_moves).ok)
+        wrong_moves = Level(1, "WrongMoves", rows,
+                            LevelSettings(extra_moves=((14, 15, 3),)))
+        v = validate_level(wrong_moves)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Дополнительные ходы" in e and "Сюрприз" in e
+                            for e in v.errors))
+
         # Only one Surprise tile is allowed on a map.
         with_extra_x = [list(r) for r in rows]
         with_extra_x[15][16] = "X"
@@ -391,13 +401,34 @@ class TestValidate(unittest.TestCase):
         self.assertNotIn("start_message", empty_story.to_dict())
         self.assertNotIn("final_message", empty_story.to_dict())
         # Per-cell settings operations preserve the level-wide messages.
-        base = LevelSettings(start_message="S", final_message="F")
+        base = LevelSettings(start_message="S", final_message="F",
+                             extra_moves=((15, 15, 5),))
         self.assertEqual(base.with_message(4, 5, "x").start_message, "S")
         self.assertEqual(base.with_min_masks(7, 8, 2).final_message, "F")
         self.assertEqual(base.with_teleport(3, 3, 1, True).start_message, "S")
         self.assertEqual(base.with_dense_fog(5, 5).final_message, "F")
         self.assertEqual(base.with_start_message("S2").final_message, "F")
         self.assertEqual(base.with_final_message("").start_message, "S")
+        self.assertEqual(base.with_message(4, 5, "x").extra_moves,
+                         ((15, 15, 5),))
+        self.assertEqual(base.with_min_masks(7, 8, 2).extra_moves,
+                         ((15, 15, 5),))
+
+        # Extra moves for Surprise are parsed, normalized and round-trip.
+        extra = LevelSettings.from_data({
+            "extra_moves": [
+                {"obj_coords": [15, 15], "moves": 7},
+                {"obj_coords": [14, 15], "moves": 0},
+            ],
+        })
+        self.assertEqual(extra.extra_moves, ((15, 15, 7),))
+        self.assertEqual(extra.extra_moves_at(15, 15), 7)
+        self.assertIsNone(extra.extra_moves_at(14, 15))
+        self.assertEqual(extra.extra_moves_map(), {(15, 15): 7})
+        self.assertEqual(extra.to_dict()["extra_moves"],
+                         [{"obj_coords": [15, 15], "moves": 7}])
+        self.assertEqual(LevelSettings.from_data(extra.to_dict()), extra)
+        self.assertEqual(extra.with_extra_moves(15, 15, 0).extra_moves, ())
 
     def test_extended_objects_validate_and_obey_support_rules(self):
         from tests.helpers import make_rows

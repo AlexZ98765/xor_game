@@ -164,6 +164,8 @@ class LevelSettings:
     неподвижного объекта в клетке.
     ``min_masks``: ``(x, y, counter)`` — счётчик минимального количества масок
     для выхода у объекта «Сюрприз» (``X``); 0/отсутствие — не настроен.
+    ``extra_moves``: ``(x, y, moves)`` — дополнительные ходы, начисляемые при
+    активации «Сюрприза»; 0/отсутствие — не настроены.
     ``teleports``: ``(x, y, teleport_id, entry_only)`` — идентификатор пары
     телепортов (0 — стандартная пара без ID) и флаг «только вход».
     ``dense_fog``: ``(x, y)`` — клетки густого тумана (оверлей поверх любого
@@ -179,6 +181,7 @@ class LevelSettings:
     dense_fog: tuple[tuple[int, int], ...] = ()
     start_message: str = ""
     final_message: str = ""
+    extra_moves: tuple[tuple[int, int, int], ...] = ()
 
     def __post_init__(self) -> None:
         msgs = tuple(sorted(
@@ -209,22 +212,27 @@ class LevelSettings:
                          else str(self.start_message).strip())
         final_message = ("" if self.final_message is None
                          else str(self.final_message).strip())
+        extras = tuple(sorted(
+            (int(x), int(y), int(moves))
+            for x, y, moves in self.extra_moves if int(moves) > 0
+        ))
         object.__setattr__(self, "messages", msgs)
         object.__setattr__(self, "min_masks", mins)
         object.__setattr__(self, "teleports", teleports)
         object.__setattr__(self, "dense_fog", fog)
         object.__setattr__(self, "start_message", start_message)
         object.__setattr__(self, "final_message", final_message)
+        object.__setattr__(self, "extra_moves", extras)
 
     def __bool__(self) -> bool:
-        return bool(self.messages or self.min_masks or self.teleports
-                    or self.dense_fog or self.start_message
+        return bool(self.messages or self.min_masks or self.extra_moves
+                    or self.teleports or self.dense_fog or self.start_message
                     or self.final_message)
 
     @property
     def is_empty(self) -> bool:
-        return not (self.messages or self.min_masks or self.teleports
-                    or self.dense_fog or self.start_message
+        return not (self.messages or self.min_masks or self.extra_moves
+                    or self.teleports or self.dense_fog or self.start_message
                     or self.final_message)
 
     def message_at(self, x: int, y: int) -> str | None:
@@ -239,11 +247,20 @@ class LevelSettings:
                 return count
         return None
 
+    def extra_moves_at(self, x: int, y: int) -> int | None:
+        for mx, my, moves in self.extra_moves:
+            if mx == x and my == y:
+                return moves
+        return None
+
     def message_map(self) -> dict[tuple[int, int], str]:
         return {(x, y): text for x, y, text in self.messages}
 
     def min_masks_map(self) -> dict[tuple[int, int], int]:
         return {(x, y): count for x, y, count in self.min_masks}
+
+    def extra_moves_map(self) -> dict[tuple[int, int], int]:
+        return {(x, y): moves for x, y, moves in self.extra_moves}
 
     def teleport_at(self, x: int, y: int) -> tuple[int, bool]:
         """Return ``(teleport_id, entry_only)`` for a cell (default 0, False)."""
@@ -267,7 +284,8 @@ class LevelSettings:
                              min_masks=self.min_masks,
                              teleports=self.teleports, dense_fog=fog,
                              start_message=self.start_message,
-                             final_message=self.final_message)
+                             final_message=self.final_message,
+                             extra_moves=self.extra_moves)
 
     def with_message(self, x: int, y: int, text: str | None) -> "LevelSettings":
         data = self.message_map()
@@ -282,7 +300,8 @@ class LevelSettings:
                              teleports=self.teleports,
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
-                             final_message=self.final_message)
+                             final_message=self.final_message,
+                             extra_moves=self.extra_moves)
 
     def with_min_masks(self, x: int, y: int, count: int | None) -> "LevelSettings":
         data = self.min_masks_map()
@@ -300,7 +319,29 @@ class LevelSettings:
                              teleports=self.teleports,
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
-                             final_message=self.final_message)
+                             final_message=self.final_message,
+                             extra_moves=self.extra_moves)
+
+    def with_extra_moves(self, x: int, y: int,
+                         moves: int | None) -> "LevelSettings":
+        data = self.extra_moves_map()
+        x, y = int(x), int(y)
+        try:
+            n = 0 if moves is None else int(moves)
+        except (TypeError, ValueError):
+            n = 0
+        if n > 0:
+            data[(x, y)] = n
+        else:
+            data.pop((x, y), None)
+        extras = tuple((mx, my, m)
+                       for (mx, my), m in sorted(data.items()))
+        return LevelSettings(messages=self.messages, min_masks=self.min_masks,
+                             teleports=self.teleports,
+                             dense_fog=self.dense_fog,
+                             start_message=self.start_message,
+                             final_message=self.final_message,
+                             extra_moves=extras)
 
     def with_teleport(self, x: int, y: int, teleport_id: int = 0,
                       entry_only: bool = False) -> "LevelSettings":
@@ -322,7 +363,8 @@ class LevelSettings:
                              min_masks=self.min_masks, teleports=tels,
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
-                             final_message=self.final_message)
+                             final_message=self.final_message,
+                             extra_moves=self.extra_moves)
 
     def with_start_message(self, text: str | None) -> "LevelSettings":
         text = "" if text is None else str(text).strip()
@@ -330,7 +372,8 @@ class LevelSettings:
                              teleports=self.teleports,
                              dense_fog=self.dense_fog,
                              start_message=text,
-                             final_message=self.final_message)
+                             final_message=self.final_message,
+                             extra_moves=self.extra_moves)
 
     def with_final_message(self, text: str | None) -> "LevelSettings":
         text = "" if text is None else str(text).strip()
@@ -338,7 +381,8 @@ class LevelSettings:
                              teleports=self.teleports,
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
-                             final_message=text)
+                             final_message=text,
+                             extra_moves=self.extra_moves)
 
     def to_dict(self) -> dict:
         """Сериализация в отдельный блок ``settings`` карты."""
@@ -356,6 +400,11 @@ class LevelSettings:
             out["min_mask_count"] = [
                 {"obj_coords": [x, y], "counter": count}
                 for x, y, count in self.min_masks
+            ]
+        if self.extra_moves:
+            out["extra_moves"] = [
+                {"obj_coords": [x, y], "moves": moves}
+                for x, y, moves in self.extra_moves
             ]
         if self.teleports:
             out["teleport"] = [
@@ -379,6 +428,7 @@ class LevelSettings:
             raise ValueError("Блок настроек карты должен быть объектом")
         messages: dict[tuple[int, int], str] = {}
         mins: dict[tuple[int, int], int] = {}
+        extras: dict[tuple[int, int], int] = {}
 
         def _coords(raw) -> tuple[int, int]:
             if not isinstance(raw, (list, tuple)) or len(raw) != 2:
@@ -423,6 +473,23 @@ class LevelSettings:
                 raise ValueError("counter должен быть целым числом") from exc
             if count > 0:
                 mins[(x, y)] = count
+
+        extra_raw = data.get("extra_moves", data.get("extra_move_count",
+                            data.get("bonus_moves")))
+        for entry in _entries(extra_raw):
+            if not isinstance(entry, dict):
+                raise ValueError("Запись extra_moves должна быть объектом")
+            x, y = _coords(entry.get("obj_coords", entry.get("coords")))
+            raw_moves = entry.get(
+                "moves", entry.get("extra_moves", entry.get("bonus_moves",
+                entry.get("count", entry.get("counter", 0))))
+            )
+            try:
+                moves = int(raw_moves or 0)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("moves должен быть целым числом") from exc
+            if moves > 0:
+                extras[(x, y)] = moves
 
         teleports: dict[tuple[int, int], tuple[int, bool]] = {}
         tel_raw = data.get("teleport", data.get("teleports"))
@@ -479,6 +546,8 @@ class LevelSettings:
             dense_fog=tuple(sorted(fog)),
             start_message=start_message,
             final_message=final_message,
+            extra_moves=tuple((x, y, moves)
+                              for (x, y), moves in sorted(extras.items())),
         )
 
 

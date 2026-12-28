@@ -1206,6 +1206,86 @@ class TestSurpriseAndMessages(unittest.TestCase):
         self.assertIn(("surprise", 4, 7, 2), st.events)
         self.assertEqual(st.mask_goal, 3)
 
+    def test_configured_surprise_extra_moves_are_added_and_undo_restores(self):
+        rows = self._surprise_rows()
+        settings = LevelSettings(extra_moves=((4, 7, 5),))
+        st = GameState(rows, settings=settings)
+        self.assertEqual(st.mask_goal, 3)
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES)
+        st.do_move(DOWN)
+        self.assertEqual(st.active_pos(), (4, 7))
+        self.assertEqual(st.moves_used, 1)
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES + 5)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES + 4)
+        self.assertIn(("surprise", 4, 7, None, 5), st.events)
+        self.assertEqual(st.mask_goal, 3)
+
+        self.assertTrue(st.undo())
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES)
+        self.assertEqual(st.moves_used, 0)
+        self.assertEqual(char_at(st, 4, 7), "X")
+        st.do_move(DOWN)
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES + 5)
+        self.assertEqual(st.moves_used, 1)
+
+    def test_surprise_masks_and_extra_moves_apply_together(self):
+        rows = self._surprise_rows()
+        settings = LevelSettings(min_masks=((4, 7, 2),),
+                                 extra_moves=((4, 7, 3),))
+        st = GameState(rows, settings=settings)
+        self.assertEqual(st.mask_goal, 2)
+        st.do_move(DOWN)
+        self.assertEqual(st.mask_goal, 3)
+        self.assertEqual(st.mask_count, 3)
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES + 3)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES + 2)
+        self.assertEqual(st.moves_used, 1)
+        self.assertIn(("surprise", 4, 7, 2, 3), st.events)
+        self.assertTrue(st.undo())
+        self.assertEqual(st.mask_goal, 2)
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES)
+        self.assertEqual(st.moves_used, 0)
+
+    def test_explosion_surprise_extra_moves_and_undo(self):
+        rows = room((1, 1, 15, 15), {
+            (10, 10): "B", (10, 9): "b", (10, 12): "b", (11, 12): "X",
+            (5, 14): "m", (6, 14): "m", (7, 14): "m", (2, 2): "A",
+        })
+        settings = LevelSettings(min_masks=((11, 12, 2),),
+                                 extra_moves=((11, 12, 4),))
+        st = GameState(rows, settings=settings)
+        st.do_move(RIGHT)
+        self.assertEqual(st.mask_goal, 3)
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES + 4)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES + 3)
+        self.assertEqual(st.moves_used, 1)
+        self.assertIn(("surprise", 11, 12, 2, 4), st.events)
+        self.assertTrue(st.undo())
+        self.assertEqual(st.mask_goal, 2)
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES)
+        self.assertEqual(st.moves_used, 0)
+
+    def test_staged_surprise_with_message_keeps_extra_moves_consistent(self):
+        rows = self._surprise_rows()
+        settings = LevelSettings(messages=((4, 7, "Секрет"),),
+                                 extra_moves=((4, 7, 5),))
+        st = GameState(rows, settings=settings)
+        staged = st.begin_active_move(DOWN)
+        self.assertIsNotNone(staged)
+        messages, post, _pre = staged
+        self.assertEqual(messages, [("message", 4, 7, "Секрет")])
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES + 5)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES + 4)
+        self.assertEqual(st.moves_used, 1)
+        st.adopt_move_result(post)
+        self.assertEqual(st.max_moves, GameState.MAX_MOVES + 5)
+        self.assertEqual(st.moves_remaining, GameState.MAX_MOVES + 4)
+        self.assertEqual(st.moves_used, 1)
+
     def test_petarda_slides_like_doll_when_pushed_by_shield(self):
         rows = room((2, 2, 14, 14), {
             (3, 5): "B", (4, 5): "e", (8, 5): "#",

@@ -934,9 +934,11 @@ class GamePage(QWidget):
         if lvl is None:
             return
         if self.custom:
+            limit = (self.state.max_moves if self.state is not None
+                     else GameState.MAX_MOVES)
             self.lbl_sub.setText(
                 f"Пользовательская карта  ·  карт в наборе: {len(self.levels)}"
-                f"     ·     Лимит: {GameState.MAX_MOVES} ходов"
+                f"     ·     Лимит: {limit} ходов"
             )
             return
         if self.hard:
@@ -951,8 +953,10 @@ class GamePage(QWidget):
                   if done and best is not None else
                   ("✓ Пройден" if done else "Не пройден"))
         parts = [part for part in (variant, status) if part]
+        limit = (self.state.max_moves if self.state is not None
+                 else GameState.MAX_MOVES)
         self.lbl_sub.setText(
-            f"{'  ·  '.join(parts)}     ·     Лимит: {GameState.MAX_MOVES} ходов"
+            f"{'  ·  '.join(parts)}     ·     Лимит: {limit} ходов"
         )
 
     def _tick_time(self) -> float:
@@ -981,6 +985,7 @@ class GamePage(QWidget):
         self._sync_zoom_button()
         for b in (self.btn_up, self.btn_down, self.btn_left, self.btn_right, self.btn_swap):
             b.setEnabled(playing)
+        self._sync_header()
 
     def _sync_wall_button(self) -> None:
         ghost = bool(self.state is not None and not self.state.wall_vis)
@@ -1110,13 +1115,21 @@ class GamePage(QWidget):
                 continue
             kind = ev[0]
             if kind == "surprise":
-                _, x, y, count = ev
+                x, y = int(ev[1]), int(ev[2])
+                count = ev[3] if len(ev) > 3 else None
+                extra = int(ev[4]) if len(ev) > 4 and ev[4] else 0
                 if count is not None:
                     total = st.mask_total if st is not None else 0
                     self.board.show_popup(
                         "Количество масок выросло!",
                         "Теперь нужно собрать:",
                         x, y, kind="surprise", big_number=str(total),
+                    )
+                if extra > 0:
+                    self.board.show_popup(
+                        "Дополнительные ходы!",
+                        "Ходов добавлено:",
+                        x, y, kind="surprise", big_number=f"+{extra}",
                     )
             elif kind == "message":
                 _, x, y, text = ev

@@ -557,6 +557,7 @@ class GameState:
             self.alive[1],
             self.masks_collected,
             self.moves_remaining,
+            self.max_moves,
             self.wall_vis,
             self.have_map,
             self.status,
@@ -576,6 +577,7 @@ class GameState:
             alive1,
             self.masks_collected,
             self.moves_remaining,
+            max_moves,
             self.wall_vis,
             self.have_map,
             self.status,
@@ -586,6 +588,7 @@ class GameState:
             triggered_messages,
             dense_fog,
         ) = snap
+        self.max_moves = int(max_moves)
         self.grid = bytearray(grid_bytes)
         self._underlay = dict(underlay)
         self.lever_on = lever_on
@@ -1437,12 +1440,25 @@ class GameState:
         return True
 
     def _activate_surprise(self, x: int, y: int) -> None:
-        """Configured Surprise raises the exit goal back to all level masks."""
+        """Configured Surprise raises the mask goal and/or grants extra moves."""
         count = self.settings.min_masks_at(x, y)
-        if count is not None and int(count) > 0:
+        extra = self.settings.extra_moves_at(x, y)
+        mask_count = (int(count)
+                      if count is not None and int(count) > 0 else None)
+        extra_moves = (int(extra)
+                       if extra is not None and int(extra) > 0 else 0)
+        if mask_count is None and extra_moves <= 0:
+            return
+        if mask_count is not None:
             self.mask_goal = self.mask_total
             self.mask_count = self.mask_goal
-            self.events.append(("surprise", x, y, int(count)))
+        if extra_moves > 0:
+            self.moves_remaining += extra_moves
+            self.max_moves += extra_moves
+        if extra_moves > 0:
+            self.events.append(("surprise", x, y, mask_count, extra_moves))
+        else:
+            self.events.append(("surprise", x, y, mask_count))
 
     def _trigger_message(self, x: int, y: int) -> None:
         if not (0 <= x < W and 0 <= y < H):
@@ -1746,6 +1762,7 @@ class GameState:
         self.grid[target_idx] = moving_obj
         self.players[self.cur] = (tx, ty)
         self.moves_remaining = post.moves_remaining
+        self.max_moves = post.max_moves
         self._undo_stack = list(post._undo_stack)
         self._triggered_messages.add((tx, ty))
         self._clear_dense_fog_near_players(emit=False)
