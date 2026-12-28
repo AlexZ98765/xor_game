@@ -1422,48 +1422,85 @@ def _draw_chemical_flask(p: QPainter, t: float) -> None:
 
 
 def _draw_fence(p: QPainter, t: float) -> None:
-    """Stylized diagonal lattice fence: stops only dolls."""
-    _glow(p, 12.0, 12.0, 11.6, "#d9a36a", 0.18)
-    panel = QRectF(2.5, 3.3, 19.0, 17.4)
-    clip = QPainterPath()
-    clip.addRoundedRect(panel, 2.2, 2.2)
-    p.save()
-    p.setClipPath(clip)
-    p.setPen(NO_PEN)
-    p.setBrush(_c("#160f0a", 0.30))
-    p.drawRect(panel)
+    """X-поле ``f``: искровой энергетический крест (стопорит только куклу)."""
+    tt = t or 0.0
+    pulse = 0.5 + 0.5 * math.sin(tt * 6.5)
+    surge = 0.5 + 0.5 * math.sin(tt * 11.0 + 1.2)
+    _glow(p, 12.0, 12.0, 11.5, "#ff7a3d", 0.18 + 0.10 * pulse)
+    panel = QRectF(2.4, 2.4, 19.2, 19.2)
+    grad = QLinearGradient(0.0, 2.4, 0.0, 21.6)
+    grad.setColorAt(0.0, QColor("#191426"))
+    grad.setColorAt(1.0, QColor("#0b0a16"))
+    p.setPen(_pen("#9c4b52", 0.8, 0.55 + 0.25 * pulse))
+    p.setBrush(QBrush(grad))
+    p.drawRoundedRect(panel, 3.2, 3.2)
+    _glow(p, 12.0, 12.0, 8.5, "#ff4d3d", 0.08 + 0.08 * pulse)
 
-    # two families of diagonal slats forming a diamond lattice
-    for family in (0, 1):
-        for k in range(-4, 6):
-            x0 = 2.5 + k * 5.2
-            if family == 0:
-                a = QPointF(x0, 3.3)
-                b = QPointF(x0 + 17.4, 20.7)
-            else:
-                a = QPointF(x0, 20.7)
-                b = QPointF(x0 + 17.4, 3.3)
-            p.setPen(_pen("#2a1709", 2.6, 0.9))
-            p.drawLine(a, b)
-            p.setPen(_pen("#e8ba7e" if k % 2 == 0 else "#c9965a", 1.25, 0.96))
-            p.drawLine(a, b)
-            # thin light edge along the slat
-            p.setPen(_pen("#ffe6bd", 0.55, 0.35))
-            p.drawLine(QPointF(a.x() - 0.45, a.y() - 0.45),
-                       QPointF(b.x() - 0.45, b.y() - 0.45))
-    p.restore()
+    # Four jagged energy arms meeting at a bright, throbbing core.
+    arms = (
+        ((4.9, 4.9), (7.8, 6.2), (9.5, 9.0), 0.0),
+        ((19.1, 4.9), (16.0, 6.5), (14.4, 9.2), 1.7),
+        ((4.9, 19.1), (7.4, 16.4), (9.3, 14.7), 3.4),
+        ((19.1, 19.1), (16.3, 16.0), (14.6, 14.0), 5.1),
+    )
+    for (ox, oy), (x1, y1), (x2, y2), phase in arms:
+        j1 = 0.24 * math.sin(tt * 9.0 + phase)
+        j2 = 0.20 * math.sin(tt * 11.5 + phase + 0.9)
+        path = QPainterPath()
+        path.moveTo(ox, oy)
+        path.lineTo(x1 + j1, y1 - j1 * 0.6)
+        path.lineTo(x2 - j2, y2 + j2 * 0.8)
+        path.lineTo(12.0, 12.0)
+        p.setBrush(NO_BRUSH)
+        p.setPen(_pen("#ff4d3d", 3.0, 0.22 + 0.14 * pulse))
+        p.drawPath(path)
+        p.setPen(_pen("#ff7a3d", 1.75, 0.82 + 0.16 * surge))
+        p.drawPath(path)
+        p.setPen(_pen("#fff0c2", 0.65, 0.68 + 0.3 * surge))
+        p.drawPath(path)
+        flick = 0.5 + 0.5 * math.sin(tt * 12.0 + phase)
+        _glow(p, ox, oy, 1.7 + 0.7 * flick, "#ffb347", 0.42 + 0.25 * flick)
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#fffbe8", 0.72 + 0.26 * flick))
+        r = 0.42 + 0.12 * flick
+        p.drawEllipse(QPointF(ox, oy), r, r)
 
-    # wooden frame around the lattice
-    p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#2a1709", 3.1, 0.9))
-    p.drawRoundedRect(panel, 2.2, 2.2)
-    p.setPen(_pen("#e8ba7e", 1.35, 0.95))
-    p.drawRoundedRect(panel, 2.2, 2.2)
-    # small corner nails
+    # Charged core with a breathing halo and crossing glints.
+    core_r = 4.0 + 0.55 * pulse
+    core = QRadialGradient(QPointF(12.0, 12.0), core_r)
+    core.setColorAt(0.0, _c("#ffffff", 0.96))
+    core.setColorAt(0.38, _c("#ffd166", 0.72 + 0.1 * surge))
+    core.setColorAt(1.0, _c("#ff4d3d", 0.0))
     p.setPen(NO_PEN)
-    p.setBrush(_c("#ffe0b0", 0.85))
-    for bx, by in ((4.6, 5.4), (19.4, 5.4), (4.6, 18.6), (19.4, 18.6)):
-        p.drawEllipse(QPointF(bx, by), 0.65, 0.65)
+    p.setBrush(QBrush(core))
+    p.drawEllipse(QPointF(12.0, 12.0), core_r, core_r)
+    arm_len = 2.3 + 0.55 * pulse
+    p.setPen(_pen("#fff3c4", 0.85, 0.82 + 0.18 * surge))
+    p.drawLine(QPointF(12.0 - arm_len, 12.0), QPointF(12.0 + arm_len, 12.0))
+    p.drawLine(QPointF(12.0, 12.0 - arm_len), QPointF(12.0, 12.0 + arm_len))
+    diag = 1.0 + 0.45 * surge
+    p.setPen(_pen("#ffd166", 0.6, 0.5 + 0.4 * surge))
+    p.drawLine(QPointF(12.0 - diag, 12.0 - diag), QPointF(12.0 + diag, 12.0 + diag))
+    p.drawLine(QPointF(12.0 + diag, 12.0 - diag), QPointF(12.0 - diag, 12.0 + diag))
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffffff", 0.95))
+    p.drawEllipse(QPointF(12.0, 12.0), 1.1 + 0.25 * pulse, 1.1 + 0.25 * pulse)
+
+    # Flickering sparks hanging around the charged cross.
+    for sx, sy, col, phase in (
+        (8.0, 8.0, "#3ee6ff", 0.0), (16.2, 8.3, "#ff4fb8", 1.1),
+        (8.3, 16.4, "#ffd166", 2.2), (16.0, 16.2, "#3ee6ff", 3.3),
+        (12.0, 5.2, "#fff0c2", 4.4), (12.0, 18.9, "#fff0c2", 5.5),
+    ):
+        fl = 0.5 + 0.5 * math.sin(tt * 10.0 + phase)
+        p.setPen(NO_PEN)
+        p.setBrush(_c(col, 0.35 + 0.62 * fl))
+        rr = 0.24 + 0.22 * fl
+        p.drawEllipse(
+            QPointF(sx + 0.15 * math.sin(tt * 7.0 + phase),
+                    sy + 0.15 * math.cos(tt * 8.0 + phase)),
+            rr, rr,
+        )
 
 
 def _draw_glass(p: QPainter, t: float) -> None:
