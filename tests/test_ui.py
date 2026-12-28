@@ -1155,6 +1155,70 @@ class TestAnimationSettingsAndMinimap(UITestCase):
         self.assertTrue(win.menu._backdrop_anim_on)
         self.assertTrue(win.menu._timer.isActive())
 
+    def test_sound_tab_has_disable_sound_checkbox_as_top_item(self):
+        from xorclone.settings import SettingsDialog
+
+        dlg = SettingsDialog(self.save, self.audio)
+        self.addCleanup(dlg.deleteLater)
+        dlg.show()
+        _pump(40)
+        self.assertEqual(dlg.tabs.tabText(0), "Звук")
+        self.assertEqual(dlg.chk_disable_sound.text(), "Отключить звук")
+        self.assertFalse(dlg.chk_disable_sound.isChecked())
+        sound_layout = dlg.tabs.widget(0).layout()
+        self.assertIs(sound_layout.itemAt(0).widget(), dlg.chk_disable_sound)
+        self.assertTrue(dlg.chk_disable_sound.isVisible())
+
+        dlg.chk_disable_sound.setChecked(True)
+        _pump(20)
+        self.assertFalse(self.save.settings["sound"])
+        self.assertFalse(self.audio.enabled)
+        self.assertFalse(SaveData(self.save.path).settings["sound"])
+
+        dlg.chk_disable_sound.setChecked(False)
+        _pump(20)
+        self.assertTrue(self.save.settings["sound"])
+        self.assertTrue(self.audio.enabled)
+        self.assertTrue(SaveData(self.save.path).settings["sound"])
+
+    def test_sound_tab_reflects_saved_disabled_sound(self):
+        from xorclone.settings import SettingsDialog
+
+        self.save.set_sound(False)
+        dlg = SettingsDialog(self.save, self.audio)
+        self.addCleanup(dlg.deleteLater)
+        self.assertTrue(dlg.chk_disable_sound.isChecked())
+
+    def test_game_sound_button_stays_in_sync_after_settings(self):
+        from xorclone import settings as settings_mod
+
+        win = self.make_window(_micro_levels())
+        win._start_level(1)
+        _pump(60)
+        g = win.game
+        self.assertIn("вкл", g.btn_sound.text())
+
+        class FakeDialog:
+            def __init__(self, save, audio, parent=None):
+                self.save = save
+                self.audio = audio
+
+            def exec(self):
+                self.save.set_sound(False)
+                return 1
+
+        with mock.patch.object(settings_mod, "SettingsDialog", FakeDialog):
+            g._show_settings()
+        self.assertIn("выкл", g.btn_sound.text())
+        self.assertFalse(g.audio.enabled)
+
+        # The in-game button is kept and still toggles sound back on.
+        g.btn_sound.click()
+        _pump(20)
+        self.assertIn("вкл", g.btn_sound.text())
+        self.assertTrue(self.save.settings["sound"])
+        self.assertTrue(g.audio.enabled)
+
     def test_system_tab_has_disable_animation_checkbox(self):
         from xorclone.settings import SettingsDialog
 

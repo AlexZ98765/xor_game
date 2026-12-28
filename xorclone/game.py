@@ -1545,6 +1545,8 @@ class GamePage(QWidget):
         dlg = SettingsDialog(self.save, self.audio, self)
         dlg.exec()
         self._apply_animation_settings()
+        self.audio.set_enabled(bool(self.save.settings.get("sound", True)))
+        self._sync_sound_button()
         self.setFocus()
 
     def _toggle_sound(self) -> None:

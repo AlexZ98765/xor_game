@@ -93,6 +93,14 @@ class SettingsDialog(QDialog):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(16)
 
+        self.chk_disable_sound = QCheckBox("Отключить звук")
+        self.chk_disable_sound.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_disable_sound.setChecked(
+            not bool(self.save.settings.get("sound", True))
+        )
+        self.chk_disable_sound.toggled.connect(self._on_disable_sound_toggled)
+        layout.addWidget(self.chk_disable_sound)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -146,6 +154,11 @@ class SettingsDialog(QDialog):
         btn_reset.clicked.connect(reset_volumes)
         layout.addWidget(btn_reset, alignment=Qt.AlignmentFlag.AlignLeft)
         return widget
+
+    def _on_disable_sound_toggled(self, checked: bool) -> None:
+        enabled = not bool(checked)
+        self.save.set_sound(enabled)
+        self.audio.set_enabled(enabled)
 
     def _create_group(self, title: str, sounds: dict, volumes: dict) -> QWidget:
         group = QWidget()
