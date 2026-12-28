@@ -80,6 +80,11 @@ class UITestCase(unittest.TestCase):
         cls.app.processEvents()
 
     def setUp(self):
+        # Development flag SHOW_ALL_LEVELS may be enabled in config.py;
+        # progression tests assume sequential unlock unless they patch it.
+        patcher = mock.patch.object(config, "SHOW_ALL_LEVELS", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self._case_dir = Path(tempfile.mkdtemp(prefix="case-", dir=_TMP_ROOT))
         self.save = SaveData(self._case_dir / "save.json")
         self.audio = SoundEngine(enabled=False)
@@ -1217,7 +1222,7 @@ class TestFieldTileVisuals(UITestCase):
         from xorclone.engine import GameState
         from xorclone.game import MINI_COLORS, MINI_GATE_OPEN, paint_minimap
 
-        for ch in "*ruhqfeilLoNn><^vzXF":
+        for ch in "*ruhqfeilLoNn><^vzXFK":
             self.assertIn(ch, MINI_COLORS)
         rows = room((1, 1, 30, 30), {
             (2, 2): "B", (29, 29): "A",
@@ -1313,7 +1318,7 @@ class TestFieldTileVisuals(UITestCase):
 
         from xorclone.levelkit import NEW_OBJECT_CHARS
         new_chars = [char for char, *_ in LEGEND_NEW]
-        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzXF~"))
+        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzXFK~"))
         self.assertEqual(set(new_chars), set(NEW_OBJECT_CHARS))
         self.assertEqual(len(new_chars), len(set(new_chars)))
         old_chars = {char for char, *_ in LEGEND}

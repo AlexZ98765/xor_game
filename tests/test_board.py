@@ -184,7 +184,7 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertFalse(board.grab().isNull())
 
     def test_extended_tiles_render_on_the_board(self):
-        symbols = "*!ruhqfeilLoNn><^vzX"
+        symbols = "*!ruhqfeilLoNn><^vzXK"
         placements = {(2, 2): "B", (29, 29): "A", (28, 28): "G"}
         for i, ch in enumerate(symbols):
             placements[(3 + i, 5)] = ch

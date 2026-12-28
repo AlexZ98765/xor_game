@@ -21,6 +21,7 @@ from PySide6.QtTest import QSignalSpy, QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from tests.helpers import room  # noqa: E402
+from xorclone import config  # noqa: E402
 from xorclone.app import MainWindow, _extract_option  # noqa: E402
 from xorclone.audio import SoundEngine  # noqa: E402
 from xorclone.editor import EditorBoard, EditorPage  # noqa: E402
@@ -82,6 +83,11 @@ class QtCase(unittest.TestCase):
         cls.app.processEvents()
 
     def setUp(self):
+        # Development flag SHOW_ALL_LEVELS may be enabled in config.py;
+        # built-in progression checks below assume sequential unlocking.
+        patcher = mock.patch.object(config, "SHOW_ALL_LEVELS", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self._case_dir = Path(tempfile.mkdtemp(prefix="case-", dir=_TMP_ROOT))
         self.save = SaveData(self._case_dir / "save.json")
         self.audio = SoundEngine(enabled=False)
@@ -1340,7 +1346,7 @@ class TestEditorPage(QtCase):
         self.assertTrue(editor.validation_of(0).ok)
         # the cracked wall and every extended object are offered as brushes
         editor.palette.set_tile("m")
-        for ch in "*!ruhqfeilLoNn><^vzX":
+        for ch in "*!ruhqfeilLoNn><^vzXK":
             editor.palette.set_tile(ch)
             self.assertEqual(editor.palette.tile, ch)
         editor.palette.set_tile("m")

@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from xorclone import config
 from xorclone.storage import (
     SAVE_MAGIC, SaveData, decrypt_save_bytes, default_data_dir,
     default_save_path, encrypt_save_bytes,
@@ -18,6 +19,11 @@ from xorclone.storage import (
 
 class SaveDataTestCase(unittest.TestCase):
     def setUp(self):
+        # Development flag SHOW_ALL_LEVELS may be enabled in config.py;
+        # these tests expect the normal sequential progression rules.
+        patcher = mock.patch.object(config, "SHOW_ALL_LEVELS", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
         self.path = self.dir / "nested" / "save.bin"

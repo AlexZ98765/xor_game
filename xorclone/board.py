@@ -804,6 +804,10 @@ class BoardView(QWidget):
             elif kind == "glass_destroyed":
                 _, x, y = ev
                 self._effects.append({"kind": "burst", "t0": t0, "dur": 0.45, "x": x, "y": y, "color": "#9fe8ff", "label": None, "scale": 0.6, "particles": _particles(seed, 10, 0.6, 2.4, 0.6, 1.3, ["#ffffff", "#d6f7ff", "#8fe8ff", "#4da6e0"])})
+            elif kind == "crystal_destroyed":
+                _, x, y = ev
+                self._effects.append({"kind": "burst", "t0": t0, "dur": 0.5, "x": x, "y": y, "color": "#9ff3ff", "label": None, "scale": 0.7, "particles": _particles(seed, 14, 0.7, 2.8, 0.6, 1.5, ["#ffffff", "#d9fbff", "#8fe8ff", "#b388ff"])})
+                self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": x, "y": y, "color": "#9ff3ff", "max_cells": 0.9, "width": 0.10})
             elif kind == "spikes_destroy":
                 _, _icon, fx, fy, tx, ty = ev
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": tx, "y": ty, "color": "#ff5c7a", "max_cells": 0.9, "width": 0.11})

@@ -11,6 +11,7 @@ from xorclone.engine import (
     BALLOON,
     CHICKEN,
     CRACKED_WALL,
+    CRYSTAL,
     DOLL,
     DOWN,
     FENCE,
@@ -1534,6 +1535,131 @@ class TestFirework(unittest.TestCase):
         for x, y in ((7, 14), (9, 14)):
             self.assertEqual(char_at(st, x, y), "m")
         self.assertEqual(st.masks_destroyed, 3)
+
+
+class TestCrystal(unittest.TestCase):
+    def test_crystal_holds_resting_and_pushed_active_elements(self):
+        # A resting fish / bomb on top of the crystal does not break it.
+        for ch, icon in (("s", FISH), ("b", H_BOMB)):
+            with self.subTest(resting=ch):
+                st = GameState(room((1, 1, 15, 15), {
+                    (5, 5): ch, (5, 6): "K",
+                    (2, 12): "B", (4, 12): "A",
+                }))
+                self.assertEqual(st.icon_at(5, 5), icon)
+                st.do_move(RIGHT)
+                self.assertEqual(st.icon_at(5, 5), icon)
+                self.assertEqual(st.icon_at(5, 6), CRYSTAL)
+                self.assertNotIn("explode", [e[0] for e in st.events])
+
+        # Pushing a fish/bomb horizontally onto the crystal as a support
+        # holds it on top without shattering the crystal.
+        for ch, icon in (("s", FISH), ("b", H_BOMB)):
+            with self.subTest(pushed=ch):
+                st = GameState(room((1, 1, 15, 15), {
+                    (4, 5): "B", (5, 5): ch, (5, 6): "m",
+                    (6, 6): "K", (2, 12): "A",
+                }))
+                st.do_move(RIGHT)
+                self.assertEqual(st.active_pos(), (5, 5))
+                self.assertEqual(st.icon_at(6, 5), icon)
+                self.assertEqual(st.icon_at(6, 6), CRYSTAL)
+                self.assertNotIn("crystal_destroyed",
+                                 [e[0] for e in st.events])
+                self.assertNotIn("explode", [e[0] for e in st.events])
+                self.assertEqual(st.moves_used, 1)
+
+        # Pushing an active element into the crystal's side is blocked and
+        # does not break it either.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "s", (6, 5): "K", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+        self.assertEqual(st.icon_at(5, 5), FISH)
+        self.assertEqual(st.icon_at(6, 5), CRYSTAL)
+        self.assertNotIn("crystal_destroyed", [e[0] for e in st.events])
+
+    def test_crystal_shatters_when_struck_by_moving_fish_or_bomb(self):
+        # The mover falls one cell and then hits the crystal like a fence;
+        # both fish and bomb pass through, and the bomb does not explode.
+        for ch, icon in (("s", FISH), ("b", H_BOMB)):
+            with self.subTest(mover=ch):
+                st = GameState(room((1, 1, 15, 15), {
+                    (6, 6): "B", (5, 6): "m", (5, 5): ch,
+                    (5, 7): "K", (2, 12): "A",
+                }))
+                st.do_move(LEFT)   # pick the supporting mask
+                st.do_move(RIGHT)  # step away; mover falls onto the crystal
+                self.assertEqual(st.active_pos(), (6, 6))
+                self.assertEqual(st.grid.count(CRYSTAL), 0)
+                self.assertIn(("crystal_destroyed", 5, 7), st.events)
+                self.assertEqual(st.icon_at(5, 15), icon)
+                self.assertNotIn("explode", [e[0] for e in st.events])
+                self.assertEqual(st.masks_collected, 1)
+                self.assertNotIn("K", "".join(st.to_rows()))
+
+    def test_shield_cannot_break_crystal(self):
+        # Walking into the crystal: blocked, crystal stays, move fails.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "K", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+        self.assertEqual(st.icon_at(5, 5), CRYSTAL)
+        self.assertNotIn("crystal_destroyed", [e[0] for e in st.events])
+
+    def test_crystal_stops_doll_petarda_and_firework(self):
+        for obj in ("d", "e", "F"):
+            with self.subTest(obj=obj):
+                st = GameState(room((1, 1, 15, 15), {
+                    (2, 5): "B", (3, 5): obj, (6, 5): "K", (2, 12): "A",
+                }))
+                st.do_move(RIGHT)
+                self.assertEqual(st.active_pos(), (3, 5))
+                self.assertEqual(st.moves_used, 1)
+                self.assertEqual(char_at(st, 5, 5), obj)
+                self.assertEqual(st.icon_at(6, 5), CRYSTAL)
+                self.assertNotIn("crystal_destroyed",
+                                 [e[0] for e in st.events])
+                self.assertNotIn("explode", [e[0] for e in st.events])
+
+        # A directly adjacent crystal simply blocks the push.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "d", (6, 5): "K", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+        self.assertEqual(st.icon_at(5, 5), DOLL)
+        self.assertEqual(st.icon_at(6, 5), CRYSTAL)
+
+    def test_stone_idol_shatters_crystal_and_continues_sliding(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "B", (5, 5): "i", (6, 5): "K", (7, 5): "#", (2, 12): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.icon_at(5, 5), PLAYER0)
+        self.assertEqual(st.grid.count(CRYSTAL), 0)
+        self.assertEqual(st.grid.count(RAM), 0)
+        self.assertIn(("crystal_destroyed", 6, 5), st.events)
+        self.assertIn(("wall_cracked", 7, 5), st.events)
+        self.assertEqual(st.icon_at(7, 5), CRACKED_WALL)
+        self.assertEqual(st.moves_used, 1)
+
+    def test_explosion_destroys_crystal(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (10, 10): "B", (10, 9): "b", (10, 12): "b",
+            (9, 12): "K", (2, 14): "A",
+        }))
+        st.do_move(RIGHT)  # falling bomb hits the lower bomb; blast clears (9,12)
+        self.assertEqual(st.icon_at(9, 12), SPACE)
+        self.assertEqual(st.grid.count(CRYSTAL), 0)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertIn((9, 12, CRYSTAL), explode[4])
+        self.assertIn(("crystal_destroyed", 9, 12), st.events)
+        self.assertTrue(st.undo())
+        self.assertEqual(st.icon_at(9, 12), CRYSTAL)
 
 
 class TestDenseFog(unittest.TestCase):

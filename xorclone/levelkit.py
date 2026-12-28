@@ -33,7 +33,7 @@ MAP_VERSION = 1
 TILE_ORDER: tuple[str, ...] = (
     ".", "#", "!", "m", "x", "t", "*", "G", "g", "w",
     "s", "c", "r", "u", "b", "p", "h", "q", "e", "F", "d", "i",
-    "L", "o", "n", "N", ">", "<", "^", "v", "z", "f", "l",
+    "L", "o", "n", "N", ">", "<", "^", "v", "z", "f", "l", "K",
     "T", "A", "B", "X",
 )
 
@@ -71,6 +71,7 @@ TILE_NAMES: dict[str, str] = {
     "z": "Чёрная дыра",
     "f": "Плетень",
     "l": "Стеклянный забор",
+    "K": "Кристалл",
     "T": "Телепорт",
     "A": "Магус (A)",
     "B": "Квестор (B)",
@@ -105,7 +106,8 @@ UP_GRAVITY_CHARS = frozenset({"r", "h"})
 
 # Characters that do not support a mover coming from that side.  Turnstiles
 # only pass their own arrow direction; fences and glass are broken by
-# self-moving objects; levers/plates are passable floor devices.
+# self-moving objects; levers/plates are passable floor devices.  A crystal
+# (K) is a firm support in every direction, like a shield.
 _FIELD_PASS_DOWN = frozenset({".", "w", "L", "o", "v", "f", "l"})
 _FIELD_PASS_LEFT = frozenset({".", "g", "L", "o", "<", "f", "l"})
 _FIELD_PASS_RIGHT = frozenset({".", "g", "L", "o", ">", "f", "l"})
@@ -181,7 +183,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора снизу "
-                        "(стена, H-поле, кукла, маска, щит…)",
+                        "(стена, H-поле, кукла, маска, щит, кристалл…)",
                     ))
             elif ch in UP_GRAVITY_CHARS:
                 above = row_list[y - 1][x]
@@ -196,7 +198,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора сверху "
-                        "(стена, H-поле, кукла, маска, щит…)",
+                        "(стена, H-поле, кукла, маска, щит, кристалл…)",
                     ))
             elif ch in LEFT_GRAVITY_CHARS:
                 left = row_list[y][x - 1]
@@ -211,7 +213,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора слева "
-                        "(стена, V-поле, кукла, маска, щит…)",
+                        "(стена, V-поле, кукла, маска, щит, кристалл…)",
                     ))
             elif ch in RIGHT_GRAVITY_CHARS:
                 right = row_list[y][x + 1]
@@ -226,7 +228,7 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора справа "
-                        "(стена, V-поле, кукла, маска, щит…)",
+                        "(стена, V-поле, кукла, маска, щит, кристалл…)",
                     ))
     return out
 

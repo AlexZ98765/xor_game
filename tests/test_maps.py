@@ -217,20 +217,23 @@ class TestMapErrors(unittest.TestCase):
 
 class TestLevelAvailabilityAndHardData(unittest.TestCase):
     def test_sequential_base_unlocking(self):
-        # Fresh save: only the first level is open.
-        self.assertTrue(is_unlocked(1, ()))
-        for n in range(2, LEVEL_COUNT + 1):
-            self.assertFalse(is_unlocked(n, ()))
-        done = set()
-        for n in range(1, LEVEL_COUNT + 1):
-            self.assertTrue(is_unlocked(n, done))
-            if n < LEVEL_COUNT:
-                self.assertFalse(is_unlocked(n + 1, done))
-            done.add(n)
-        for n in range(1, LEVEL_COUNT + 1):
-            self.assertTrue(is_unlocked(n, done))
-        self.assertFalse(is_unlocked(0, ()))
-        self.assertFalse(is_unlocked(LEVEL_COUNT + 1, done))
+        # Development flag SHOW_ALL_LEVELS may be enabled in config.py; the
+        # sequential progression rules are tested with it explicitly off.
+        with mock.patch.object(config, "SHOW_ALL_LEVELS", False):
+            # Fresh save: only the first level is open.
+            self.assertTrue(is_unlocked(1, ()))
+            for n in range(2, LEVEL_COUNT + 1):
+                self.assertFalse(is_unlocked(n, ()))
+            done = set()
+            for n in range(1, LEVEL_COUNT + 1):
+                self.assertTrue(is_unlocked(n, done))
+                if n < LEVEL_COUNT:
+                    self.assertFalse(is_unlocked(n + 1, done))
+                done.add(n)
+            for n in range(1, LEVEL_COUNT + 1):
+                self.assertTrue(is_unlocked(n, done))
+            self.assertFalse(is_unlocked(0, ()))
+            self.assertFalse(is_unlocked(LEVEL_COUNT + 1, done))
         with mock.patch.object(config, "SHOW_ALL_LEVELS", True):
             for n in range(1, LEVEL_COUNT + 1):
                 self.assertTrue(is_unlocked(n, ()))
