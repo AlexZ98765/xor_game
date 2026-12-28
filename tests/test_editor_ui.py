@@ -32,7 +32,13 @@ from xorclone.levelkit import (  # noqa: E402
     save_map_file,
     template_level,
 )
-from xorclone.maps import LEVEL_COUNT, Level, LevelSettings, embedded_levels  # noqa: E402
+from xorclone.maps import (  # noqa: E402
+    LEVEL_COUNT,
+    Level,
+    LevelSettings,
+    embedded_levels,
+    hard_levels,
+)
 from xorclone.solver import SWAP, parse_solution  # noqa: E402
 from xorclone.storage import SaveData  # noqa: E402
 from xorclone.theme import apply_theme  # noqa: E402
@@ -1457,6 +1463,51 @@ class TestEditorPage(QtCase):
         self.assertEqual([lv.rows for lv in loaded],
                          [embedded_levels()[0].rows,
                           embedded_levels()[1].rows])
+
+    def test_show_all_levels_lists_all_builtin_and_hard_variants(self):
+        with mock.patch.object(config, "SHOW_ALL_LEVELS", True):
+            editor = self.make_editor(unlocked=False)
+            hard = hard_levels()
+            self.assertTrue(editor.combo_builtin.isEnabled())
+            labels = [editor.combo_builtin.itemText(i)
+                      for i in range(1, editor.combo_builtin.count())]
+            self.assertEqual(len(labels), LEVEL_COUNT + len(hard))
+            for lv in embedded_levels():
+                self.assertIn(f"{lv.number:02d} · {lv.title}", labels)
+            hard_items = {}
+            for i in range(1, editor.combo_builtin.count()):
+                label = editor.combo_builtin.itemText(i)
+                if "усложнённый" in label:
+                    hard_items[editor.combo_builtin.itemData(i)] = i
+            self.assertEqual(sorted(hard_items), sorted(hard))
+            for number, lv in hard.items():
+                self.assertIn(lv.title,
+                              editor.combo_builtin.itemText(hard_items[number]))
+
+            # Selecting a hard variant from the combo appends a copy with settings.
+            before = len(editor.levels)
+            number = max(hard_items)
+            editor._on_builtin_picked(hard_items[number])
+            _pump(20)
+            self.assertEqual(len(editor.levels), before + 1)
+            added = editor.levels[-1]
+            self.assertEqual(added.rows, hard[number].rows)
+            self.assertEqual(added.settings, hard[number].settings)
+            self.assertIn(hard[number].title, added.title)
+            self.assertIn("копия", added.title)
+            self.assertEqual(editor.combo_builtin.currentIndex(), 0)
+            self.assertTrue(editor.undo())
+
+            # Base levels that were not completed are available too.
+            base_copy = editor.load_builtin(1)
+            self.assertIsNotNone(base_copy)
+            self.assertEqual(base_copy.rows, embedded_levels()[0].rows)
+            hard_copy = editor.load_builtin(6, hard=True)
+            self.assertIsNotNone(hard_copy)
+            self.assertEqual(hard_copy.rows, hard[6].rows)
+            self.assertEqual(hard_copy.settings, hard[6].settings)
+            with mock.patch.object(config, "SHOW_ALL_LEVELS", False):
+                self.assertIsNone(editor.load_builtin(6, hard=True))
 
     def test_play_signal_carries_validated_pack(self):
         editor = self.make_editor()

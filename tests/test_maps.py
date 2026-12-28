@@ -246,8 +246,13 @@ class TestLevelAvailabilityAndHardData(unittest.TestCase):
             self.assertFalse(is_unlocked(0, ()))
             self.assertFalse(is_unlocked(LEVEL_COUNT + 1, ()))
 
-    def test_hard_levels_template_is_empty_by_default(self):
-        self.assertEqual(hard_levels(), {})
+    def test_hard_levels_template_has_builtin_variants(self):
+        loaded = hard_levels()
+        self.assertTrue(loaded)
+        for number, lv in loaded.items():
+            self.assertEqual(lv.number, number)
+            self.assertEqual(len(lv.rows), 32)
+            self.assertTrue(all(len(row) == 32 for row in lv.rows))
 
     def test_hard_levels_loader_reads_non_null_entries(self):
         rows = list(template_level("Hard sample").rows)

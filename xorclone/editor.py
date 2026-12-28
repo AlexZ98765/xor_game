@@ -64,11 +64,12 @@ from .levelkit import (
     validate_rows,
 )
 from .maps import (LEVEL_COUNT, Level, LevelSettings, embedded_levels,
-                   new_objects_visible)
+                   hard_levels, new_objects_visible, show_all_levels)
 from .menu import paint_backdrop
 
 AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
+BUILTIN_HARD_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 CARD_STYLE = (
     "QFrame#panel { background: rgba(13, 20, 38, 0.88); "
     "border: 1px solid rgba(48, 66, 110, 0.85); border-radius: 16px; }"
@@ -2772,20 +2773,43 @@ class EditorPage(QWidget):
         return [lv for lv in embedded_levels()
                 if self.save.is_completed(lv.number)]
 
+    def _builtin_add_levels(self) -> list[tuple[Level, bool]]:
+        """Return ``(level, hard)`` entries available in the add picker."""
+        if show_all_levels():
+            hard = hard_levels()
+            available: list[tuple[Level, bool]] = []
+            for lv in embedded_levels():
+                available.append((lv, False))
+                hard_lv = hard.get(lv.number)
+                if hard_lv is not None:
+                    available.append((hard_lv, True))
+            return available
+        return [(lv, False) for lv in self._completed_builtin_levels()]
+
     def _refresh_builtin_combo(self) -> None:
         if not hasattr(self, "combo_builtin"):
             return
         completed = self._completed_builtin_levels()
+        available = self._builtin_add_levels()
+        show_all = show_all_levels()
         self.combo_builtin.blockSignals(True)
         self.combo_builtin.clear()
-        if completed:
-            self.combo_builtin.addItem("— выбрать пройденную карту —", 0)
-            for lv in completed:
-                self.combo_builtin.addItem(f"{lv.number:02d} · {lv.title}",
-                                           lv.number)
+        if available:
+            placeholder = (f"— выбрать карту 1–{LEVEL_COUNT} —"
+                           if show_all else "— выбрать пройденную карту —")
+            self.combo_builtin.addItem(placeholder, 0)
+            for lv, hard in available:
+                label = f"{lv.number:02d} · {lv.title}"
+                if hard:
+                    label += " ★ усложнённый"
+                self.combo_builtin.addItem(label, lv.number)
+                if hard:
+                    self.combo_builtin.setItemData(
+                        self.combo_builtin.count() - 1, True, BUILTIN_HARD_ROLE
+                    )
         else:
             self.combo_builtin.addItem("— нет пройденных карт —", 0)
-        self.combo_builtin.setEnabled(bool(completed))
+        self.combo_builtin.setEnabled(bool(available))
         self.combo_builtin.blockSignals(False)
         if hasattr(self, "act_export_builtin"):
             self.act_export_builtin.setEnabled(bool(completed))
@@ -2939,16 +2963,25 @@ class EditorPage(QWidget):
         self._refresh_validation()
         return True
 
-    def load_builtin(self, number: int) -> Level | None:
-        """Append a copy of completed embedded level ``number`` and select it."""
+    def load_builtin(self, number: int, hard: bool = False) -> Level | None:
+        """Append a copy of an available embedded level and select it."""
         number = max(1, min(LEVEL_COUNT, int(number)))
-        if self.save is None or not self.save.is_completed(number):
-            return None
-        src = embedded_levels()[number - 1]
+        if hard:
+            if not show_all_levels():
+                return None
+            src = hard_levels().get(number)
+            if src is None:
+                return None
+        else:
+            if not show_all_levels() and (
+                    self.save is None or not self.save.is_completed(number)):
+                return None
+            src = embedded_levels()[number - 1]
         snap = self._take_snapshot()
         self._title_edit_open = False
         self.levels.append(Level(number=len(self.levels) + 1,
-                                 title=f"{src.title} · копия", rows=src.rows))
+                                 title=f"{src.title} · копия", rows=src.rows,
+                                 settings=src.settings))
         self._refresh_list()
         self._load_into_ui(len(self.levels) - 1)
         self._mark_dirty()
@@ -3005,10 +3038,9 @@ class EditorPage(QWidget):
         if idx <= 0:
             return
         number = self.combo_builtin.itemData(idx)
-        if self.load_builtin(int(number)) is not None:
-            self.combo_builtin.setCurrentIndex(0)
-        else:
-            self.combo_builtin.setCurrentIndex(0)
+        hard = bool(self.combo_builtin.itemData(idx, BUILTIN_HARD_ROLE))
+        self.load_builtin(int(number), hard=hard)
+        self.combo_builtin.setCurrentIndex(0)
 
     def _on_new(self) -> None:
         snap = self._take_snapshot()
