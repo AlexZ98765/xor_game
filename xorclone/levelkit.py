@@ -535,6 +535,37 @@ def levels_from_json(text: str, default_title: str = "Карта") -> list[Level
     return levels_from_data(data, default_title=default_title)
 
 
+def _is_coord_pair(value: object) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) == 2
+        and all(isinstance(item, int) and not isinstance(item, bool) for item in value)
+    )
+
+
+def _pretty_json(value: object, indent: int = 0) -> str:
+    """Pretty-print JSON while keeping ``[x,y]`` coordinate pairs inline."""
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        pad = " " * (indent + 2)
+        items = [
+            f"{pad}{json.dumps(str(key), ensure_ascii=False)}: "
+            f"{_pretty_json(item, indent + 2)}"
+            for key, item in value.items()
+        ]
+        return "{\n" + ",\n".join(items) + "\n" + " " * indent + "}"
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return "[]"
+        if _is_coord_pair(value):
+            return json.dumps(list(value), ensure_ascii=False, separators=(",", ":"))
+        pad = " " * (indent + 2)
+        items = [f"{pad}{_pretty_json(item, indent + 2)}" for item in value]
+        return "[\n" + ",\n".join(items) + "\n" + " " * indent + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
 def pack_to_json(levels: Sequence[Level], title: str = "") -> str:
     maps = []
     for lv in levels:
@@ -548,7 +579,7 @@ def pack_to_json(levels: Sequence[Level], title: str = "") -> str:
         "title": title,
         "maps": maps,
     }
-    return json.dumps(payload, ensure_ascii=False, indent=2)
+    return _pretty_json(payload)
 
 
 def render_python_module(levels: Sequence[Level], title: str = "", *,

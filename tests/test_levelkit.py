@@ -623,6 +623,32 @@ class TestFormats(unittest.TestCase):
         with self.assertRaises(MapFileError):
             load_map_file(short)
 
+    def test_pack_to_json_keeps_coordinate_pairs_on_one_line(self):
+        lv = template_level("Coords")
+        settings = LevelSettings(
+            messages=((4, 4, "hi"),),
+            min_masks=((5, 5, 1),),
+            extra_moves=((5, 5, 3),),
+            teleports=((24, 27, 1, False),),
+            dense_fog=((8, 8), (8, 9), (8, 10)),
+        )
+        pack = [Level(1, lv.title, lv.rows, settings)]
+        text = pack_to_json(pack)
+        self.assertEqual(json.loads(text)["maps"][0]["settings"], settings.to_dict())
+        self.assertIn('            "obj_coords": [4,4],', text)
+        self.assertIn('            "obj_coords": [5,5],', text)
+        self.assertIn('            "obj_coords": [24,27],', text)
+        self.assertIn(
+            '        "dense_fog": [\n'
+            '          [8,8],\n'
+            '          [8,9],\n'
+            '          [8,10]\n'
+            '        ]',
+            text,
+        )
+        self.assertNotIn('"obj_coords": [\n', text)
+        self.assertEqual(levels_from_json(text)[0].settings, settings)
+
     def test_level_settings_roundtrip_json_and_python(self):
         rows = [list(r) for r in template_level("X").rows]
         rows[15][15] = "X"
