@@ -161,6 +161,8 @@ class TestEmbeddedLevels(unittest.TestCase):
         pack["maps"][0]["settings"] = {
             "dense_fog": [[5, 5]],
             "message": [{"obj_coords": [13, 15], "message_text": "Hi"}],
+            "start_message": "Перед стартом [Рыба]",
+            "final_message": "Финал [Кристалл]",
         }
         with mock.patch.object(level_data, "LEVEL_PACK", pack):
             loaded = embedded_levels()
@@ -168,6 +170,10 @@ class TestEmbeddedLevels(unittest.TestCase):
         self.assertEqual(loaded[0].title, "Custom One")
         self.assertEqual(loaded[0].settings.dense_fog, ((5, 5),))
         self.assertEqual(loaded[0].settings.messages, ((13, 15, "Hi"),))
+        self.assertEqual(loaded[0].settings.start_message,
+                         "Перед стартом [Рыба]")
+        self.assertEqual(loaded[0].settings.final_message,
+                         "Финал [Кристалл]")
         self.assertTrue(loaded[1].settings.is_empty)
 
     def test_dictionary_is_in_sync_with_source_image(self):
@@ -263,11 +269,11 @@ class TestLevelAvailabilityAndHardData(unittest.TestCase):
             def __init__(self, done):
                 self.all_base_completed = done
 
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True):
+        with mock.patch.object(config, "SHOW_NEW_OBJECTS", False):
             self.assertFalse(new_objects_visible(None))
             self.assertFalse(new_objects_visible(Dummy(False)))
             self.assertTrue(new_objects_visible(Dummy(True)))
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
+        with mock.patch.object(config, "SHOW_NEW_OBJECTS", True):
             self.assertTrue(new_objects_visible(Dummy(False)))
 
     def test_constants(self):

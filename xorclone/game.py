@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import animations, config, theme, tiles
+from . import animations, config, level_messages, theme, tiles
 from .audio import SoundEngine
 from .board import BoardView
 from .engine import (
@@ -602,6 +602,7 @@ class GamePage(QWidget):
         self.state: GameState | None = None
         self.level: Level | None = None
         self._overlay_token = 0
+        self._overlay_primary = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
 
@@ -822,6 +823,7 @@ class GamePage(QWidget):
         self.state = None
         self.level = None
         self._overlay_token += 1
+        self._overlay_primary = None
         self.overlay.hide()
         self.lbl_save.setVisible(False)
         self.board.set_state(None, reset=True)
@@ -833,6 +835,7 @@ class GamePage(QWidget):
         self._cancel_pending_move(rollback=True)
         self._stop_autorepeat()
         self._overlay_token += 1
+        self._overlay_primary = None
         self.overlay.hide()
         self.editor_requested.emit()
 
@@ -876,6 +879,7 @@ class GamePage(QWidget):
                       else self.levels[level_number - 1])
         self.state = GameState(self.level.rows, settings=self.level.settings)
         self._overlay_token += 1
+        self._overlay_primary = None
         self.overlay.hide()
         self.board.reset_fog()
         self.board.set_zoomed(False)
@@ -896,6 +900,34 @@ class GamePage(QWidget):
         self._apply_animation_settings()
         self.update_hud()
         self.setFocus()
+        self._show_start_message_if_any()
+
+    def _level_subtitle(self) -> str:
+        lvl = self.level
+        if lvl is None:
+            return ""
+        if self.custom:
+            return f"КАРТА {lvl.number:02d}  ·  {lvl.title.upper()}"
+        if self.hard:
+            return f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}  ·  ★"
+        return f"УРОВЕНЬ {lvl.number:02d}  ·  {lvl.title.upper()}"
+
+    def _show_start_message_if_any(self) -> None:
+        if self.level is None:
+            return
+        text = self.level.settings.start_message
+        if not text:
+            return
+        self._overlay_primary = self._dismiss_overlay
+        self.overlay.setGeometry(self.rect())
+        self.overlay.present(
+            "Перед стартом",
+            self._level_subtitle(),
+            level_messages.render_message_html(text),
+            [("OK", "primary", self._dismiss_overlay)],
+            mode="start",
+            on_escape=self._dismiss_overlay,
+        )
 
     def _sync_header(self) -> None:
         lvl = self.level
@@ -1221,6 +1253,7 @@ class GamePage(QWidget):
     def _show_result(self, title: str, subtitle: str, body: str, mode: str) -> None:
         self._stop_autorepeat()
         self._long_slides_pending = 0
+        self._overlay_primary = None
         can_undo = bool(self.state is not None and self.state.can_undo)
         buttons: list[tuple] = []
         if can_undo:
@@ -1278,6 +1311,7 @@ class GamePage(QWidget):
         self.editor_return = bool(saved_editor_return) and self.custom
         self._sync_editor_button()
         self._overlay_token += 1
+        self._overlay_primary = None
         self.overlay.hide()
         self.state = saved_state.clone()
         self.board.set_state(self.state, reset=True)
@@ -1309,9 +1343,52 @@ class GamePage(QWidget):
             delay_ms = max(delay_ms,
                            int(self.board.EXIT_ENTRY_DUR * 1000) + 60)
         if delay_ms > 0:
-            QTimer.singleShot(delay_ms, lambda: self._show_win_overlay(token, state_ref))
+            QTimer.singleShot(
+                delay_ms,
+                lambda: self._show_win_message_or_overlay(token, state_ref),
+            )
+        else:
+            self._show_win_message_or_overlay(token, state_ref)
+
+    def _show_win_message_or_overlay(self, token: int,
+                                     state_ref: GameState) -> None:
+        if (token != self._overlay_token or self.state is not state_ref
+                or self.level is None):
+            return
+        text = self.level.settings.final_message
+        if text:
+            self._show_final_message(token, state_ref, text)
         else:
             self._show_win_overlay(token, state_ref)
+
+    def _show_final_message(self, token: int, state_ref: GameState,
+                            text: str) -> None:
+        if (token != self._overlay_token or self.state is not state_ref
+                or self.level is None):
+            return
+
+        def on_ok() -> None:
+            self._confirm_final_message(token, state_ref)
+
+        self._overlay_primary = on_ok
+        self.overlay.setGeometry(self.rect())
+        self.overlay.present(
+            "Финал уровня",
+            self._level_subtitle(),
+            level_messages.render_message_html(text),
+            [("OK", "primary", on_ok)],
+            mode="final",
+            on_escape=on_ok,
+        )
+
+    def _confirm_final_message(self, token: int,
+                               state_ref: GameState) -> None:
+        if (token != self._overlay_token or self.state is not state_ref
+                or self.level is None):
+            return
+        self._overlay_primary = None
+        self.overlay.hide()
+        self._show_win_overlay(token, state_ref)
 
     def _next_custom_level(self, number: int) -> int | None:
         nxt = number + 1
@@ -1334,6 +1411,7 @@ class GamePage(QWidget):
             return
         self._stop_autorepeat()
         self._long_slides_pending = 0
+        self._overlay_primary = None
         st = self.state
         lvl = self.level
         moves_used = st.moves_used
@@ -1427,6 +1505,7 @@ class GamePage(QWidget):
             self.audio.play("blocked")
             return
         self._overlay_token += 1
+        self._overlay_primary = None
         self.overlay.hide()
         st.undo()
         self.board.pop_fog_undo()
@@ -1484,6 +1563,7 @@ class GamePage(QWidget):
         lvl = self.level
         if st is None or lvl is None or st.status != STATUS_PLAYING:
             return
+        self._overlay_primary = None
         body = (
             f"<div style='text-align:left; line-height:1.6'>"
             f"<b style='color:{theme.TEXT}'>Движение:</b> стрелки или W A S D<br>"
@@ -1510,6 +1590,7 @@ class GamePage(QWidget):
                              body, buttons, mode="pause", on_escape=self._dismiss_overlay)
 
     def _dismiss_overlay(self) -> None:
+        self._overlay_primary = None
         self.overlay.hide()
         self.setFocus()
 
@@ -1517,7 +1598,7 @@ class GamePage(QWidget):
         if not self.overlay.isVisible():
             st = self.state
             if st is not None and st.status == STATUS_WON:
-                self._show_win_overlay(self._overlay_token, st)
+                self._show_win_message_or_overlay(self._overlay_token, st)
             else:
                 self._show_pause()
             return
@@ -1542,6 +1623,7 @@ class GamePage(QWidget):
     def _hide_for_navigation(self) -> None:
         self._stop_autorepeat()
         self._overlay_token += 1
+        self._overlay_primary = None
         self.overlay.hide()
 
     def resizeEvent(self, event):
@@ -1590,8 +1672,11 @@ class GamePage(QWidget):
         if self.overlay.isVisible():
             if key == Qt.Key.Key_Escape:
                 self._escape()
-            elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.overlay.mode == "pause":
-                self._dismiss_overlay()
+            elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                if self.overlay.mode == "pause":
+                    self._dismiss_overlay()
+                elif self._overlay_primary is not None:
+                    self._overlay_primary()
             event.accept()
             return
         st = self.state
@@ -1601,7 +1686,7 @@ class GamePage(QWidget):
             return
         if st is not None and st.status == STATUS_WON:
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-                self._show_win_overlay(self._overlay_token, st)
+                self._show_win_message_or_overlay(self._overlay_token, st)
             event.accept()
             return
         if st is None or st.status != STATUS_PLAYING:

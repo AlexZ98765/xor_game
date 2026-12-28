@@ -106,13 +106,11 @@ DEFAULT_IMAGE = Path(__file__).resolve().parent.parent / "XOR.png"
 def new_objects_visible(save=None) -> bool:
     """Whether the extended (new) objects may be shown right now.
 
-    ``config.hide_new_objects`` / ``config.HIDE_NEW_OBJECTS`` set to False
-    exposes them immediately for development.  Otherwise they unlock only
-    after all 15 base levels are completed.
+    ``config.SHOW_NEW_OBJECTS = True`` exposes them immediately (handy for
+    development).  When False they unlock only after all 15 base levels are
+    completed.
     """
-    if not getattr(config, "HIDE_NEW_OBJECTS", True):
-        return True
-    if not getattr(config, "hide_new_objects", True):
+    if getattr(config, "SHOW_NEW_OBJECTS", False):
         return True
     return bool(save is not None
                 and getattr(save, "all_base_completed", False))
@@ -170,12 +168,17 @@ class LevelSettings:
     телепортов (0 — стандартная пара без ID) и флаг «только вход».
     ``dense_fog``: ``(x, y)`` — клетки густого тумана (оверлей поверх любого
     объекта, не меняющий саму карту).
+    ``start_message`` / ``final_message`` — необязательные тексты,
+    показываемые перед стартом уровня и после его завершения; поддерживают
+    макросы-картинки вида ``[Рыба]``.
     """
 
     messages: tuple[tuple[int, int, str], ...] = ()
     min_masks: tuple[tuple[int, int, int], ...] = ()
     teleports: tuple[tuple[int, int, int, bool], ...] = ()
     dense_fog: tuple[tuple[int, int], ...] = ()
+    start_message: str = ""
+    final_message: str = ""
 
     def __post_init__(self) -> None:
         msgs = tuple(sorted(
@@ -202,19 +205,27 @@ class LevelSettings:
         fog = tuple(sorted({
             (int(x), int(y)) for x, y in self.dense_fog
         }))
+        start_message = ("" if self.start_message is None
+                         else str(self.start_message).strip())
+        final_message = ("" if self.final_message is None
+                         else str(self.final_message).strip())
         object.__setattr__(self, "messages", msgs)
         object.__setattr__(self, "min_masks", mins)
         object.__setattr__(self, "teleports", teleports)
         object.__setattr__(self, "dense_fog", fog)
+        object.__setattr__(self, "start_message", start_message)
+        object.__setattr__(self, "final_message", final_message)
 
     def __bool__(self) -> bool:
         return bool(self.messages or self.min_masks or self.teleports
-                    or self.dense_fog)
+                    or self.dense_fog or self.start_message
+                    or self.final_message)
 
     @property
     def is_empty(self) -> bool:
         return not (self.messages or self.min_masks or self.teleports
-                    or self.dense_fog)
+                    or self.dense_fog or self.start_message
+                    or self.final_message)
 
     def message_at(self, x: int, y: int) -> str | None:
         for mx, my, text in self.messages:
@@ -254,7 +265,9 @@ class LevelSettings:
         fog = tuple(sorted(data))
         return LevelSettings(messages=self.messages,
                              min_masks=self.min_masks,
-                             teleports=self.teleports, dense_fog=fog)
+                             teleports=self.teleports, dense_fog=fog,
+                             start_message=self.start_message,
+                             final_message=self.final_message)
 
     def with_message(self, x: int, y: int, text: str | None) -> "LevelSettings":
         data = self.message_map()
@@ -267,7 +280,9 @@ class LevelSettings:
         msgs = tuple((mx, my, t) for (mx, my), t in sorted(data.items()))
         return LevelSettings(messages=msgs, min_masks=self.min_masks,
                              teleports=self.teleports,
-                             dense_fog=self.dense_fog)
+                             dense_fog=self.dense_fog,
+                             start_message=self.start_message,
+                             final_message=self.final_message)
 
     def with_min_masks(self, x: int, y: int, count: int | None) -> "LevelSettings":
         data = self.min_masks_map()
@@ -283,7 +298,9 @@ class LevelSettings:
         mins = tuple((mx, my, c) for (mx, my), c in sorted(data.items()))
         return LevelSettings(messages=self.messages, min_masks=mins,
                              teleports=self.teleports,
-                             dense_fog=self.dense_fog)
+                             dense_fog=self.dense_fog,
+                             start_message=self.start_message,
+                             final_message=self.final_message)
 
     def with_teleport(self, x: int, y: int, teleport_id: int = 0,
                       entry_only: bool = False) -> "LevelSettings":
@@ -303,11 +320,33 @@ class LevelSettings:
                      for (tx, ty), (t_id, flag) in sorted(data.items()))
         return LevelSettings(messages=self.messages,
                              min_masks=self.min_masks, teleports=tels,
-                             dense_fog=self.dense_fog)
+                             dense_fog=self.dense_fog,
+                             start_message=self.start_message,
+                             final_message=self.final_message)
+
+    def with_start_message(self, text: str | None) -> "LevelSettings":
+        text = "" if text is None else str(text).strip()
+        return LevelSettings(messages=self.messages, min_masks=self.min_masks,
+                             teleports=self.teleports,
+                             dense_fog=self.dense_fog,
+                             start_message=text,
+                             final_message=self.final_message)
+
+    def with_final_message(self, text: str | None) -> "LevelSettings":
+        text = "" if text is None else str(text).strip()
+        return LevelSettings(messages=self.messages, min_masks=self.min_masks,
+                             teleports=self.teleports,
+                             dense_fog=self.dense_fog,
+                             start_message=self.start_message,
+                             final_message=text)
 
     def to_dict(self) -> dict:
         """Сериализация в отдельный блок ``settings`` карты."""
         out: dict = {}
+        if self.start_message:
+            out["start_message"] = self.start_message
+        if self.final_message:
+            out["final_message"] = self.final_message
         if self.messages:
             out["message"] = [
                 {"obj_coords": [x, y], "message_text": text}
@@ -425,6 +464,11 @@ class LevelSettings:
                 raise ValueError("Запись dense_fog должна быть парой координат")
             fog.add((x, y))
 
+        raw_start = data.get("start_message", data.get("start"))
+        raw_final = data.get("final_message", data.get("final"))
+        start_message = "" if raw_start is None else str(raw_start).strip()
+        final_message = "" if raw_final is None else str(raw_final).strip()
+
         return cls(
             messages=tuple((x, y, text) for (x, y), text in sorted(messages.items())),
             min_masks=tuple((x, y, count) for (x, y), count in sorted(mins.items())),
@@ -433,6 +477,8 @@ class LevelSettings:
                 for (x, y), (tid, only) in sorted(teleports.items())
             ),
             dense_fog=tuple(sorted(fog)),
+            start_message=start_message,
+            final_message=final_message,
         )
 
 

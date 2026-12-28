@@ -373,6 +373,32 @@ class TestValidate(unittest.TestCase):
         with self.assertRaises(ValueError):
             LevelSettings.from_data({"message": {"obj_coords": [1], "text": "x"}})
 
+        # Optional level start/final story messages round-trip through data.
+        story = LevelSettings(
+            start_message="  Привет, [Рыба]!\nВперёд.  ",
+            final_message="Победа!\n[Кристалл]",
+        )
+        self.assertEqual(story.start_message, "Привет, [Рыба]!\nВперёд.")
+        self.assertEqual(story.final_message, "Победа!\n[Кристалл]")
+        self.assertTrue(story)
+        self.assertFalse(story.is_empty)
+        data = story.to_dict()
+        self.assertEqual(data["start_message"], "Привет, [Рыба]!\nВперёд.")
+        self.assertEqual(data["final_message"], "Победа!\n[Кристалл]")
+        self.assertEqual(LevelSettings.from_data(data), story)
+        empty_story = LevelSettings(start_message="  ", final_message=None)
+        self.assertTrue(empty_story.is_empty)
+        self.assertNotIn("start_message", empty_story.to_dict())
+        self.assertNotIn("final_message", empty_story.to_dict())
+        # Per-cell settings operations preserve the level-wide messages.
+        base = LevelSettings(start_message="S", final_message="F")
+        self.assertEqual(base.with_message(4, 5, "x").start_message, "S")
+        self.assertEqual(base.with_min_masks(7, 8, 2).final_message, "F")
+        self.assertEqual(base.with_teleport(3, 3, 1, True).start_message, "S")
+        self.assertEqual(base.with_dense_fog(5, 5).final_message, "F")
+        self.assertEqual(base.with_start_message("S2").final_message, "F")
+        self.assertEqual(base.with_final_message("").start_message, "S")
+
     def test_extended_objects_validate_and_obey_support_rules(self):
         from tests.helpers import make_rows
 

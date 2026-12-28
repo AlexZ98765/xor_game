@@ -4,7 +4,7 @@ Build a standalone Windows executable (all levels are embedded, no data files
 needed next to the EXE):
 
     pip install pyinstaller
-    pyinstaller --windowed --onefile --name xor main.py --icon=add/xor.ico
+    pyinstaller --windowed --onefile --name XOR^2 main.py --icon=add/xor.ico
 """
 
 from xorclone.app import main

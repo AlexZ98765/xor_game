@@ -40,7 +40,7 @@ class TestConfig(unittest.TestCase):
             "ANIMATION_ALWAYS_ON",
             "POPUP_DURATION_SEC", "POPUP_FADE_SEC", "POPUP_BIG_NUMBER_PX",
             "MASK_COUNTER_ANIM_SEC",
-            "HIDE_NEW_OBJECTS", "SHOW_ALL_LEVELS",
+            "SHOW_NEW_OBJECTS", "SHOW_ALL_LEVELS",
         ):
             self.assertTrue(hasattr(config, name), name)
         self.assertEqual(set(config.ANIMATION_ALWAYS_ON), set(animations.ANIMATIONS))

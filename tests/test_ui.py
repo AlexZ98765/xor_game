@@ -386,6 +386,55 @@ class TestGameplayScreen(UITestCase):
             self.assertEqual(widget.maximumHeight(), 36)
         self.assertFalse(win.menu.grab().isNull())
 
+    def test_level_start_and_final_messages_with_macros(self):
+        from xorclone.maps import LevelSettings
+
+        story = LevelSettings(
+            start_message="Добро пожаловать!\n[Рыба] Вперёд!",
+            final_message="Победа!\n[Кристалл] До встречи.",
+        )
+        levels = [Level(number=1, title="Story", rows=MICRO_ROWS,
+                        settings=story)] + _micro_levels()[1:]
+        win = self.make_window(levels)
+        win._start_level(1)
+        _pump(80)
+        g = win.game
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "start")
+        self.assertEqual(g.overlay.title.text(), "Перед стартом")
+        start_body = g.overlay.body.text()
+        self.assertIn("data:image/png;base64,", start_body)
+        self.assertIn("<br>", start_body)
+        self.assertIn("Добро пожаловать!", start_body)
+        self.assertIn("Вперёд!", start_body)
+        # No moves are accepted while the start message is open.
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.moves_used, 0)
+        btns = _buttons(g.overlay)
+        self.assertIn("OK", btns)
+        btns["OK"].click()
+        _pump(40)
+        self.assertFalse(g.overlay.isVisible())
+
+        _key(g, Qt.Key.Key_Right)  # mask
+        _key(g, Qt.Key.Key_Right)  # exit -> win
+        _pump(950)
+        self.assertEqual(g.state.status, "won")
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "final")
+        self.assertEqual(g.overlay.title.text(), "Финал уровня")
+        final_body = g.overlay.body.text()
+        self.assertIn("data:image/png;base64,", final_body)
+        self.assertIn("Победа!", final_body)
+        self.assertIn("До встречи.", final_body)
+        final_btns = _buttons(g.overlay)
+        self.assertIn("OK", final_btns)
+        final_btns["OK"].click()
+        _pump(40)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "win")
+        self.assertIn("Ходов сделано: 2", g.overlay.body.text())
+
     def test_disable_animations_win_overlay_follows_policy(self):
         win, g = self._game()
         self.save.set_animations(False)
@@ -1340,7 +1389,7 @@ class TestFieldTileVisuals(UITestCase):
                 self.assertGreater(lit, 50, f"{ch} {kwargs}")
 
         # New objects are hidden until all 15 base levels are completed.
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True):
+        with mock.patch.object(config, "SHOW_NEW_OBJECTS", False):
             locked_page = HelpPage(self.audio, save=self.save)
             self.addCleanup(locked_page.deleteLater)
             locked_page.resize(1000, 800)
@@ -1368,7 +1417,7 @@ class TestFieldTileVisuals(UITestCase):
 
         # Development flag shows new objects even without progress.
         fresh = SaveData(self._case_dir / "help_fresh.json")
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
+        with mock.patch.object(config, "SHOW_NEW_OBJECTS", True):
             dev_page = HelpPage(self.audio, save=fresh)
             self.addCleanup(dev_page.deleteLater)
             dev_page.resize(1000, 800)

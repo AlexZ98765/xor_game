@@ -855,14 +855,14 @@ class TestEditorPage(QtCase):
         from xorclone.editor import PALETTE_ORDER
         from xorclone.levelkit import DENSE_FOG_CHAR, NEW_OBJECT_CHARS
 
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True):
+        with mock.patch.object(config, "SHOW_NEW_OBJECTS", False):
             editor = self.make_editor(unlocked=False)
             self._check_hidden_editor_objects(editor, PALETTE_ORDER,
                                               NEW_OBJECT_CHARS,
                                               DENSE_FOG_CHAR)
 
         # Development flag shows new objects immediately even without progress.
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", False):
+        with mock.patch.object(config, "SHOW_NEW_OBJECTS", True):
             editor_dev = self.make_editor(unlocked=False)
         self.assertEqual(editor_dev.palette.order(), tuple(PALETTE_ORDER))
 
@@ -945,9 +945,75 @@ class TestEditorPage(QtCase):
         self.assertGreater(hint_top, undo_bottom)
         self.assertGreater(sub_top, hint_top)
 
+    def test_level_message_dialogs_undo_and_pack_roundtrip(self):
+        editor = self.make_editor()
+        self.assertEqual(editor.btn_start_msg.text(), "Стартовое сообщение…")
+        self.assertEqual(editor.btn_final_msg.text(), "Финальное сообщение…")
+
+        editor.btn_start_msg.click()
+        _pump(30)
+        dlg = editor._level_msg_dialog
+        self.assertIsNotNone(dlg)
+        self.assertTrue(dlg.isVisible())
+        self.assertEqual(dlg.kind, "start")
+        self.assertEqual(dlg.edit_message.toPlainText(), "")
+        # The macro helper inserts the editor's object name.
+        dlg.combo_macro.setCurrentIndex(dlg.combo_macro.findData("s"))
+        dlg.btn_insert_macro.click()
+        self.assertEqual(dlg.edit_message.toPlainText(), "[Рыба]")
+        dlg.edit_message.setPlainText("Привет, [Рыба]!\nВперёд.")
+        dlg.accept()
+        _pump(30)
+        settings = editor.current_level().settings
+        self.assertEqual(settings.start_message, "Привет, [Рыба]!\nВперёд.")
+        self.assertEqual(editor.btn_start_msg.text(), "Стартовое сообщение  ✓")
+        self.assertEqual(len(editor._undo_stack), 1)
+        self.assertTrue(editor.validation_of(0).ok)
+
+        dlg2 = editor.open_level_message_dialog("final")
+        self.assertIsNotNone(dlg2)
+        self.assertEqual(dlg2.kind, "final")
+        self.assertEqual(dlg2.edit_message.toPlainText(), "")
+        dlg2.edit_message.setPlainText("Победа!\n[Кристалл]")
+        dlg2.accept()
+        _pump(30)
+        settings = editor.current_level().settings
+        self.assertEqual(settings.final_message, "Победа!\n[Кристалл]")
+        self.assertEqual(editor.btn_final_msg.text(), "Финальное сообщение  ✓")
+
+        # Both messages survive saving/loading a map pack.
+        path = self._case_dir / "story.json"
+        editor.save_pack(path)
+        loaded = load_map_file(path)
+        self.assertEqual(loaded[0].settings.start_message,
+                         "Привет, [Рыба]!\nВперёд.")
+        self.assertEqual(loaded[0].settings.final_message,
+                         "Победа!\n[Кристалл]")
+
+        # Undo restores settings and the button indicators.
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.final_message, "")
+        self.assertEqual(editor.btn_final_msg.text(), "Финальное сообщение…")
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.start_message, "")
+        self.assertEqual(editor.btn_start_msg.text(), "Стартовое сообщение…")
+
+        # Cell-level transformations never drop the level-wide messages.
+        story = LevelSettings(start_message="S", final_message="F")
+        self.assertEqual(
+            editor._settings_without_rect(story, (1, 1, 2, 2)).start_message,
+            "S")
+        self.assertEqual(
+            editor._settings_after_paste(story, [], {}).final_message, "F")
+        self.assertEqual(
+            editor._swap_cell_settings(story, (2, 2), (3, 3)).start_message,
+            "S")
+
     def test_hide_fog_checkbox_forced_by_loaded_fog_map(self):
         from xorclone import config
-        with mock.patch.object(config, "HIDE_NEW_OBJECTS", True):
+        with mock.patch.object(config, "SHOW_NEW_OBJECTS", False):
             editor = self.make_editor(unlocked=False)
             rows = template_level("Fog map").rows
             editor.set_pack([

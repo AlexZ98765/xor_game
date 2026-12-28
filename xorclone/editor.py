@@ -365,6 +365,103 @@ class ObjectSettingsDialog(QDialog):
         return tid, only
 
 
+class LevelMessageDialog(QDialog):
+    """Non-blocking modal dialog for the per-level start/final message."""
+
+    def __init__(self, kind: str, text: str, parent=None):
+        super().__init__(parent)
+        self.kind = "start" if kind == "start" else "final"
+        is_start = self.kind == "start"
+        title_text = "Стартовое сообщение" if is_start else "Финальное сообщение"
+        self.setWindowTitle(title_text)
+        self.setModal(True)
+        self.resize(540, 440)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {theme.BG}; color: {theme.TEXT}; }}"
+            f"QLabel {{ color: {theme.TEXT}; font-size: 12px; }}"
+            + INPUT_STYLE
+            + f"QPlainTextEdit {{ color: {theme.TEXT}; background: rgba(7, 12, 25, 0.9); "
+              f"border: 1px solid {theme.BORDER}; border-radius: 9px; padding: 7px; "
+              "font-size: 13px; font-weight: 600; selection-background-color: #1f6f85; }"
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(10)
+        title = QLabel(title_text)
+        title.setStyleSheet(f"color: {theme.TEXT}; font-size: 16px; font-weight: 800;")
+        lay.addWidget(title)
+        if is_start:
+            when = "Показывается перед стартом уровня; кнопка OK начинает игру."
+        else:
+            when = "Показывается после завершения уровня; кнопка OK продолжает."
+        cap = QLabel(
+            when + " Пусто — без сообщения.\n"
+            "Можно вставлять макросы-картинки вида [Рыба] — имя объекта как в "
+            "палитре редактора (например, [Курица], [Бомба], [Кукла], "
+            "[Кристалл]). Каждый макрос выводится картинкой с новой строки, "
+            "а текст после него продолжается с новой строки."
+        )
+        cap.setWordWrap(True)
+        cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
+        lay.addWidget(cap)
+        self.edit_message = QPlainTextEdit()
+        self.edit_message.setPlaceholderText(
+            "Пусто — без сообщения. Например: Привет! [Рыба] Не дай ей упасть..."
+        )
+        self.edit_message.setPlainText(text or "")
+        lay.addWidget(self.edit_message, 1)
+
+        macro_row = QHBoxLayout()
+        macro_row.setSpacing(6)
+        macro_lbl = QLabel("Макрос:")
+        macro_lbl.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 700;")
+        self.combo_macro = QComboBox()
+        self.combo_macro.setStyleSheet(COMBO_STYLE)
+        for ch in TILE_ORDER:
+            self.combo_macro.addItem(TILE_NAMES.get(ch, ch), ch)
+        self.btn_insert_macro = QPushButton("Вставить")
+        self.btn_insert_macro.setProperty("kind", "ghost")
+        self.btn_insert_macro.setFixedHeight(32)
+        self.btn_insert_macro.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_insert_macro.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_insert_macro.clicked.connect(self._insert_macro)
+        macro_row.addWidget(macro_lbl)
+        macro_row.addWidget(self.combo_macro, 1)
+        macro_row.addWidget(self.btn_insert_macro)
+        lay.addLayout(macro_row)
+
+        box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        ok = box.button(QDialogButtonBox.StandardButton.Ok)
+        cancel = box.button(QDialogButtonBox.StandardButton.Cancel)
+        if ok is not None:
+            ok.setText("Сохранить")
+            ok.setProperty("kind", "primary")
+            ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        if cancel is not None:
+            cancel.setText("Отмена")
+            cancel.setProperty("kind", "ghost")
+            cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _insert_macro(self) -> None:
+        ch = self.combo_macro.currentData()
+        name = TILE_NAMES.get(str(ch), "")
+        if not name:
+            return
+        cursor = self.edit_message.textCursor()
+        cursor.insertText(f"[{name}]")
+        self.edit_message.setTextCursor(cursor)
+        self.edit_message.setFocus()
+
+    def text(self) -> str:
+        return self.edit_message.toPlainText().strip()
+
+
 class EditorHelpDialog(QDialog):
     """Separate scrollable help window opened by the [?] button in editor."""
 
@@ -424,6 +521,10 @@ class EditorHelpDialog(QDialog):
             "вместе со всеми настройками и туманом; <b>Delete</b> — очистить "
             "выделение; <b>Esc</b> — снять выделение.</li>"
             f"<li><b>Двойной клик</b> по объекту — настроить его сообщение{extra_settings}.</li>"
+            "<li>Кнопки <b>«Стартовое сообщение…»</b> и <b>«Финальное сообщение…»</b> "
+            "задают текст перед стартом и после завершения уровня. В нём можно "
+            "использовать макросы-картинки вида <b>[Рыба]</b> — имя объекта как в "
+            "палитре; каждый макрос выводится на отдельной строке.</li>"
             "<li><b>Ctrl+Z / Ctrl+Y</b> — отменить / повторить изменение.</li>"
             "</ul>",
             "<h3 style='color:#eaf0ff'>Проверка карты и опора</h3><ul>"
@@ -1469,6 +1570,7 @@ class EditorPage(QWidget):
         self._title_edit_open = False
         self._max_history = 120
         self._settings_dialog: ObjectSettingsDialog | None = None
+        self._level_msg_dialog: LevelMessageDialog | None = None
         self._help_dialog: EditorHelpDialog | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
@@ -1727,6 +1829,25 @@ class EditorPage(QWidget):
         insp.addWidget(self.btn_play_set)
 
         insp.addSpacing(4)
+        insp.addWidget(_caps("СООБЩЕНИЯ УРОВНЯ"))
+        self.btn_start_msg = QPushButton("Стартовое сообщение…")
+        self.btn_final_msg = QPushButton("Финальное сообщение…")
+        for btn in (self.btn_start_msg, self.btn_final_msg):
+            btn.setProperty("kind", "ghost")
+            btn.setFixedHeight(32)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            insp.addWidget(btn)
+        self.btn_start_msg.setToolTip(
+            "Текст перед стартом уровня (можно с макросами вида [Рыба])"
+        )
+        self.btn_final_msg.setToolTip(
+            "Текст после завершения уровня (можно с макросами вида [Рыба])"
+        )
+        self.btn_start_msg.clicked.connect(self._on_edit_start_message)
+        self.btn_final_msg.clicked.connect(self._on_edit_final_message)
+
+        insp.addSpacing(4)
         insp.addWidget(_caps("НАБОР КАРТ"))
         self.list_maps = MapListWidget()
         self.list_maps.setStyleSheet(LIST_STYLE)
@@ -1932,6 +2053,7 @@ class EditorPage(QWidget):
         self.list_maps.setCurrentRow(index)
         self._syncing = False
         self._refresh_validation()
+        self._refresh_level_message_buttons()
 
     def _refresh_list(self) -> None:
         self._syncing = True
@@ -2034,6 +2156,8 @@ class EditorPage(QWidget):
             teleports=tuple((x, y, tid, only)
                             for (x, y), (tid, only) in sorted(teleports.items())),
             dense_fog=tuple(sorted(fog)),
+            start_message=settings.start_message,
+            final_message=settings.final_message,
         )
 
     def _on_cells_swapped(self, sx: int, sy: int, tx: int, ty: int) -> None:
@@ -2128,6 +2252,82 @@ class EditorPage(QWidget):
         if self._settings_dialog is dlg:
             self._settings_dialog = None
             self.setFocus()
+
+    def _on_edit_start_message(self) -> None:
+        self.open_level_message_dialog("start")
+
+    def _on_edit_final_message(self) -> None:
+        self.open_level_message_dialog("final")
+
+    def open_level_message_dialog(self, kind: str) -> LevelMessageDialog | None:
+        """Open the dialog for the map's start or final message."""
+        self._sync_current()
+        if not self.levels or kind not in ("start", "final"):
+            return None
+        if self._level_msg_dialog is not None:
+            try:
+                self._level_msg_dialog.close()
+                self._level_msg_dialog.deleteLater()
+            except RuntimeError:
+                pass
+            self._level_msg_dialog = None
+        lv = self.levels[self.current]
+        text = (lv.settings.start_message if kind == "start"
+                else lv.settings.final_message)
+        dlg = LevelMessageDialog(kind, text, self)
+        dlg.accepted.connect(lambda d=dlg: self._apply_level_msg_dialog(d))
+        dlg.finished.connect(
+            lambda _result, d=dlg: self._clear_level_msg_dialog(d)
+        )
+        self._level_msg_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
+
+    def _clear_level_msg_dialog(self, dlg) -> None:
+        if self._level_msg_dialog is dlg:
+            self._level_msg_dialog = None
+            self.setFocus()
+
+    def _apply_level_msg_dialog(self, dlg: LevelMessageDialog) -> None:
+        self.edit_level_message(dlg.kind, dlg.text())
+
+    def edit_level_message(self, kind: str, text: str | None) -> bool:
+        """Set/clear the per-level start/final message as one undo step."""
+        if not self.levels or kind not in ("start", "final"):
+            return False
+        snap = self._take_snapshot()
+        self._title_edit_open = False
+        lv = self.levels[self.current]
+        if kind == "start":
+            settings = lv.settings.with_start_message(text)
+        else:
+            settings = lv.settings.with_final_message(text)
+        if settings == lv.settings:
+            return False
+        self.levels[self.current] = Level(lv.number, lv.title, lv.rows,
+                                          settings)
+        self._mark_dirty()
+        self._refresh_validation()
+        self._refresh_level_message_buttons()
+        self._commit_page_edit(snap)
+        return True
+
+    def _refresh_level_message_buttons(self) -> None:
+        if not hasattr(self, "btn_start_msg"):
+            return
+        settings = (self.levels[self.current].settings
+                    if self.levels and 0 <= self.current < len(self.levels)
+                    else LevelSettings())
+        self.btn_start_msg.setText(
+            "Стартовое сообщение  ✓" if settings.start_message
+            else "Стартовое сообщение…"
+        )
+        self.btn_final_msg.setText(
+            "Финальное сообщение  ✓" if settings.final_message
+            else "Финальное сообщение…"
+        )
 
     def _apply_object_dialog(self, dlg: ObjectSettingsDialog) -> None:
         message, count = dlg.values()
@@ -2281,6 +2481,8 @@ class EditorPage(QWidget):
                             if outside(x, y)),
             dense_fog=tuple((x, y) for x, y in settings.dense_fog
                             if outside(x, y)),
+            start_message=settings.start_message,
+            final_message=settings.final_message,
         )
 
     @staticmethod
@@ -2316,6 +2518,8 @@ class EditorPage(QWidget):
             teleports=tuple((x, y, tid, only)
                             for (x, y), (tid, only) in sorted(teleports.items())),
             dense_fog=tuple(sorted(dense_fog)),
+            start_message=settings.start_message,
+            final_message=settings.final_message,
         )
 
     def copy_selection(self) -> bool:
