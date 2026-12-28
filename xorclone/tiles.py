@@ -1503,108 +1503,69 @@ def _draw_glass(p: QPainter, t: float) -> None:
 
 
 def _draw_crystal(p: QPainter, t: float) -> None:
-    """Кристалл ``K``: гранёный ледяной кристалл-опора."""
+    """Кристалл ``K``: симметричный гранёный кристалл-ромб."""
     tt = t or 0.0
     pulse = 0.5 + 0.5 * math.sin(tt * 3.2)
-    _glow(p, 12.0, 12.0, 11.5, "#7fe8ff", 0.18 + 0.06 * pulse)
+    _glow(p, 12.0, 12.0, 11.5, "#7fe8ff", 0.18 + 0.08 * pulse)
+    _glow(p, 12.0, 12.0, 7.0, "#8d8cff", 0.16 + 0.06 * pulse)
 
-    # Боковые осколки-кристаллы на заднем плане.
-    left_shard = QPainterPath()
-    left_shard.moveTo(5.1, 9.2)
-    left_shard.lineTo(8.1, 12.0)
-    left_shard.lineTo(7.5, 19.5)
-    left_shard.lineTo(4.9, 17.7)
-    left_shard.closeSubpath()
-    lg = QLinearGradient(5.1, 9.2, 7.5, 19.5)
-    lg.setColorAt(0.0, QColor("#d9fbff"))
-    lg.setColorAt(0.55, QColor("#6fc8ff"))
-    lg.setColorAt(1.0, QColor("#6a7cff"))
-    p.setBrush(QBrush(lg))
-    p.setPen(_pen("#dffbff", 0.7, 0.82))
-    p.drawPath(left_shard)
+    top = (12.0, 2.2)
+    right = (20.4, 12.0)
+    bottom = (12.0, 21.8)
+    left = (3.6, 12.0)
+    center = (12.0, 12.0)
+    faces = (
+        (top, right, "#f2ffff", "#6fd4ff", 12.0, 2.2, 20.4, 12.0),
+        (right, bottom, "#78d4ff", "#5e6cff", 20.4, 12.0, 12.0, 21.8),
+        (bottom, left, "#6b6dff", "#a58cff", 12.0, 21.8, 3.6, 12.0),
+        (left, top, "#c7f1ff", "#f2ffff", 3.6, 12.0, 12.0, 2.2),
+    )
+    for a, b, col_a, col_b, gx1, gy1, gx2, gy2 in faces:
+        path = QPainterPath()
+        path.moveTo(QPointF(*center))
+        path.lineTo(QPointF(*a))
+        path.lineTo(QPointF(*b))
+        path.closeSubpath()
+        g = QLinearGradient(QPointF(gx1, gy1), QPointF(gx2, gy2))
+        g.setColorAt(0.0, QColor(col_a))
+        g.setColorAt(1.0, QColor(col_b))
+        p.setBrush(QBrush(g))
+        p.setPen(_pen("#f0feff", 0.85, 0.95))
+        p.drawPath(path)
 
-    right_shard = QPainterPath()
-    right_shard.moveTo(18.9, 9.6)
-    right_shard.lineTo(19.3, 17.9)
-    right_shard.lineTo(16.7, 19.4)
-    right_shard.lineTo(15.9, 12.2)
-    right_shard.closeSubpath()
-    rg = QLinearGradient(18.9, 9.6, 16.7, 19.4)
-    rg.setColorAt(0.0, QColor("#9fefff"))
-    rg.setColorAt(0.55, QColor("#5d8dff"))
-    rg.setColorAt(1.0, QColor("#8f6bff"))
-    p.setBrush(QBrush(rg))
-    p.setPen(_pen("#dffbff", 0.7, 0.82))
-    p.drawPath(right_shard)
-
-    # Основной вытянутый кристалл: две большие грани вдоль центрального ребра.
-    top = QPointF(12.0, 2.0)
-    ul = QPointF(7.4, 6.6)
-    ll = QPointF(7.8, 16.4)
-    bottom = QPointF(12.0, 21.8)
-    lr = QPointF(16.2, 16.4)
-    ur = QPointF(16.6, 6.6)
-
-    left_face = QPainterPath()
-    left_face.moveTo(top)
-    left_face.lineTo(ul)
-    left_face.lineTo(ll)
-    left_face.lineTo(bottom)
-    left_face.closeSubpath()
-    lf = QLinearGradient(7.4, 4.0, 12.0, 20.0)
-    lf.setColorAt(0.0, QColor("#f2ffff"))
-    lf.setColorAt(0.32, QColor("#9febff"))
-    lf.setColorAt(0.72, QColor("#56c4ff"))
-    lf.setColorAt(1.0, QColor("#4a86f0"))
-    p.setBrush(QBrush(lf))
-    p.setPen(_pen("#e8feff", 0.8, 0.92))
-    p.drawPath(left_face)
-
-    right_face = QPainterPath()
-    right_face.moveTo(top)
-    right_face.lineTo(bottom)
-    right_face.lineTo(lr)
-    right_face.lineTo(ur)
-    right_face.closeSubpath()
-    rf = QLinearGradient(12.0, 3.0, 16.6, 20.0)
-    rf.setColorAt(0.0, QColor("#b6f4ff"))
-    rf.setColorAt(0.42, QColor("#5fb4ff"))
-    rf.setColorAt(0.76, QColor("#6c7cff"))
-    rf.setColorAt(1.0, QColor("#9a6dff"))
-    p.setBrush(QBrush(rf))
-    p.setPen(_pen("#e8feff", 0.8, 0.92))
-    p.drawPath(right_face)
-
-    # Внутренние грани-пояса и блик на левой грани.
+    # Внутренняя огранка и яркое ядро.
+    inner = ((12.0, 7.0), (16.4, 12.0), (12.0, 17.0), (7.6, 12.0))
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#ffffff", 0.6, 0.42))
-    for a, b in ((ul, QPointF(12.0, 7.4)), (ll, QPointF(12.0, 16.0)),
-                 (QPointF(12.0, 7.4), QPointF(12.0, 16.0))):
-        p.drawLine(a, b)
-    p.setPen(_pen("#ffffff", 0.9, 0.55))
-    p.drawLine(QPointF(9.2, 7.0), QPointF(9.0, 12.2))
-    p.drawLine(QPointF(10.3, 5.2), QPointF(10.0, 8.0))
+    p.setPen(_pen("#ffffff", 0.55, 0.42))
+    p.drawPolygon(QPolygonF([QPointF(*pt) for pt in inner]))
+    for ix, iy in inner:
+        p.drawLine(QPointF(ix, iy), QPointF(12.0, 12.0))
 
-    # Центральное ребро и яркий контур.
-    p.setPen(_pen("#ffffff", 1.05, 0.92))
-    p.drawLine(top, bottom)
-    outer = QPolygonF([top, ur, lr, bottom, ll, ul])
-    p.setPen(_pen("#f0feff", 0.95, 0.95))
-    p.setBrush(NO_BRUSH)
-    p.drawPolygon(outer)
-
-    # Мерцающие блики.
-    sx, sy = 15.7, 5.6
-    a = 0.55 + 0.4 * pulse
-    p.setPen(_pen("#ffffff", 0.95, a))
-    p.drawLine(QPointF(sx - 1.1, sy), QPointF(sx + 1.1, sy))
-    p.drawLine(QPointF(sx, sy - 1.1), QPointF(sx, sy + 1.1))
+    core = QRadialGradient(QPointF(12.0, 12.0),
+                           4.6 + 0.25 * math.sin(tt * 4.0))
+    core.setColorAt(0.0, _c("#ffffff", 0.95))
+    core.setColorAt(0.4, _c("#c9f6ff", 0.45))
+    core.setColorAt(1.0, _c("#ffffff", 0.0))
     p.setPen(NO_PEN)
-    p.setBrush(_c("#fffbe8", 0.65 + 0.3 * pulse))
-    p.drawEllipse(QPointF(sx, sy), 0.55, 0.55)
-    p.setBrush(_c("#dffbff", 0.55 + 0.25 * (1.0 - pulse)))
-    p.drawEllipse(QPointF(5.6, 6.6), 0.5, 0.5)
-    p.drawEllipse(QPointF(17.8, 18.2), 0.45, 0.45)
+    p.setBrush(QBrush(core))
+    p.drawEllipse(QPointF(12.0, 12.0), 4.6, 4.6)
+
+    p.setPen(_pen("#f4feff", 1.0, 0.95))
+    p.setBrush(NO_BRUSH)
+    p.drawPolygon(QPolygonF([QPointF(*pt)
+                             for pt in (top, right, bottom, left)]))
+
+    # Мерцающие блики на гранях.
+    for sx, sy, base in ((16.8, 6.0, 1.0), (6.2, 17.4, 0.75)):
+        a = 0.5 + 0.4 * (0.5 + 0.5 * math.sin(tt * 4.0 + sx))
+        r = base * (0.85 + 0.25 * pulse)
+        p.setPen(_pen("#ffffff", 0.9, a))
+        p.drawLine(QPointF(sx - r, sy), QPointF(sx + r, sy))
+        p.drawLine(QPointF(sx, sy - r), QPointF(sx, sy + r))
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#fffbe8", a))
+        p.drawEllipse(QPointF(sx, sy), max(0.35, r * 0.45),
+                      max(0.35, r * 0.45))
 
 
 def _draw_ram(p: QPainter, t: float) -> None:

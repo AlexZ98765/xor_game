@@ -1433,6 +1433,16 @@ class EditorBoard(QWidget):
 # Editor page
 # ---------------------------------------------------------------------------
 DEFAULT_EDITOR_HINT = "32×32 · рамка заблокирована"
+EDITOR_MOUSE_HINT = (
+    "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
+    "перенести его (на занятую клетку — поменять местами). "
+    "Двойной клик по объекту — настроить сообщение или счётчик Сюрприза."
+)
+EDITOR_MOUSE_HINT_LOCKED = (
+    "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
+    "перенести его (на занятую клетку — поменять местами). "
+    "Двойной клик по объекту — настроить его сообщение."
+)
 
 
 class EditorPage(QWidget):
@@ -1489,11 +1499,7 @@ class EditorPage(QWidget):
         title.setStyleSheet(
             f"color: {theme.TEXT}; font-size: 21px; font-weight: 800; letter-spacing: 0.2px;"
         )
-        self.lbl_sub = QLabel(DEFAULT_EDITOR_HINT)
-        self.lbl_sub.setWordWrap(True)
-        self.lbl_sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 12px; font-weight: 500;")
         tcol.addWidget(title)
-        tcol.addWidget(self.lbl_sub)
         header.addLayout(tcol)
         header.addStretch(1)
 
@@ -1643,6 +1649,14 @@ class EditorPage(QWidget):
         self.btn_undo.clicked.connect(self._on_undo_clicked)
         self.btn_redo.clicked.connect(self._on_redo_clicked)
         left.addLayout(undo_row)
+        left.addSpacing(2)
+        self.lbl_mouse_hint = _label(EDITOR_MOUSE_HINT, theme.MUTED, 10, 500)
+        self.lbl_mouse_hint.setWordWrap(True)
+        left.addWidget(self.lbl_mouse_hint)
+        self.lbl_sub = QLabel(DEFAULT_EDITOR_HINT)
+        self.lbl_sub.setWordWrap(True)
+        self.lbl_sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 500;")
+        left.addWidget(self.lbl_sub)
         left.addStretch(1)
         left_holder = QWidget()
         left_holder.setFixedWidth(232)
@@ -1661,11 +1675,6 @@ class EditorPage(QWidget):
         self.board.cell_double_clicked.connect(self._on_board_double_click)
         self.board.dense_fog_changed.connect(self._on_dense_fog_changed)
         self.board.cells_swapped.connect(self._on_cells_swapped)
-        self.board.setToolTip(
-            "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
-            "перенести его (на занятую клетку — поменять местами). "
-            "Двойной клик по объекту — настроить сообщение или счётчик Сюрприза."
-        )
         self.btn_copy.clicked.connect(self._on_copy_clicked)
         self.btn_cut.clicked.connect(self._on_cut_clicked)
         self.btn_paste.clicked.connect(self._on_paste_clicked)
@@ -2538,17 +2547,9 @@ class EditorPage(QWidget):
         self.lbl_tile.setText(f"Кисть: {PALETTE_NAMES.get(tile, tile)}")
         self._update_fog_checkbox_visibility()
         self._refresh_builtin_combo()
-        if visible:
-            self.board.setToolTip(
-                "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
-                "перенести его (на занятую клетку — поменять местами). "
-                "Двойной клик по объекту — настроить сообщение или счётчик Сюрприза."
-            )
-        else:
-            self.board.setToolTip(
-                "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
-                "перенести его (на занятую клетку — поменять местами). "
-                "Двойной клик по объекту — настроить его сообщение."
+        if hasattr(self, "lbl_mouse_hint"):
+            self.lbl_mouse_hint.setText(
+                EDITOR_MOUSE_HINT if visible else EDITOR_MOUSE_HINT_LOCKED
             )
 
     def _update_fog_checkbox_visibility(self) -> None:

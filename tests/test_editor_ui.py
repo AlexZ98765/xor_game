@@ -882,7 +882,9 @@ class TestEditorPage(QtCase):
         editor._on_tile_changed(DENSE_FOG_CHAR)
         self.assertEqual(editor.board._tile, "m")
         self.assertFalse(editor.chk_hide_fog.isVisible())
-        self.assertNotIn("Сюрприз", editor.board.toolTip())
+        self.assertEqual(editor.board.toolTip(), "")
+        self.assertIn("ЛКМ", editor.lbl_mouse_hint.text())
+        self.assertNotIn("Сюрприз", editor.lbl_mouse_hint.text())
         self.assertFalse(hasattr(editor, "lbl_tip"))
         # All editor info lives in the separate [?] help dialog.
         editor.btn_help.click()
@@ -908,6 +910,7 @@ class TestEditorPage(QtCase):
         editor.refresh_visibility()
         self.assertEqual(editor.palette.order(), tuple(PALETTE_ORDER))
         self.assertTrue(editor.chk_hide_fog.isVisible())
+        self.assertIn("Сюрприз", editor.lbl_mouse_hint.text())
         for ch in hidden:
             self.assertIn(ch, editor.palette.order())
         editor.btn_help.click()
@@ -924,6 +927,23 @@ class TestEditorPage(QtCase):
                     editor.btn_export, editor.btn_help):
             self.assertEqual(btn.minimumHeight(), 36)
             self.assertEqual(btn.maximumHeight(), 36)
+
+    def test_hints_are_under_history_buttons_without_board_tooltip(self):
+        editor = self.make_editor()
+        self.assertEqual(editor.board.toolTip(), "")
+        hint = editor.lbl_mouse_hint.text()
+        self.assertIn("ЛКМ", hint)
+        self.assertIn("ПКМ", hint)
+        self.assertIn("Сюрприз", hint)
+        self.assertEqual(editor.lbl_sub.text(), "32×32 · рамка заблокирована")
+        self.assertTrue(editor.lbl_mouse_hint.isVisible())
+        self.assertTrue(editor.lbl_sub.isVisible())
+        undo_bottom = editor.btn_undo.mapTo(
+            editor, QPoint(0, editor.btn_undo.height())).y()
+        hint_top = editor.lbl_mouse_hint.mapTo(editor, QPoint(0, 0)).y()
+        sub_top = editor.lbl_sub.mapTo(editor, QPoint(0, 0)).y()
+        self.assertGreater(hint_top, undo_bottom)
+        self.assertGreater(sub_top, hint_top)
 
     def test_hide_fog_checkbox_forced_by_loaded_fog_map(self):
         from xorclone import config
