@@ -840,17 +840,6 @@ def _draw_map_piece(p: QPainter, t: float) -> None:
     p.setBrush(_c("#ffffff", 0.96))
     p.drawEllipse(QPointF(star_cx, star_cy), 0.42, 0.42)
 
-    # Pulsing cyan sparkle in the upper right.
-    sx, sy = 16.7, 8.1
-    sr = 0.82 + 0.35 * pulse
-    p.setPen(_pen("#9af7ff", max(0.45, sr * 0.42), 0.95))
-    p.drawLine(QPointF(sx - sr, sy), QPointF(sx + sr, sy))
-    p.drawLine(QPointF(sx, sy - sr), QPointF(sx, sy + sr))
-    p.setPen(NO_PEN)
-    p.setBrush(_c("#ffffff", 0.95))
-    dot = max(0.3, sr * 0.30)
-    p.drawEllipse(QPointF(sx, sy), dot, dot)
-
 # ---------------------------------------------------------------------------
 # Exit, teleport, shields
 # ---------------------------------------------------------------------------
@@ -1782,28 +1771,39 @@ def _draw_crystal(p: QPainter, t: float) -> None:
     p.drawPolygon(QPolygonF([QPointF(*pt)
                              for pt in (top, right, bottom, left)]))
 
-    # Небольшие мерцающие блики на гранях: мягкий ореол не обрезается
-    # рёбрами кристалла, а лучи остаются внутри грани.
-    for sx, sy, base, phase in (
-        (9.2, 15.1, 0.72, 0.0),
-        (15.0, 8.6, 0.75, 2.4),
+    # Три золотистых блика на рёбрах кристалла: центр лежит на ребре,
+    # а лучи расходятся и внутрь, и наружу. Размер и частота мигания разные.
+    for sx, sy, base_r, speed, phase in (
+        (7.8, 7.1, 2.65, 3.4, 0.4),
+        (16.2, 7.1, 1.45, 7.0, 2.1),
+        (16.2, 16.9, 1.95, 5.1, 4.2),
     ):
-        tw = 0.5 + 0.5 * math.sin(tt * 4.2 + phase)
-        a = 0.10 + 0.86 * tw
-        r = base * (0.50 + 0.50 * tw)
-        _glow(p, sx, sy, 2.6 * (0.65 + 0.35 * tw), "#fffbe8",
-              0.24 * a)
-        p.setPen(_pen("#ffffff", 0.78, a))
-        p.drawLine(QPointF(sx - r, sy), QPointF(sx + r, sy))
-        p.drawLine(QPointF(sx, sy - r), QPointF(sx, sy + r))
-        d = r * 0.46
-        p.setPen(_pen("#eaffff", 0.50, a * 0.78))
-        p.drawLine(QPointF(sx - d, sy - d), QPointF(sx + d, sy + d))
-        p.drawLine(QPointF(sx + d, sy - d), QPointF(sx - d, sy + d))
+        tw = 0.5 + 0.5 * math.sin(tt * speed + phase)
+        a = 0.10 + 0.90 * tw
+        r = base_r * (0.84 + 0.16 * tw)
+        _glow(p, sx, sy, r * 1.30, "#ffd166", 0.30 * a)
+        spark = QPainterPath()
+        w = max(0.16, r * 0.082)
+        for dx, dy in ((1.0, 0.0), (-1.0, 0.0),
+                       (0.0, 1.0), (0.0, -1.0)):
+            px, py = -dy, dx
+            spark.moveTo(sx + dx * r, sy + dy * r)
+            spark.lineTo(sx + px * w, sy + py * w)
+            spark.lineTo(sx - px * w, sy - py * w)
+            spark.closeSubpath()
+        spark.setFillRule(Qt.FillRule.WindingFill)
+        grad = QRadialGradient(QPointF(sx, sy), r)
+        grad.setColorAt(0.0, _c("#ffffff", a))
+        grad.setColorAt(0.16, _c("#fffbe6", 0.98 * a))
+        grad.setColorAt(0.42, _c("#ffe7a0", 0.80 * a))
+        grad.setColorAt(0.74, _c("#ffd166", 0.36 * a))
+        grad.setColorAt(1.0, _c("#ffb347", 0.0))
         p.setPen(NO_PEN)
-        p.setBrush(_c("#ffffff", a))
-        p.drawEllipse(QPointF(sx, sy), max(0.26, r * 0.34),
-                      max(0.26, r * 0.34))
+        p.setBrush(QBrush(grad))
+        p.drawPath(spark)
+        p.setBrush(_c("#ffffff", 0.95 * a))
+        core = max(0.28, r * 0.15)
+        p.drawEllipse(QPointF(sx, sy), core, core)
 
 
 def _draw_ram(p: QPainter, t: float) -> None:
