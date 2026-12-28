@@ -666,6 +666,14 @@ class GamePage(QWidget):
         self.btn_sound.clicked.connect(self._toggle_sound)
         header.addWidget(self.btn_sound)
 
+        self.btn_anim = QPushButton("")
+        self.btn_anim.setProperty("kind", "ghost")
+        self.btn_anim.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_anim.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_anim.setToolTip("Переключить анимацию (вкл / выкл)")
+        self.btn_anim.clicked.connect(self._toggle_animations)
+        header.addWidget(self.btn_anim)
+
         self.btn_settings = QPushButton("⚙")
         self.btn_settings.setProperty("kind", "ghost")
         self.btn_settings.setFixedWidth(50)
@@ -684,7 +692,7 @@ class GamePage(QWidget):
         self.btn_help.clicked.connect(self._show_pause)
         header.addWidget(self.btn_help)
         for btn in (self.btn_back, self.btn_editor, self.btn_sound,
-                    self.btn_settings, self.btn_help):
+                    self.btn_anim, self.btn_settings, self.btn_help):
             btn.setFixedHeight(36)
         root.addLayout(header)
 
@@ -768,6 +776,7 @@ class GamePage(QWidget):
         self.overlay = Overlay(self)
         self.overlay.setGeometry(self.rect())
         self._sync_sound_button()
+        self._sync_animation_button()
         self._sync_wall_button()
         self._sync_zoom_button()
 
@@ -895,6 +904,7 @@ class GamePage(QWidget):
         self._sync_header()
         self._sync_editor_button()
         self._sync_sound_button()
+        self._sync_animation_button()
         self._sync_wall_button()
         self._sync_zoom_button()
         self._apply_animation_settings()
@@ -999,6 +1009,10 @@ class GamePage(QWidget):
     def _sync_sound_button(self) -> None:
         on = bool(self.save.settings.get("sound", True))
         self.btn_sound.setText("♪  Звук: вкл" if on else "♪  Звук: выкл")
+
+    def _sync_animation_button(self) -> None:
+        on = self.save.animations_enabled()
+        self.btn_anim.setText("Анимация: вкл" if on else "Анимация: выкл")
 
     def _sync_zoom_button(self) -> None:
         cells = int(self.board.zoom_cells()) if self.board is not None else 0
@@ -1560,6 +1574,15 @@ class GamePage(QWidget):
         self._apply_animation_settings()
         self.audio.set_enabled(bool(self.save.settings.get("sound", True)))
         self._sync_sound_button()
+        self._sync_animation_button()
+        self.setFocus()
+
+    def _toggle_animations(self) -> None:
+        enabled = not self.save.animations_enabled()
+        self.save.set_animations(enabled)
+        self._apply_animation_settings()
+        self._sync_animation_button()
+        self.audio.play("click")
         self.setFocus()
 
     def _toggle_sound(self) -> None:

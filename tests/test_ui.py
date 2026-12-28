@@ -326,6 +326,22 @@ class TestGameplayScreen(UITestCase):
         self.assertTrue(self.save.settings["sound"])
         self.assertIn("вкл", g.btn_sound.text())
 
+    def test_animation_toggle_persists_and_updates_board(self):
+        win, g = self._game()
+        self.assertIn("вкл", g.btn_anim.text())
+        g.btn_anim.click()
+        _pump(30)
+        self.assertIn("выкл", g.btn_anim.text())
+        self.assertFalse(self.save.settings["animations"])
+        self.assertFalse(g.board.animations_enabled())
+        self.assertFalse(SaveData(self.save.path).animations_enabled())
+        g.btn_anim.click()
+        _pump(30)
+        self.assertIn("вкл", g.btn_anim.text())
+        self.assertTrue(self.save.settings["animations"])
+        self.assertTrue(g.board.animations_enabled())
+        self.assertTrue(SaveData(self.save.path).animations_enabled())
+
     def test_disable_animations_keeps_state_and_skips_disabled_ones(self):
         win, g = self._game()
         b = g.board
@@ -380,8 +396,8 @@ class TestGameplayScreen(UITestCase):
 
     def test_header_controls_share_quick_save_height(self):
         win, g = self._game()
-        for widget in (g.btn_back, g.btn_editor, g.btn_sound, g.btn_settings,
-                       g.btn_help, g.lbl_save):
+        for widget in (g.btn_back, g.btn_editor, g.btn_sound, g.btn_anim,
+                       g.btn_settings, g.btn_help, g.lbl_save):
             self.assertEqual(widget.minimumHeight(), 36)
             self.assertEqual(widget.maximumHeight(), 36)
         self.assertFalse(win.menu.grab().isNull())
@@ -1282,6 +1298,14 @@ class TestAnimationSettingsAndMinimap(UITestCase):
             g._show_settings()
         self.assertIn("выкл", g.btn_sound.text())
         self.assertFalse(g.audio.enabled)
+
+        # Animation button also follows settings changed through the dialog.
+        self.assertIn("вкл", g.btn_anim.text())
+        self.save.set_animations(False)
+        with mock.patch.object(settings_mod, "SettingsDialog", FakeDialog):
+            g._show_settings()
+        self.assertIn("выкл", g.btn_anim.text())
+        self.assertFalse(g.board.animations_enabled())
 
         # The in-game button is kept and still toggles sound back on.
         g.btn_sound.click()
