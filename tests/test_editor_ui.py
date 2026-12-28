@@ -1164,11 +1164,17 @@ class TestEditorPage(QtCase):
         self.assertIsNotNone(dlg)
         self.assertEqual(dlg.char, "f")
         self.assertIsNone(dlg.spin_min_masks)
-        dlg.edit_message.setPlainText("Не трогать!")
+        dlg.edit_message.setPlainText("Не трогать, ")
+        cursor = dlg.edit_message.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        dlg.edit_message.setTextCursor(cursor)
+        dlg.combo_macro.setCurrentIndex(dlg.combo_macro.findData("s"))
+        dlg.btn_insert_macro.click()
+        dlg.edit_message.insertPlainText("!")
         dlg.accept()
         _pump(60)
         settings = editor.current_level().settings
-        self.assertEqual(settings.message_at(12, 10), "Не трогать!")
+        self.assertEqual(settings.message_at(12, 10), "Не трогать, [Рыба]!")
         self.assertEqual(settings.min_masks, ((10, 10, 2),))
 
         # A single click that overwrites a configured object still paints it
@@ -1184,7 +1190,7 @@ class TestEditorPage(QtCase):
         self.assertEqual(editor.board.rows()[10][10], ".")
         self.assertEqual(editor.current_level().settings.min_masks, ())
         self.assertEqual(editor.current_level().settings.message_at(12, 10),
-                         "Не трогать!")
+                         "Не трогать, [Рыба]!")
 
     def test_surprise_extra_moves_dialog_validation_and_copy(self):
         editor = self.make_editor()

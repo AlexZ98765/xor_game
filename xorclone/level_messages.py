@@ -1,10 +1,9 @@
-"""Macro parsing and rich-text rendering for level start/final messages.
+"""Macro parsing and rich-text rendering for editable game messages.
 
 A message is plain text; ``[Рыба]``-style macros are resolved by the object
 name shown in the editor palette (case-insensitive, short names without a
-parenthetical suffix also work).  Each macro renders as a tile picture on its
-own line: text before it ends the previous line, the icon is placed on a new
-line, and the following text starts on a new line after it.
+parenthetical suffix also work).  A macro renders as an inline tile picture
+inside the text; line breaks happen only where the author put them.
 """
 
 from __future__ import annotations
@@ -105,24 +104,21 @@ def icon_data_uri(ch: str, px: int = 48) -> str:
 
 
 def render_message_html(text: str | None, *, icon_px: int = 40) -> str:
-    """Render a level message to HTML with inline tile pictures."""
+    """Render a message to HTML with inline tile pictures.
+
+    Macros are inserted directly into the text flow; only explicit ``\\n``
+    characters in the source message become line breaks.
+    """
     tokens = parse_message(text)
     parts: list[str] = []
     for kind, value in tokens:
         if kind == "text":
-            chunk = html.escape(value, quote=False).replace("\n", "<br>")
-            if parts and parts[-1].endswith("<br>") and chunk.startswith("<br>"):
-                chunk = chunk[4:]
-            parts.append(chunk)
+            parts.append(html.escape(value, quote=False).replace("\n", "<br>"))
         else:
-            joined = "".join(parts)
-            if joined and not joined.endswith("<br>"):
-                parts.append("<br>")
             uri = icon_data_uri(value, 48)
             size = int(icon_px)
-            parts.append(f'<img src="{uri}" width="{size}" height="{size}">')
-            parts.append("<br>")
-    out = "".join(parts)
-    while out.endswith("<br>"):
-        out = out[:-4]
-    return out
+            parts.append(
+                f'<img src="{uri}" width="{size}" height="{size}" '
+                'style="vertical-align: middle;">'
+            )
+    return "".join(parts)

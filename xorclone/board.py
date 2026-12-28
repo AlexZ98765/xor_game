@@ -9,11 +9,11 @@ import time
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath,
-    QPen, QPixmap, QRadialGradient,
+    QPen, QPixmap, QRadialGradient, QTextDocument,
 )
 from PySide6.QtWidgets import QWidget
 
-from . import animations, config, theme, tiles
+from . import animations, config, level_messages, theme, tiles
 from .engine import (
     BALLOON, CHICKEN, CRYSTAL, DOLL, EXIT, FENCE, FIREWORK, FISH, GLASS,
     H_BOMB, H_FIELD, ICON_TO_CHAR, MASK, PETARDA, PLAYER0, PLAYER1, RAM,
@@ -983,10 +983,19 @@ class BoardView(QWidget):
     def active_popups(self) -> list[dict]:
         return list(self._popups)
 
+    def _popup_text_document(self, text: str, width: float,
+                             font: QFont) -> QTextDocument:
+        doc = QTextDocument()
+        doc.setDocumentMargin(0.0)
+        doc.setDefaultFont(font)
+        doc.setTextWidth(width)
+        body = level_messages.render_message_html(text, icon_px=20)
+        doc.setHtml(f'<span style="color:{theme.TEXT};">{body}</span>')
+        return doc
+
     def _popup_metrics(self, popup: dict, rect: QRectF) -> dict:
         font_t = theme.ui_font(12, QFont.Weight.Bold)
         font_s = theme.ui_font(10, QFont.Weight.DemiBold)
-        fm_t = QFontMetricsF(font_t)
         fm_s = QFontMetricsF(font_s)
         max_text_w = min(250.0, max(110.0, rect.width() * 0.42))
         flags_wrap = (Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
@@ -1000,8 +1009,14 @@ class BoardView(QWidget):
             return float(br.width()), float(br.height()) + 2.0
 
         text = popup.get("text", "")
+        if text:
+            doc = self._popup_text_document(text, max_text_w, font_t)
+            tw = min(max_text_w, max(1.0, float(doc.idealWidth())))
+            th = float(doc.size().height()) + 2.0
+        else:
+            doc = None
+            tw = th = 0.0
         subtitle = popup.get("subtitle", "")
-        tw, th = measure(text, fm_t)
         sw, sh = measure(subtitle, fm_s) if subtitle else (0.0, 0.0)
         big_number = popup.get("big_number")
         if big_number:
@@ -1022,6 +1037,7 @@ class BoardView(QWidget):
             h += gap + sh
         return {
             "font_t": font_t, "font_s": font_s, "font_b": font_b,
+            "doc": doc, "max_text_w": max_text_w,
             "th": th, "sh": sh, "bh": bh,
             "w": w, "h": h, "flags": flags_wrap,
             "pad_x": pad_x, "pad_y": pad_y, "gap": gap,
@@ -1185,11 +1201,17 @@ class BoardView(QWidget):
             p.setBrush(_c("#0a1326", 0.95 * alpha))
             p.setPen(QPen(_c(accent, 0.85 * alpha), 1.4))
             p.drawPath(path)
-            p.setFont(m["font_t"])
-            p.setPen(_c(theme.TEXT, alpha))
             ty = y + pad_y
-            p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, th),
-                       flags_wrap, text)
+            doc = m.get("doc")
+            if text and doc is not None:
+                p.save()
+                p.setOpacity(p.opacity() * alpha)
+                p.translate(x + pad_x, ty)
+                doc.drawContents(
+                    p, QRectF(0.0, 0.0, float(m["max_text_w"]),
+                              float(doc.size().height()) + 1.0)
+                )
+                p.restore()
             # Subtitle (e.g. "Теперь нужно собрать:") goes above the big
             # number, not below it.
             if subtitle:

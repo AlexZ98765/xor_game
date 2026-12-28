@@ -270,8 +270,8 @@ class ObjectSettingsDialog(QDialog):
         self.setModal(True)
         self.is_teleport = (ch == "T")
         self.is_surprise = (ch == SURPRISE_CHAR)
-        self.resize(460, 410 if self.is_teleport
-                    else (450 if self.is_surprise else 300))
+        self.resize(460, 452 if self.is_teleport
+                    else (492 if self.is_surprise else 342))
         self.setStyleSheet(
             f"QDialog {{ background-color: {theme.BG}; color: {theme.TEXT}; }}"
             f"QLabel {{ color: {theme.TEXT}; font-size: 12px; }}"
@@ -347,11 +347,31 @@ class ObjectSettingsDialog(QDialog):
         lay.addWidget(msg_cap)
         self.edit_message = QPlainTextEdit()
         self.edit_message.setPlaceholderText(
-            "Пусто — без сообщения. Всплывёт над объектом при активации."
+            "Пусто — без сообщения. Можно вставлять макросы вида [Рыба]; "
+            "переносы строк ставьте сами."
         )
         self.edit_message.setFixedHeight(78)
         self.edit_message.setPlainText(settings.message_at(x, y) or "")
         lay.addWidget(self.edit_message)
+
+        macro_row = QHBoxLayout()
+        macro_row.setSpacing(6)
+        macro_lbl = QLabel("Макрос:")
+        macro_lbl.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 700;")
+        self.combo_macro = QComboBox()
+        self.combo_macro.setStyleSheet(COMBO_STYLE)
+        for ch in TILE_ORDER:
+            self.combo_macro.addItem(TILE_NAMES.get(ch, ch), ch)
+        self.btn_insert_macro = QPushButton("Вставить")
+        self.btn_insert_macro.setProperty("kind", "ghost")
+        self.btn_insert_macro.setFixedHeight(32)
+        self.btn_insert_macro.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_insert_macro.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_insert_macro.clicked.connect(self._insert_macro)
+        macro_row.addWidget(macro_lbl)
+        macro_row.addWidget(self.combo_macro, 1)
+        macro_row.addWidget(self.btn_insert_macro)
+        lay.addLayout(macro_row)
         lay.addStretch(1)
 
         box = QDialogButtonBox(
@@ -371,6 +391,16 @@ class ObjectSettingsDialog(QDialog):
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
+
+    def _insert_macro(self) -> None:
+        ch = self.combo_macro.currentData()
+        name = TILE_NAMES.get(str(ch), "")
+        if not name:
+            return
+        cursor = self.edit_message.textCursor()
+        cursor.insertText(f"[{name}]")
+        self.edit_message.setTextCursor(cursor)
+        self.edit_message.setFocus()
 
     def values(self) -> tuple[str, int | None]:
         message = self.edit_message.toPlainText().strip()
@@ -420,8 +450,8 @@ class LevelMessageDialog(QDialog):
             when + " Пусто — без сообщения.\n"
             "Можно вставлять макросы-картинки вида [Рыба] — имя объекта как в "
             "палитре редактора (например, [Курица], [Бомба], [Кукла], "
-            "[Кристалл]). Каждый макрос выводится картинкой с новой строки, "
-            "а текст после него продолжается с новой строки."
+            "[Кристалл]). Макросы встраиваются прямо в текст; перенос строки "
+            "ставьте сами."
         )
         cap.setWordWrap(True)
         cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
@@ -544,9 +574,10 @@ class EditorHelpDialog(QDialog):
             "выделение; <b>Esc</b> — снять выделение.</li>"
             f"<li><b>Двойной клик</b> по объекту — настроить его сообщение{extra_settings}.</li>"
             "<li>Кнопки <b>«Стартовое сообщение…»</b> и <b>«Финальное сообщение…»</b> "
-            "задают текст перед стартом и после завершения уровня. В нём можно "
-            "использовать макросы-картинки вида <b>[Рыба]</b> — имя объекта как в "
-            "палитре; каждый макрос выводится на отдельной строке.</li>"
+            "задают текст перед стартом и после завершения уровня. В любых "
+            "сообщениях, включая сообщения объектов, можно использовать "
+            "макросы-картинки вида <b>[Рыба]</b> — имя объекта как в палитре. "
+            "Макросы встраиваются в строку; перенос строки ставьте сами.</li>"
             "<li><b>Ctrl+Z / Ctrl+Y</b> — отменить / повторить изменение.</li>"
             "</ul>",
             "<h3 style='color:#eaf0ff'>Проверка карты и опора</h3><ul>"

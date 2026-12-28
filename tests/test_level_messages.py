@@ -66,26 +66,30 @@ class TestLevelMessages(unittest.TestCase):
         self.assertEqual(parse_message(""), [])
         self.assertEqual(parse_message(None), [])
 
-    def test_render_places_each_macro_on_its_own_line(self):
+    def test_render_keeps_macros_inline_and_only_breaks_on_newlines(self):
         html = render_message_html("Привет, [Рыба]!\n[Кристалл] Конец",
                                    icon_px=40)
         self.assertEqual(html.count("<img"), 2)
         self.assertIn('width="40" height="40"', html)
         self.assertRegex(
             html,
-            r"^Привет, <br><img [^>]+><br>!<br><img [^>]+><br> Конец$",
+            r"^Привет, <img [^>]+>!<br><img [^>]+> Конец$",
         )
         # Unknown macros and HTML special chars stay literal/safe.
         escaped = render_message_html("<тег> & [Нет] [Рыба]")
         self.assertIn("&lt;тег&gt; &amp; [Нет]", escaped)
         self.assertEqual(escaped.count("<img"), 1)
-        # Icons at the very start/end do not add stray blank lines.
+        self.assertNotIn("<br>", escaped)
+        # Manual newlines are kept; macros alone never add line breaks.
         start = render_message_html("[Рыба]Текст")
         self.assertTrue(start.startswith("<img "))
-        self.assertIn("><br>Текст", start)
+        self.assertTrue(start.endswith(">Текст"))
+        self.assertNotIn("<br>", start)
         end = render_message_html("Текст[Рыба]")
+        self.assertTrue(end.startswith("Текст<img "))
         self.assertTrue(end.endswith(">"))
-        self.assertNotIn("<br><br>", end)
+        self.assertNotIn("<br>", end)
+        self.assertEqual(render_message_html("[Рыба]\nТекст").count("<br>"), 1)
 
     def test_icon_data_uri_contains_png(self):
         uri = icon_data_uri("s", 48)

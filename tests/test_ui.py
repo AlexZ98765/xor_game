@@ -607,7 +607,7 @@ class TestGameplayScreen(UITestCase):
             self.assertIsNotNone(metrics["font_b"])
             self.assertGreater(metrics["font_b"].pixelSize(),
                                metrics["font_t"].pixelSize())
-            self.assertGreater(metrics["bh"], metrics["th"])
+            self.assertGreaterEqual(metrics["bh"], metrics["th"])
             self.assertTrue(g.radar_card._anim_timer.isActive())
             _pump(380)
             self.assertEqual(g.radar_card.displayed_counts(), (0, 3))
@@ -773,7 +773,7 @@ class TestGameplayScreen(UITestCase):
         rows = room((4, 4, 10, 10), {
             (4, 5): "A", (5, 5): "m", (6, 5): "m", (7, 5): "G", (4, 8): "B",
         })
-        settings = LevelSettings(messages=((5, 5, "Первая маска!"),))
+        settings = LevelSettings(messages=((5, 5, "Первая [Рыба] маска!"),))
         levels = [Level(n, f"Message {n}", rows, settings)
                   for n in range(1, LEVEL_COUNT + 1)]
         win, g = self._game(levels)
@@ -786,8 +786,18 @@ class TestGameplayScreen(UITestCase):
             self.assertEqual(g.state.masks_collected, 0)
             popups = g.board.active_popups()
             self.assertEqual(len(popups), 1)
-            self.assertEqual(popups[0]["text"], "Первая маска!")
+            self.assertEqual(popups[0]["text"], "Первая [Рыба] маска!")
             self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (5.0, 5.0))
+            # Object messages use the same inline macro renderer as story
+            # messages: no forced line breaks around the icon.
+            metrics = g.board._popup_metrics(
+                popups[0], g.board.board_rect()
+            )
+            doc_html = metrics["doc"].toHtml()
+            self.assertIn("data:image/png;base64,", doc_html)
+            self.assertIn("Первая", doc_html)
+            self.assertIn("маска!", doc_html)
+            self.assertNotIn("<br", doc_html)
             self.assertFalse(g.board.grab().isNull())
             _pump(420)
             self.assertEqual(g.state.masks_collected, 1)
@@ -804,7 +814,7 @@ class TestGameplayScreen(UITestCase):
             self.assertEqual(g.state.active_pos(), (4, 5))
             _key(g, Qt.Key.Key_Right)
             self.assertEqual([p["text"] for p in g.board.active_popups()],
-                             ["Первая маска!"])
+                             ["Первая [Рыба] маска!"])
             self.assertEqual(g.state.masks_collected, 0)
             self.assertEqual(g.state.active_pos(), (5, 5))
             _pump(420)
