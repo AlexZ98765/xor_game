@@ -673,51 +673,118 @@ def _draw_doll(p: QPainter, t: float) -> None:
 #         QPointF(cx - 2.9, cy), QPointF(cx - 0.85, cy - 0.85),
 #     ]))
 
-def _draw_map_piece(p: QPainter, t: float) -> None:
-    pulse = 0.5 + 0.5 * math.sin(t * 2.6)
-    _glow(p, 12.0, 12.0, 12.0, "#8f7bff", 0.30 + 0.10 * pulse)
+def _smooth_closed_path(path: QPainterPath, iterations: int = 2) -> QPainterPath:
+    """Round sharp joints of a filled path with Chaikin corner cutting."""
+    poly = path.toFillPolygon()
+    pts = [(pt.x(), pt.y()) for pt in poly]
+    if (len(pts) > 1
+            and abs(pts[0][0] - pts[-1][0]) < 1e-6
+            and abs(pts[0][1] - pts[-1][1]) < 1e-6):
+        pts.pop()
+    for _ in range(iterations):
+        nxt: list[tuple[float, float]] = []
+        n = len(pts)
+        for i in range(n):
+            x0, y0 = pts[i]
+            x1, y1 = pts[(i + 1) % n]
+            nxt.append((0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1))
+            nxt.append((0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1))
+        pts = nxt
+    out = QPainterPath()
+    out.addPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
+    out.closeSubpath()
+    return out
 
-    # Кусок пазла: левая и нижняя стороны плоские (прямой угол внизу-слева),
-    # сверху — впадина (r=2.8), справа — выступ (r=2.8).
+
+_MAP_PIECE_PATH: QPainterPath | None = None
+
+
+def _map_piece_path() -> QPainterPath:
+    """Smooth puzzle-piece silhouette for the map-fragment tile."""
+    global _MAP_PIECE_PATH
+    if _MAP_PIECE_PATH is not None:
+        return _MAP_PIECE_PATH
     body = QPainterPath()
-    body.addRoundedRect(QRectF(4.6, 6.0, 12.0, 12.0), 1.0, 1.0)
-
-    # Впадина сверху
+    body.addRoundedRect(QRectF(4.6, 6.0, 12.0, 12.0), 1.1, 1.1)
     blank = QPainterPath()
     blank.addEllipse(QPointF(10.6, 7.0), 3.0, 3.0)
     body = body.subtracted(blank)
-
-    # Впадина слева
     blank = QPainterPath()
     blank.addEllipse(QPointF(6.0, 12.0), 3.0, 3.0)
     body = body.subtracted(blank)
-
-    # Выступ справа
     tab = QPainterPath()
     tab.addEllipse(QPointF(18.6, 12.0), 2.6, 2.6)
     body = body.united(tab)
+    _MAP_PIECE_PATH = _smooth_closed_path(body, 2)
+    return _MAP_PIECE_PATH
 
-    # Градиент — тот же пурпурный
+
+def _draw_map_piece(p: QPainter, t: float) -> None:
+    """Фрагмент карты: неоновая голограмма-пазл с плавными краями."""
+    pulse = 0.5 + 0.5 * math.sin(t * 2.6)
+    _glow(p, 12.0, 12.0, 12.0, "#63f2ff", 0.18 + 0.08 * pulse)
+    _glow(p, 13.4, 12.2, 8.0, "#ff5cd6", 0.10 + 0.05 * pulse)
+    body = _map_piece_path()
     grad = QLinearGradient(4.0, 5.0, 19.0, 19.0)
-    grad.setColorAt(0.0, QColor("#d1c5ff"))
-    grad.setColorAt(1.0, QColor("#6a4dff"))
+    grad.setColorAt(0.0, QColor("#34478e"))
+    grad.setColorAt(0.52, QColor("#1d2860"))
+    grad.setColorAt(1.0, QColor("#10163a"))
     p.setBrush(QBrush(grad))
-    p.setPen(_pen("#ece5ff", 1.0, 0.8))
+    p.setPen(_pen("#74f4ff", 1.15, 0.96))
     p.drawPath(body)
 
-    # Компас-звезда в центре тела
-    star = QLinearGradient(0.0, 9.0, 0.0, 15.0)
-    star.setColorAt(0.0, QColor("#fff8d6"))
-    star.setColorAt(1.0, QColor("#ffd166"))
+    p.save()
+    p.setClipPath(body)
+    # Neon inner rim.
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#5eeaff", 2.1, 0.50))
+    p.drawPath(body)
+    # Holographic grid clipped to the piece.
+    for color, alpha in (("#63f2ff", 0.30), ("#ff5cd6", 0.24)):
+        p.setPen(_pen(color, 0.45, alpha))
+        for k in range(-2, 5):
+            off = k * 4.0
+            p.drawLine(QPointF(4.0 + off, 5.0), QPointF(8.0 + off, 21.0))
+        for k in range(0, 5):
+            off = k * 3.2
+            p.drawLine(QPointF(4.0, 7.0 + off), QPointF(20.0, 4.5 + off))
+    p.restore()
+
+    # Glowing holographic compass star.
+    star_cx, star_cy = 12.6, 13.6
+    _glow(p, star_cx, star_cy, 5.1, "#ff5cd6", 0.38)
+
+    def draw_star(outer: float, inner: float, rotate: float,
+                  top: str, bottom: str) -> None:
+        points = []
+        for i in range(8):
+            ang = -math.pi / 2.0 + rotate + math.tau * i / 8.0
+            radius = outer if i % 2 == 0 else inner
+            points.append(QPointF(star_cx + radius * math.cos(ang),
+                                  star_cy + radius * math.sin(ang)))
+        star_grad = QLinearGradient(0.0, star_cy - outer, 0.0, star_cy + outer)
+        star_grad.setColorAt(0.0, QColor(top))
+        star_grad.setColorAt(1.0, QColor(bottom))
+        p.setBrush(QBrush(star_grad))
+        p.drawPolygon(QPolygonF(points))
+
+    p.setPen(_pen("#7a2aa0", 0.55, 0.7))
+    draw_star(3.0, 0.84, 0.0, "#fff4ff", "#ff5cd6")
     p.setPen(NO_PEN)
-    p.setBrush(QBrush(star))
-    cx, cy = 12.6, 14.0
-    p.drawPolygon(QPolygonF([
-        QPointF(cx, cy - 2.4), QPointF(cx + 0.7, cy - 0.7),
-        QPointF(cx + 2.4, cy), QPointF(cx + 0.7, cy + 0.7),
-        QPointF(cx, cy + 2.4), QPointF(cx - 0.7, cy + 0.7),
-        QPointF(cx - 2.4, cy), QPointF(cx - 0.7, cy - 0.7),
-    ]))
+    draw_star(1.48, 0.40, math.pi / 4.0, "#ffffff", "#9af7ff")
+    p.setBrush(_c("#ffffff", 0.96))
+    p.drawEllipse(QPointF(star_cx, star_cy), 0.42, 0.42)
+
+    # Pulsing cyan sparkle in the upper right.
+    sx, sy = 16.7, 8.1
+    sr = 0.82 + 0.35 * pulse
+    p.setPen(_pen("#9af7ff", max(0.45, sr * 0.42), 0.95))
+    p.drawLine(QPointF(sx - sr, sy), QPointF(sx + sr, sy))
+    p.drawLine(QPointF(sx, sy - sr), QPointF(sx, sy + sr))
+    p.setPen(NO_PEN)
+    p.setBrush(_c("#ffffff", 0.95))
+    dot = max(0.3, sr * 0.30)
+    p.drawEllipse(QPointF(sx, sy), dot, dot)
 
 # ---------------------------------------------------------------------------
 # Exit, teleport, shields
@@ -1131,10 +1198,10 @@ def _draw_swift(p: QPainter, t: float, style: int | None = None) -> None:
 
 
 def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
-    """Ёж: надувающаяся фиолетовая рыба-шар с колючками, которая летит вправо."""
+    """Ёж: надувающаяся фиолетовая рыба-шар с алыми колючками, летит вправо."""
     pulse = 0.5 + 0.5 * math.sin(t * 2.6)
     puff = 0.30 + 0.70 * pulse          # how inflated the fish currently is
-    _glow(p, 12.0, 12.2, 12.2, "#a98cff", 0.26 + 0.10 * pulse)
+    _glow(p, 12.0, 12.2, 12.2, "#ff4d8d", 0.24 + 0.10 * pulse)
     cx, cy = 11.8, 12.2
     body_r = 5.2 + 0.9 * puff
 
@@ -1146,7 +1213,7 @@ def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
         QPointF(1.6, 15.8),
     ]))
     # small dorsal fin peeking behind the body
-    p.setBrush(_c("#cdb8ff", 0.95))
+    p.setBrush(_c("#ff9cc4", 0.95))
     p.drawPolygon(QPolygonF([
         QPointF(9.6, 7.0), QPointF(12.4, 4.6), QPointF(14.0, 7.4),
     ]))
@@ -1158,7 +1225,7 @@ def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
         half = 0.105
         r0 = body_r - 0.4
         r1 = body_r + 2.1 + 1.3 * puff + (0.55 if i % 2 == 0 else 0.0)
-        p.setBrush(QColor("#6b45e8" if i % 2 == 0 else "#a57dff"))
+        p.setBrush(QColor("#ff1f5a" if i % 2 == 0 else "#ff5c9a"))
         p.drawPolygon(QPolygonF([
             QPointF(cx + r0 * math.cos(ang - half), cy + r0 * math.sin(ang - half)),
             QPointF(cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
@@ -1174,12 +1241,16 @@ def _draw_hedgehog_fish(p: QPainter, t: float) -> None:
     grad.setColorAt(0.78, QColor("#8054e6"))
     grad.setColorAt(1.0, QColor("#3b1f8f"))
     p.setBrush(QBrush(grad))
-    p.setPen(_pen("#e8dbff", 1.0, 0.85))
+    p.setPen(_pen("#ff7fb0", 1.15, 0.94))
     p.drawPath(body)
+    # thin raspberry inner rim
+    p.setPen(_pen("#ffc7dd", 0.65, 0.55))
+    p.setBrush(NO_BRUSH)
+    p.drawEllipse(QPointF(cx, cy), body_r - 0.05, body_r - 0.42)
 
     # pale belly
     p.setPen(NO_PEN)
-    p.setBrush(_c("#f4edff", 0.55))
+    p.setBrush(_c("#ffe9f0", 0.58))
     p.drawEllipse(QPointF(cx + 0.6, cy + 2.6), body_r * 0.52, body_r * 0.34)
 
     # big eye on the right side
