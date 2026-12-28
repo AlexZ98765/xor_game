@@ -665,6 +665,28 @@ class TestExtendedObjects(unittest.TestCase):
                 self.assertEqual(char_at(st, 6, 4), "b")
                 self.assertEqual(char_at(st, 6, 5), support)
 
+    def test_stone_idol_breaking_wall_releases_all_active_movers(self):
+        movers = {"s": "D", "b": "D", "c": "L", "p": "L",
+                  "u": "R", "q": "R", "r": "U", "h": "U"}
+        delta = {"L": (-1, 0), "R": (1, 0), "U": (0, -1), "D": (0, 1)}
+        move_const = {"L": LEFT, "R": RIGHT, "U": UP, "D": DOWN}
+        opposite = {"L": "R", "R": "L", "U": "D", "D": "U"}
+        for ch, md in movers.items():
+            with self.subTest(mover=ch):
+                dx, dy = delta[md]
+                mx, my = 7, 7
+                sx, sy = mx + dx, my + dy
+                rx, ry = sx + dx, sy + dy
+                bx, by = rx + dx, ry + dy
+                st = GameState(room((1, 1, 15, 15), {
+                    (mx, my): ch, (sx, sy): "!", (rx, ry): "i",
+                    (bx, by): "B", (14, 14): "A",
+                }))
+                st.do_move(move_const[opposite[md]])
+                self.assertIn(("wall_broken", sx, sy), st.events)
+                self.assertNotEqual(char_at(st, mx, my), ch)
+                self.assertEqual("".join(st.to_rows()).count(ch), 1)
+
     def test_stone_idol_cracking_wall_keeps_bomb_supported(self):
         st = GameState(room((1, 1, 15, 15), {
             (4, 5): "B", (5, 5): "i", (6, 5): "#",
@@ -1290,6 +1312,51 @@ class TestSurpriseAndMessages(unittest.TestCase):
         self.assertEqual(char_at(st, 5, 5), "e")
         self.assertEqual(char_at(st, 8, 5), "c")
 
+    def test_petarda_hit_releases_all_active_movers_resting_on_it(self):
+        movers = {"s": "D", "b": "D", "c": "L", "p": "L",
+                  "u": "R", "q": "R", "r": "U", "h": "U"}
+        attackers = (("s", "D"), ("c", "L"), ("u", "R"), ("r", "U"))
+        delta = {"L": (-1, 0), "R": (1, 0), "U": (0, -1), "D": (0, 1)}
+        move_const = {"L": LEFT, "R": RIGHT, "U": UP, "D": DOWN}
+        px, py = 8, 8
+
+        def inside(x, y):
+            return 1 <= x <= 15 and 1 <= y <= 15
+
+        for ch, md in movers.items():
+            with self.subTest(mover=ch):
+                mdx, mdy = delta[md]
+                mx, my = px - mdx, py - mdy
+                done = False
+                for ach, ad in attackers:
+                    adx, ady = delta[ad]
+                    bx, by = px - adx, py - ady
+                    ax, ay = px - 2 * adx, py - 2 * ady
+                    if not inside(ax, ay) or not inside(bx, by):
+                        continue
+                    occupied = {(px, py), (mx, my), (bx, by), (ax, ay)}
+                    if len(occupied) != 4:
+                        continue
+                    perp = ("L", "R") if ad in ("U", "D") else ("U", "D")
+                    for bm in perp:
+                        bdx, bdy = delta[bm]
+                        tx, ty = bx + bdx, by + bdy
+                        if not inside(tx, ty) or (tx, ty) in occupied:
+                            continue
+                        st = GameState(room((1, 1, 15, 15), {
+                            (px, py): "e", (mx, my): ch,
+                            (bx, by): "B", (ax, ay): ach, (14, 14): "A",
+                        }))
+                        st.do_move(move_const[bm])
+                        self.assertEqual(st.grid.count(PETARDA), 0)
+                        self.assertNotEqual(char_at(st, mx, my), ch)
+                        self.assertEqual("".join(st.to_rows()).count(ch), 1)
+                        done = True
+                        break
+                    if done:
+                        break
+                self.assertTrue(done, f"no valid attacker setup for {ch}")
+
     def test_explosion_activates_configured_surprise_and_undo_rolls_back(self):
         rows = room((1, 1, 15, 15), {
             (10, 10): "B", (10, 9): "b", (10, 12): "b", (11, 12): "X",
@@ -1648,6 +1715,32 @@ class TestFirework(unittest.TestCase):
         explode = next(e for e in st.events if e[0] == "explode")
         self.assertEqual(explode[1], FIREWORK)
         self.assertEqual((explode[2], explode[3]), (8, 15))
+
+    def test_firework_blast_releases_all_active_movers_resting_on_petarda(self):
+        movers = {"s": "D", "b": "D", "c": "L", "p": "L",
+                  "u": "R", "q": "R", "r": "U", "h": "U"}
+        delta = {"L": (-1, 0), "R": (1, 0), "U": (0, -1), "D": (0, 1)}
+        move_const = {"L": LEFT, "R": RIGHT, "U": UP, "D": DOWN}
+        opposite = {"L": "R", "R": "L", "U": "D", "D": "U"}
+        px, py = 8, 8
+        for ch, md in movers.items():
+            with self.subTest(mover=ch):
+                dx, dy = delta[md]
+                mx, my = px - dx, py - dy
+                fx, fy = px + dx, py + dy
+                bx, by = px + 2 * dx, py + 2 * dy
+                st = GameState(room((1, 1, 15, 15), {
+                    (px, py): "e", (mx, my): ch, (fx, fy): "F",
+                    (bx, by): "B", (14, 14): "A",
+                }))
+                # The shield pushes the firework into the petarda; the
+                # explosion clears the petarda and must release the mover.
+                st.do_move(move_const[opposite[md]])
+                explode = next(e for e in st.events if e[0] == "explode")
+                self.assertEqual(explode[1], FIREWORK)
+                self.assertEqual(st.grid.count(PETARDA), 0)
+                self.assertNotEqual(char_at(st, mx, my), ch)
+                self.assertEqual("".join(st.to_rows()).count(ch), 1)
 
     def test_falling_bomb_touching_firework_explodes_it_without_chain(self):
         rows = room((1, 1, 15, 16), {

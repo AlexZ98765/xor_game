@@ -1134,8 +1134,20 @@ class GameState:
         self._spawn_blast_chains(specs)
 
     def _spawn_blast_chains(self, specs: Iterable[tuple[int, int, int]]) -> None:
+        """Wake gravity movers next to cells cleared by an explosion.
+
+        Inside an active gravity chain the new chains are appended to the
+        current move list.  When an explosion happens outside gravity
+        processing (e.g. a pushed firework or petarda), start standalone
+        gravity chains instead of silently dropping them.
+        """
         ml = self._mvlist
         if ml is None:
+            for cx, cy, direction in specs:
+                if 0 < cx < W - 1 and 0 < cy < H - 1:
+                    chain = self._create_gravity_chain_xydir(cx, cy, direction)
+                    if chain is not None:
+                        self._move_gravity_process(chain)
             return
         for cx, cy, direction in specs:
             if 0 < cx < W - 1 and 0 < cy < H - 1:
