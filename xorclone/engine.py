@@ -754,11 +754,12 @@ class GameState:
             if from_obj in GRAVITY_MOVERS:
                 return CT_EXPLODE
             return CT_BLOCK
-        # Any explosive (gravity bomb or sliding petarda/firework) that runs
-        # into a firework makes it detonate.  Gravity movers that did not move
-        # in this action (moves_count == 0) only rest against it and are
-        # filtered out by the caller.
-        if to == FIREWORK and from_obj in EXPLOSIVE_ICONS:
+        # Any explosive (gravity bomb or sliding petarda/firework) or any
+        # active moving object that runs into a firework makes it detonate.
+        # Gravity movers that did not move in this action (moves_count == 0)
+        # only rest against it and are filtered out by the caller.
+        if to == FIREWORK and (from_obj in GRAVITY_MOVERS
+                               or from_obj in EXPLOSIVE_ICONS):
             return CT_EXPLODE
         if to in TURN_DIR:
             return CT_PASS if TURN_DIR[to] == mv.dir else CT_BLOCK
@@ -1297,7 +1298,7 @@ class GameState:
             self._explode_firework(omv.from_x, omv.from_y, omv.dir)
             return True
         if (res == CT_EXPLODE and omv.to_obj == FIREWORK
-                and obj in EXPLOSIVE_ICONS):
+                and (obj in GRAVITY_MOVERS or obj in EXPLOSIVE_ICONS)):
             self._explode_firework(omv.to_x, omv.to_y, omv.dir)
             return True
         if obj == RAM:

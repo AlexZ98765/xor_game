@@ -1435,6 +1435,92 @@ class TestFirework(unittest.TestCase):
         self.assertEqual(char_at(st, 2, 15), "B")
         self.assertEqual(st.masks_destroyed, 0)
 
+    def test_active_objects_hitting_firework_explode_it(self):
+        # Fish falls onto the firework.
+        st = GameState(room((1, 1, 15, 16), {
+            (8, 12): "s", (8, 13): "B", (8, 15): "F",
+            (7, 15): "m", (9, 15): "m", (8, 16): "m",
+            (7, 14): "m", (9, 14): "m", (14, 16): "A",
+        }))
+        st.do_move(RIGHT)
+        expl = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(expl[1], FIREWORK)
+        self.assertEqual((expl[2], expl[3]), (8, 15))
+        cells = {(x, y): icon for x, y, icon in expl[4]}
+        self.assertEqual(cells[(8, 14)], FISH)
+        self.assertEqual(st.grid.count(FISH), 0)
+        self.assertEqual(st.grid.count(FIREWORK), 0)
+        self.assertEqual(st.masks_destroyed, 3)
+        self.assertTrue(st.undo())
+        self.assertEqual(char_at(st, 8, 12), "s")
+        self.assertEqual(char_at(st, 8, 15), "F")
+
+        # Chicken runs left into the firework.
+        st = GameState(room((1, 1, 15, 15), {
+            (7, 5): "B", (8, 5): "c", (6, 5): "F",
+            (5, 5): "m", (6, 4): "m", (6, 6): "m",
+            (5, 4): "m", (2, 12): "A",
+        }))
+        st.do_move(UP)
+        expl = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(expl[1], FIREWORK)
+        self.assertEqual((expl[2], expl[3]), (6, 5))
+        cells = {(x, y): icon for x, y, icon in expl[4]}
+        self.assertEqual(cells[(7, 5)], CHICKEN)
+        self.assertEqual(st.grid.count(CHICKEN), 0)
+        self.assertEqual(st.grid.count(FIREWORK), 0)
+        self.assertEqual(st.masks_destroyed, 3)
+        self.assertEqual(char_at(st, 5, 4), "m")
+
+        # Hedgehog flies right into the firework.
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 5): "B", (6, 6): "m", (5, 6): "u",
+            (8, 6): "F", (2, 12): "A",
+        }))
+        st.do_move(DOWN)
+        st.do_move(UP)
+        expl = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(expl[1], FIREWORK)
+        self.assertEqual((expl[2], expl[3]), (8, 6))
+        cells = {(x, y): icon for x, y, icon in expl[4]}
+        self.assertEqual(cells[(7, 6)], BALLOON)
+        self.assertEqual(st.grid.count(BALLOON), 0)
+        self.assertEqual(st.grid.count(FIREWORK), 0)
+
+        # Swift rises into the firework from below.
+        st = GameState(room((1, 1, 15, 15), {
+            (6, 6): "B", (5, 6): "m", (5, 7): "r",
+            (5, 4): "F", (2, 12): "A",
+        }))
+        st.do_move(LEFT)
+        st.do_move(RIGHT)
+        expl = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(expl[1], FIREWORK)
+        self.assertEqual((expl[2], expl[3]), (5, 4))
+        cells = {(x, y): icon for x, y, icon in expl[4]}
+        self.assertEqual(cells[(5, 5)], SWIFT)
+        self.assertEqual(st.grid.count(SWIFT), 0)
+        self.assertEqual(st.grid.count(FIREWORK), 0)
+
+    def test_pushing_fish_into_firework_explodes_it(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 15): "B", (5, 15): "s", (6, 15): "F", (14, 15): "A",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (4, 15))
+        self.assertEqual(st.moves_used, 1)
+        self.assertEqual(st.grid.count(FIREWORK), 0)
+        self.assertEqual(st.grid.count(FISH), 0)
+        expl = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual(expl[1], FIREWORK)
+        self.assertEqual((expl[2], expl[3]), (6, 15))
+        cells = {(x, y): icon for x, y, icon in expl[4]}
+        self.assertEqual(cells[(5, 15)], FISH)
+        self.assertEqual(cells[(6, 15)], FIREWORK)
+        self.assertTrue(st.undo())
+        self.assertEqual(char_at(st, 5, 15), "s")
+        self.assertEqual(char_at(st, 6, 15), "F")
+
     def test_pushing_firework_into_adjacent_bomb_hits_the_pusher(self):
         rows = room((1, 1, 15, 16), {
             (2, 15): "B", (3, 15): "F",
