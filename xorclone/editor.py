@@ -584,8 +584,8 @@ class EditorHelpDialog(QDialog):
     def _html(visible_new_objects: bool) -> str:
         extra_settings = (" и счётчик Сюрприза" if visible_new_objects else "")
         gravity = (
-            "рыба и Бомба — снизу, курица и Динамит — слева"
-            + (", ёж и Реактив — справа, стриж и Баллон — сверху"
+            "рыба и бомба — снизу, курица и динамит — слева"
+            + (", ёж и реактив — справа, стриж и баллон — сверху"
                if visible_new_objects else "")
             + "."
         )
