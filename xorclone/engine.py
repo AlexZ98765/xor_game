@@ -1493,14 +1493,14 @@ class GameState:
         return True
 
     def _activate_surprise(self, x: int, y: int) -> None:
-        """Configured Surprise raises the mask goal and/or grants extra moves."""
+        """Configured Surprise raises the mask goal and/or adjusts moves."""
         count = self.settings.min_masks_at(x, y)
         extra = self.settings.extra_moves_at(x, y)
         mask_count = (int(count)
                       if count is not None and int(count) > 0 else None)
         extra_moves = (int(extra)
-                       if extra is not None and int(extra) > 0 else 0)
-        if mask_count is None and extra_moves <= 0:
+                       if extra is not None and int(extra) != 0 else 0)
+        if mask_count is None and extra_moves == 0:
             return
         if mask_count is not None:
             self.mask_goal = self.mask_total
@@ -1508,7 +1508,11 @@ class GameState:
         if extra_moves > 0:
             self.moves_remaining += extra_moves
             self.max_moves += extra_moves
-        if extra_moves > 0:
+        elif extra_moves < 0:
+            # A negative value is a penalty: only the remaining moves are
+            # reduced (the level's move limit stays the same), never below 0.
+            self.moves_remaining = max(0, self.moves_remaining + extra_moves)
+        if extra_moves != 0:
             self.events.append(("surprise", x, y, mask_count, extra_moves))
         else:
             self.events.append(("surprise", x, y, mask_count))
@@ -1742,7 +1746,7 @@ class GameState:
 
         if recorded:
             self.undo_stack_push(snap)
-            self.moves_remaining -= 1
+            self.moves_remaining = max(0, self.moves_remaining - 1)
             self._resolve_opened_gates()
             self._finish_action()
             self._trigger_messages_from_events()

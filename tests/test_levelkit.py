@@ -363,9 +363,18 @@ class TestValidate(unittest.TestCase):
         good_moves = Level(1, "Moves", rows,
                            LevelSettings(extra_moves=((15, 15, 7),)))
         self.assertTrue(validate_level(good_moves).ok)
+        good_penalty = Level(1, "Penalty", rows,
+                             LevelSettings(extra_moves=((15, 15, -4),)))
+        self.assertTrue(validate_level(good_penalty).ok)
         wrong_moves = Level(1, "WrongMoves", rows,
                             LevelSettings(extra_moves=((14, 15, 3),)))
         v = validate_level(wrong_moves)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Дополнительные ходы" in e and "Сюрприз" in e
+                            for e in v.errors))
+        wrong_penalty = Level(1, "WrongPenalty", rows,
+                              LevelSettings(extra_moves=((14, 15, -3),)))
+        v = validate_level(wrong_penalty)
         self.assertFalse(v.ok)
         self.assertTrue(any("Дополнительные ходы" in e and "Сюрприз" in e
                             for e in v.errors))
@@ -446,6 +455,25 @@ class TestValidate(unittest.TestCase):
                          [{"obj_coords": [15, 15], "moves": 7}])
         self.assertEqual(LevelSettings.from_data(extra.to_dict()), extra)
         self.assertEqual(extra.with_extra_moves(15, 15, 0).extra_moves, ())
+        negative = LevelSettings.from_data({
+            "extra_moves": [
+                {"obj_coords": [15, 15], "moves": -4},
+                {"obj_coords": [14, 15], "moves": 0},
+            ],
+        })
+        self.assertEqual(negative.extra_moves, ((15, 15, -4),))
+        self.assertEqual(negative.extra_moves_at(15, 15), -4)
+        self.assertIsNone(negative.extra_moves_at(14, 15))
+        self.assertEqual(negative.extra_moves_map(), {(15, 15): -4})
+        self.assertTrue(negative)
+        self.assertEqual(negative.to_dict()["extra_moves"],
+                         [{"obj_coords": [15, 15], "moves": -4}])
+        self.assertEqual(LevelSettings.from_data(negative.to_dict()), negative)
+        self.assertEqual(
+            negative.with_extra_moves(15, 15, -2).extra_moves,
+            ((15, 15, -2),),
+        )
+        self.assertEqual(negative.with_extra_moves(15, 15, 0).extra_moves, ())
 
     def test_extended_objects_validate_and_obey_support_rules(self):
         from tests.helpers import make_rows

@@ -652,8 +652,8 @@ class GamePage(QWidget):
             f"background: rgba(62,230,255,0.10); "
             f"border: 1px solid rgba(62,230,255,0.35); "
             f"border-radius: 11px; "
-            f"padding: 0px 4px; "
-            f"font-size: 10px; font-weight: 700; letter-spacing: 0px;"
+            f"padding: 0px 12px; "
+            f"font-size: 11px; font-weight: 700; letter-spacing: 0.5px;"
         )
         self.lbl_save.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -1042,12 +1042,11 @@ class GamePage(QWidget):
             return
         lvl_num = qs[0].number
         prefix = "КАРТА" if qs[1] else "УР."
-        saved_word = "СОХР." if qs[1] else "СОХРАНЕНО"
         saved_state = qs[3]
         moves_left = max(0, int(saved_state.moves_remaining))
         self.lbl_save.setText(
-            f"● {saved_word} · {prefix} {lvl_num:02d}\n"
-            f"ОСТАЛОСЬ ХОДОВ: {moves_left}"
+            f"● СОХРАНЕНО · {prefix} {lvl_num:02d} · "
+            f"ОСТАЛОСЬ ХОДОВ: {moves_left} · F9"
         )
         self.lbl_save.setToolTip(
             f"Сохранение F5: {prefix.lower()} {lvl_num:02d}, "
@@ -1157,6 +1156,12 @@ class GamePage(QWidget):
                         "Дополнительные ходы!",
                         "Ходов добавлено:",
                         x, y, kind="surprise", big_number=f"+{extra}",
+                    )
+                elif extra < 0:
+                    self.board.show_popup(
+                        "Штраф ходами!",
+                        "Ходов отнято:",
+                        x, y, kind="surprise", big_number=f"{extra}",
                     )
             elif kind == "message":
                 _, x, y, text = ev
@@ -1285,7 +1290,7 @@ class GamePage(QWidget):
             self.update_hud()
             self._show_result(
                 "Ходы закончились",
-                "Лимит 2000 ходов исчерпан",
+                f"Лимит {st.max_moves} ходов исчерпан",
                 "Отмените ход, чтобы попробовать более короткий путь, "
                 "или начните уровень заново.",
                 mode="out",

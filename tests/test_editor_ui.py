@@ -1310,6 +1310,43 @@ class TestEditorPage(QtCase):
         self.assertEqual(editor.current_level().settings.extra_moves,
                          ((10, 10, 5),))
 
+    def test_surprise_negative_moves_dialog_and_roundtrip(self):
+        editor = self.make_editor()
+        base = [list(r) for r in template_level("Penalty").rows]
+        base[10][10] = "X"
+        base[10][12] = "f"
+        rows = tuple("".join(r) for r in base)
+        editor.set_pack([Level(1, "Penalty", rows)], 0)
+
+        # Negative moves are accepted only on the Surprise box.
+        self.assertFalse(editor.edit_object_settings(12, 10, extra_moves=-3))
+        self.assertTrue(editor.edit_object_settings(10, 10, extra_moves=-4))
+        self.assertEqual(editor.current_level().settings.extra_moves,
+                         ((10, 10, -4),))
+        self.assertEqual(editor.current_level().settings.extra_moves_at(10, 10),
+                         -4)
+
+        dlg = editor.open_object_settings(10, 10)
+        self.assertIsNotNone(dlg)
+        self.assertIsNotNone(dlg.spin_extra_moves)
+        self.assertLessEqual(dlg.spin_extra_moves.minimum(), -999)
+        self.assertEqual(dlg.spin_extra_moves.value(), -4)
+        dlg.spin_extra_moves.setValue(-7)
+        dlg.accept()
+        _pump(40)
+        self.assertEqual(editor.current_level().settings.extra_moves,
+                         ((10, 10, -7),))
+
+        path = self._case_dir / "penalty.json"
+        editor.save_pack(path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["maps"][0]["settings"]["extra_moves"][0],
+                         {"obj_coords": [10, 10], "moves": -7})
+        editor.set_pack([template_level("Other")], 0)
+        loaded = editor.load_pack(path)
+        self.assertEqual(loaded[0].settings.extra_moves, ((10, 10, -7),))
+        self.assertEqual(loaded[0].settings.extra_moves_at(10, 10), -7)
+
     def test_only_one_surprise_can_be_placed_or_pasted(self):
         editor = self.make_editor()
         editor.set_pack([template_level("One X")], 0)
@@ -3135,8 +3172,11 @@ class TestMainWindowCustomFlow(QtCase):
         g.quick_save()
         _pump(20)
         self.assertIn("КАРТА 01", g.lbl_save.text())
-        self.assertIn("СОХР.", g.lbl_save.text())
+        self.assertIn("СОХРАНЕНО", g.lbl_save.text())
         self.assertIn("ОСТАЛОСЬ ХОДОВ: 1999", g.lbl_save.text())
+        self.assertIn("F9", g.lbl_save.text())
+        self.assertNotIn("\n", g.lbl_save.text())
+        self.assertEqual(g.lbl_save.height(), g.btn_sound.height())
         self.assertTrue(g.lbl_save.isVisible())
 
         g.start_level(2)

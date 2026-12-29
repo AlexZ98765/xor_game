@@ -412,6 +412,9 @@ class TestGameplayScreen(UITestCase):
         text = g.lbl_save.text()
         self.assertIn("УР. 01", text)
         self.assertIn("ОСТАЛОСЬ ХОДОВ: 1999", text)
+        self.assertIn("F9", text)
+        self.assertNotIn("\n", text)
+        self.assertEqual(g.lbl_save.height(), g.btn_sound.height())
         self.assertIn("F9", g.lbl_save.toolTip())
 
         # The badge keeps the saved snapshot's moves even after new moves,
@@ -701,6 +704,51 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.moves_remaining, initial)
         self.assertEqual(g.state.moves_used, 0)
         self.assertIn(f"Лимит: {initial} ходов", g.lbl_sub.text())
+
+    def test_surprise_negative_moves_hud_popup_and_undo(self):
+        from xorclone.engine import STATUS_OUT_OF_MOVES
+
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "A", (5, 5): "m", (6, 5): "m", (7, 5): "G",
+            (4, 6): "X", (4, 8): "B", (9, 9): "m",
+        })
+        settings = LevelSettings(extra_moves=((4, 6, -5),))
+        levels = [Level(n, f"Penalty {n}", rows, settings)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        initial = g.state.max_moves
+        self.assertEqual(g.state.moves_remaining, initial)
+        self.assertIn(f"Лимит: {initial} ходов", g.lbl_sub.text())
+
+        _key(g, Qt.Key.Key_Down)
+        self.assertEqual(g.state.active_pos(), (4, 6))
+        self.assertEqual(g.state.max_moves, initial)
+        self.assertEqual(g.state.moves_remaining, initial - 6)
+        self.assertEqual(g.state.moves_used, 6)
+        self.assertIn(f"Лимит: {initial} ходов", g.lbl_sub.text())
+        popups = g.board.active_popups()
+        self.assertEqual([p["text"] for p in popups], ["Штраф ходами!"])
+        self.assertEqual(popups[0]["big_number"], "-5")
+        self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (4.0, 6.0))
+
+        _key(g, Qt.Key.Key_Z)
+        self.assertEqual(g.state.max_moves, initial)
+        self.assertEqual(g.state.moves_remaining, initial)
+        self.assertEqual(g.state.moves_used, 0)
+        self.assertIn(f"Лимит: {initial} ходов", g.lbl_sub.text())
+
+        # A large penalty empties the remaining moves and ends the level.
+        heavy = LevelSettings(extra_moves=((4, 6, -9999),))
+        levels = [Level(n, f"Heavy {n}", rows, heavy)
+                  for n in range(1, LEVEL_COUNT + 1)]
+        win, g = self._game(levels)
+        _key(g, Qt.Key.Key_Down)
+        self.assertEqual(g.state.moves_remaining, 0)
+        self.assertEqual(g.state.status, STATUS_OUT_OF_MOVES)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "out")
+        self.assertIn("Ходы закончились", g.overlay.title.text())
+        _pump(60)
 
     def test_surprise_lowers_masks_needed_to_open_exit_in_ui(self):
         rows = room((4, 4, 10, 10), {

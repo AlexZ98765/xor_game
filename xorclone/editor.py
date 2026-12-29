@@ -310,15 +310,15 @@ class ObjectSettingsDialog(QDialog):
             self.spin_min_masks.setValue(int(settings.min_masks_at(x, y) or 0))
             lay.addWidget(self.spin_min_masks)
             extra_cap = QLabel(
-                "Дополнительные ходы при активации (0 — не настроено). "
-                "При активации Сюрприза они прибавятся к оставшимся ходам."
+                "Изменение ходов при активации (0 — не настроено). "
+                "Положительное число прибавляет ходы и увеличивает лимит, "
+                "отрицательное — уменьшает оставшиеся ходы."
             )
             extra_cap.setWordWrap(True)
             extra_cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
             lay.addWidget(extra_cap)
             self.spin_extra_moves = QSpinBox()
-            self.spin_extra_moves.setRange(0, 9999)
-            self.spin_extra_moves.setSpecialValueText("не настроено")
+            self.spin_extra_moves.setRange(-9999, 9999)
             self.spin_extra_moves.setSuffix(" ходов")
             self.spin_extra_moves.setValue(
                 int(settings.extra_moves_at(x, y) or 0)
@@ -623,6 +623,11 @@ class EditorHelpDialog(QDialog):
             "</ul>",
         ]
         if visible_new_objects:
+            parts.append(
+                "<p><b>Сюрприз:</b> двойной клик по нему открывает настройки счётчика "
+                "масок и изменения ходов. Отрицательное число ходов уменьшает оставшиеся "
+                "ходы при активации.</p>"
+            )
             parts.append(
                 "<h3 style='color:#eaf0ff'>Густой туман</h3>"
                 "<p>Кисть «Густой туман» кладёт полупрозрачный слой поверх любой "
@@ -2513,7 +2518,7 @@ class EditorPage(QWidget):
                 moves = 0 if extra_moves is None else int(extra_moves)
             except (TypeError, ValueError):
                 moves = 0
-            if moves > 0 and ch != SURPRISE_CHAR:
+            if moves != 0 and ch != SURPRISE_CHAR:
                 return False
             settings = settings.with_extra_moves(x, y, moves)
         if teleport_id is not _UNSET or entry_only is not _UNSET:

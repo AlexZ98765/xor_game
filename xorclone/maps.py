@@ -164,8 +164,9 @@ class LevelSettings:
     неподвижного объекта в клетке.
     ``min_masks``: ``(x, y, counter)`` — счётчик минимального количества масок
     для выхода у объекта «Сюрприз» (``X``); 0/отсутствие — не настроен.
-    ``extra_moves``: ``(x, y, moves)`` — дополнительные ходы, начисляемые при
-    активации «Сюрприза»; 0/отсутствие — не настроены.
+    ``extra_moves``: ``(x, y, moves)`` — изменение ходов при активации
+    «Сюрприза»: положительное число прибавляется к оставшимся ходам и лимиту,
+    отрицательное уменьшает оставшиеся ходы; 0/отсутствие — не настроено.
     ``teleports``: ``(x, y, teleport_id, entry_only)`` — настройки новых
     телепортов ``P``: идентификатор пары (0 — стандартная пара без ID)
     и флаг «только вход».
@@ -216,7 +217,7 @@ class LevelSettings:
                          else str(self.final_message).strip())
         extras = tuple(sorted(
             (int(x), int(y), int(moves))
-            for x, y, moves in self.extra_moves if int(moves) > 0
+            for x, y, moves in self.extra_moves if int(moves) != 0
         ))
         object.__setattr__(self, "messages", msgs)
         object.__setattr__(self, "min_masks", mins)
@@ -332,7 +333,7 @@ class LevelSettings:
             n = 0 if moves is None else int(moves)
         except (TypeError, ValueError):
             n = 0
-        if n > 0:
+        if n != 0:
             data[(x, y)] = n
         else:
             data.pop((x, y), None)
@@ -490,7 +491,7 @@ class LevelSettings:
                 moves = int(raw_moves or 0)
             except (TypeError, ValueError) as exc:
                 raise ValueError("moves должен быть целым числом") from exc
-            if moves > 0:
+            if moves != 0:
                 extras[(x, y)] = moves
 
         teleports: dict[tuple[int, int], tuple[int, bool]] = {}
