@@ -63,6 +63,7 @@ SURPRISE = 34       # "X" — surprise box: configurable minimum masks for the e
 PETARDA = 35        # "e" — petarda: slides like a doll, explodes in its own cell on an active hit
 FIREWORK = 36       # "F" — firework: slides like a doll; explodes on explosives/shields
 CRYSTAL = 37        # "K" — crystal: holds resting movers like a shield, shatters on hit
+CUSTOM_TELEPORT = 38  # "P" — configurable teleport paired by numeric ID
 
 PLAYER_NAMES = {0: "Questor", 1: "Magus"}
 
@@ -105,6 +106,7 @@ CHAR_TO_ICON = {
     "e": PETARDA,
     "F": FIREWORK,
     "K": CRYSTAL,
+    "P": CUSTOM_TELEPORT,
 }
 
 ICON_TO_CHAR = {
@@ -146,6 +148,7 @@ ICON_TO_CHAR = {
     PETARDA: "e",
     FIREWORK: "F",
     CRYSTAL: "K",
+    CUSTOM_TELEPORT: "P",
 }
 
 # ---------------------------------------------------------------------------
@@ -237,6 +240,7 @@ ACTIONS = {
     SURPRISE: (MVI_NONE, CT_PICKUP, 0, 0),
     PETARDA: (MVI_NONE, CT_HARDPUSH, 0, 0),
     FIREWORK: (MVI_NONE, CT_HARDPUSH, 0, 0),
+    CUSTOM_TELEPORT: (MVI_NONE, CT_TELEPORT, 0, 0),
 }
 
 STATUS_PLAYING = "playing"
@@ -403,7 +407,7 @@ class GameState:
                 self.players[0] = (x, y)
             elif icon == PLAYER1:
                 self.players[1] = (x, y)
-            elif icon == TELEPORT:
+            elif icon in (TELEPORT, CUSTOM_TELEPORT):
                 self.teleports.append((x, y))
             elif icon == MAP_PIECE:
                 self.map_pieces.append((x, y))
@@ -1536,15 +1540,26 @@ class GameState:
             self._activate_surprise(x, y)
 
     def _build_teleport_links(self) -> None:
-        """Pair teleports by their numeric ID (0 = legacy default pair)."""
+        """Pair classic T pads as one fixed pair; pair P pads by numeric ID."""
         self.teleport_partner = {}
         self.teleport_entry_only = {}
-        groups: dict[int, list[tuple[int, int]]] = {}
+        classic: list[tuple[int, int]] = []
+        groups: dict[tuple[str, int], list[tuple[int, int]]] = {}
         for pos in self.teleports:
-            tid, only = self.settings.teleport_at(pos[0], pos[1])
-            tid = max(0, int(tid))
-            self.teleport_entry_only[pos] = bool(only)
-            groups.setdefault(tid, []).append(pos)
+            x, y = pos
+            icon = self.grid[y * W + x]
+            if icon == CUSTOM_TELEPORT:
+                tid, only = self.settings.teleport_at(x, y)
+                tid = max(0, int(tid))
+                self.teleport_entry_only[pos] = bool(only)
+                groups.setdefault(("P", tid), []).append(pos)
+            else:
+                self.teleport_entry_only[pos] = False
+                classic.append(pos)
+        if len(classic) == 2:
+            a, b = classic
+            self.teleport_partner[a] = b
+            self.teleport_partner[b] = a
         for members in groups.values():
             if len(members) == 2:
                 a, b = members[0], members[1]
@@ -1573,7 +1588,7 @@ class GameState:
         self._vacate_cell(ox, oy)
 
         tx, ty = target
-        if grid[ty * W + tx] == TELEPORT:
+        if grid[ty * W + tx] in (TELEPORT, CUSTOM_TELEPORT):
             for dx, dy in ((1, 0), (0, -1), (-1, 0), (0, 1)):
                 px, py = tx + dx, ty + dy
                 if (0 <= px < W and 0 <= py < H

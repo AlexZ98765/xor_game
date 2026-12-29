@@ -356,14 +356,19 @@ class TestEditorBoard(QtCase):
         self.assertTrue(board.apply_cell(1, 2, "."))
         self.assertTrue(board.apply_cell(5, 2, "t"))
         self.assertEqual(board.count_char("t"), 4)
-        # Teleports are unlimited now: extra pads are paired by their IDs.
+        # Classic T pair: only two pads can be placed.
+        self.assertTrue(board.apply_cell(1, 3, "T"))
+        self.assertTrue(board.apply_cell(2, 3, "T"))
+        self.assertFalse(board.apply_cell(3, 3, "T"))
+        self.assertEqual(board.count_char("T"), 2)
+        # New configurable P teleports are unlimited; pairs are defined by ID.
         for x in range(1, 6):
-            self.assertTrue(board.apply_cell(x, 3, "T"))
-        self.assertEqual(board.count_char("T"), 5)
-        rect = board.apply_block(("TT",), 6, 3)
-        self.assertEqual(rect, (6, 3, 7, 3))
-        self.assertEqual(board.rows()[3][6:8], "TT")
-        self.assertEqual(board.count_char("T"), 7)
+            self.assertTrue(board.apply_cell(x, 4, "P"))
+        self.assertEqual(board.count_char("P"), 5)
+        rect = board.apply_block(("PP",), 6, 4)
+        self.assertEqual(rect, (6, 4, 7, 4))
+        self.assertEqual(board.rows()[4][6:8], "PP")
+        self.assertEqual(board.count_char("P"), 7)
         # the outer frame is still intact
         self.assertEqual(board.rows()[0], "#" * 32)
         self.assertEqual(board.rows()[31], "#" * 32)
@@ -652,10 +657,10 @@ class TestEditorPage(QtCase):
         editor = self.make_editor()
         rows = [list(r) for r in template_level("Teleports").rows]
         for x in (5, 6, 10, 11):
-            rows[10][x] = "T"
+            rows[10][x] = "P"
         rows = tuple("".join(r) for r in rows)
         editor.set_pack([Level(1, "Teleports", rows)], 0)
-        # Four pads without IDs are not paired: validation blocks Play.
+        # Four new pads without IDs are not paired: validation blocks Play.
         self.assertFalse(editor.validation_of(0).ok)
         self.assertFalse(editor.btn_play.isEnabled())
         self.assertTrue(any("без идентификатора" in e
@@ -671,14 +676,14 @@ class TestEditorPage(QtCase):
             return QPoint(int(rect.x() + (x + 0.5) * cs),
                           int(rect.y() + (y + 0.5) * cs))
 
-        # Double click on T opens its settings: ID + «только вход» + message.
+        # Double click on P opens its settings: ID + «только вход» + message.
         QTest.mouseDClick(editor.board, Qt.MouseButton.LeftButton,
                           pos=cell_pos(5, 10))
         _pump(60)
         dlg = editor._settings_dialog
         self.assertIsNotNone(dlg)
         self.assertTrue(dlg.is_teleport)
-        self.assertEqual(dlg.char, "T")
+        self.assertEqual(dlg.char, "P")
         self.assertIsNotNone(dlg.spin_teleport_id)
         self.assertIsNotNone(dlg.chk_entry_only)
         dlg.spin_teleport_id.setValue(1)
@@ -690,7 +695,7 @@ class TestEditorPage(QtCase):
         self.assertEqual(settings.teleport_at(5, 10), (1, True))
         self.assertEqual(settings.message_at(5, 10), "Вход в телепорт")
         self.assertEqual(len(editor._undo_stack), 1)
-        self.assertEqual(editor.board.rows()[10][5], "T")
+        self.assertEqual(editor.board.rows()[10][5], "P")
 
         # Pair the second pad with the same ID; the other two form the
         # default pair without IDs -> the map becomes valid.
@@ -702,15 +707,20 @@ class TestEditorPage(QtCase):
         self.assertFalse(any("телепорт" in w.lower()
                              for w in editor.validation_of(0).warnings))
 
-        # «Только вход» cannot be set on both pads of a pair.
-        self.assertTrue(editor.edit_object_settings(6, 10, entry_only=True))
+        # The partner of an entry-only pad cannot be marked entry-only:
+        # the dialog checkbox is disabled and the API rejects it.
+        QTest.mouseDClick(editor.board, Qt.MouseButton.LeftButton,
+                          pos=cell_pos(6, 10))
+        _pump(60)
+        dlg = editor._settings_dialog
+        self.assertIsNotNone(dlg)
+        self.assertFalse(dlg.chk_entry_only.isEnabled())
+        self.assertFalse(dlg.chk_entry_only.isChecked())
+        dlg.reject()
+        _pump(30)
+        self.assertFalse(editor.edit_object_settings(6, 10, entry_only=True))
         self.assertEqual(editor.current_level().settings.teleport_at(6, 10),
-                         (1, True))
-        self.assertFalse(editor.validation_of(0).ok)
-        self.assertTrue(any("только вход" in e
-                            for e in editor.validation_of(0).errors))
-        self.assertFalse(editor.btn_play.isEnabled())
-        self.assertTrue(editor.edit_object_settings(6, 10, entry_only=False))
+                         (1, False))
         self.assertTrue(editor.validation_of(0).ok)
 
         # Non-teleport cells cannot receive teleport settings.
@@ -736,11 +746,31 @@ class TestEditorPage(QtCase):
         _pump(30)
         self.assertEqual(editor.current_level().settings.teleport_at(6, 10),
                          (0, False))
-        self.assertEqual(editor.board.rows()[10][5], "T")
+        self.assertEqual(editor.board.rows()[10][5], "P")
         # The remaining ID-1 pad is unpaired -> warning, not a hard error.
         self.assertTrue(editor.validation_of(0).ok)
         self.assertTrue(any("не имеет пары" in w
                             for w in editor.validation_of(0).warnings))
+
+    def test_classic_teleport_is_not_configurable_and_limited_to_pair(self):
+        editor = self.make_editor()
+        rows = [list(r) for r in template_level("Classic T").rows]
+        rows[10][10] = rows[10][11] = "T"
+        editor.set_pack([Level(1, "Classic T",
+                               tuple("".join(r) for r in rows))], 0)
+        rect = editor.board.board_rect()
+        cs = rect.width() / 32.0
+        pos = QPoint(int(rect.x() + 10.5 * cs),
+                     int(rect.y() + 10.5 * cs))
+        QTest.mouseDClick(editor.board, Qt.MouseButton.LeftButton, pos=pos)
+        _pump(60)
+        self.assertIsNone(editor._settings_dialog)
+        self.assertFalse(editor.edit_object_settings(10, 10, teleport_id=7))
+        self.assertFalse(editor.edit_object_settings(10, 10, entry_only=True))
+        self.assertEqual(editor.current_level().settings.teleport_at(10, 10),
+                         (0, False))
+        self.assertFalse(editor.board.apply_cell(12, 10, "T"))
+        self.assertTrue(editor.validation_of(0).ok)
 
     def test_dense_fog_overlay_palette_object_undo_and_roundtrip(self):
         from PySide6.QtCore import QPoint
@@ -1787,7 +1817,7 @@ class TestEditorPage(QtCase):
     def test_drag_object_to_empty_cell_moves_tile_settings_and_fog(self):
         editor = self.make_editor()
         base = [list(r) for r in template_level("Drag").rows]
-        base[10][10] = "T"
+        base[10][10] = "P"
         rows = tuple("".join(r) for r in base)
         settings = LevelSettings(
             messages=((10, 10, "Портал"),),
@@ -1814,7 +1844,7 @@ class TestEditorPage(QtCase):
         _pump(10)
         # Still dragging: the move is committed only on release, with preview.
         self.assertTrue(board._drag_active)
-        self.assertEqual(board.rows()[10][10], "T")
+        self.assertEqual(board.rows()[10][10], "P")
         self.assertEqual(board.rows()[10][12], ".")
         self.assertFalse(board.grab().isNull())
         QTest.mouseMove(board, cell_pos(14, 10))
@@ -1823,7 +1853,7 @@ class TestEditorPage(QtCase):
                            pos=cell_pos(14, 10))
         _pump(30)
         self.assertEqual(board.rows()[10][10], ".")
-        self.assertEqual(board.rows()[10][14], "T")
+        self.assertEqual(board.rows()[10][14], "P")
         moved = editor.current_level().settings
         self.assertEqual(moved.messages, ((14, 10, "Портал"),))
         self.assertEqual(moved.teleports, ((14, 10, 2, True),))
@@ -1833,14 +1863,14 @@ class TestEditorPage(QtCase):
         self.assertEqual(len(editor._undo_stack), 1)
         self.assertTrue(editor.undo())
         _pump(20)
-        self.assertEqual(board.rows()[10][10], "T")
+        self.assertEqual(board.rows()[10][10], "P")
         self.assertEqual(board.rows()[10][14], ".")
         self.assertEqual(editor.current_level().settings, settings)
         self.assertEqual(board.dense_fog(), ((10, 10),))
         self.assertTrue(editor.redo())
         _pump(20)
         self.assertEqual(editor.current_level().settings, moved)
-        self.assertEqual(board.rows()[10][14], "T")
+        self.assertEqual(board.rows()[10][14], "P")
 
         # Dropping onto another object swaps both cells and their settings.
         base2 = [list(r) for r in template_level("Swap").rows]
@@ -2436,7 +2466,7 @@ class TestEditorPage(QtCase):
         editor = self.make_editor()
         rows = [list(r) for r in template_level("TooMany").rows]
         for x in (5, 6, 7):
-            rows[5][x] = "T"
+            rows[5][x] = "P"
         for x in (5, 6, 7, 8, 9):
             rows[6][x] = "t"
         editor.set_pack([Level(1, "TooMany", tuple("".join(r) for r in rows))], 0)

@@ -1024,6 +1024,25 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.status, "playing")
         self.assertFalse(g.overlay.isVisible())
 
+    def test_win_overlay_enter_activates_primary_continue_button(self):
+        from PySide6.QtWidgets import QApplication
+
+        win, g = self._game()
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertTrue(g.overlay.isVisible())
+        self.assertEqual(g.overlay.mode, "win")
+        focused = QApplication.focusWidget()
+        self.assertIsInstance(focused, QPushButton)
+        self.assertEqual(focused.property("kind"), "primary")
+        self.assertIn("Следующий уровень", focused.text())
+        QTest.keyClick(focused, Qt.Key.Key_Return)
+        _pump(80)
+        self.assertEqual(g.level.number, 2)
+        self.assertEqual(g.state.status, "playing")
+        self.assertFalse(g.overlay.isVisible())
+
     def test_show_all_levels_flag_unlocks_everything_including_hard(self):
         hard = {5: Level(5, "Hard Five", MICRO_ROWS)}
         with mock.patch.object(config, "SHOW_ALL_LEVELS", True):
@@ -1477,6 +1496,38 @@ class TestFieldTileVisuals(UITestCase):
         sun_state.sun_found = True
         self.assertEqual(far_pixel(), rgb(MINI_COLORS["m"]))
 
+    def test_new_teleport_palettes_and_static_exit_animation(self):
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from xorclone import tiles
+
+        palettes = [tiles.teleport_palette(i) for i in range(4)]
+        self.assertEqual(len(set(palettes)), 4)
+        self.assertEqual(tiles.teleport_palette(-5),
+                         tiles.teleport_palette(0))
+
+        def render(t: float, *, tid: int, animated: bool) -> QImage:
+            img = QImage(96, 96, QImage.Format.Format_ARGB32)
+            img.fill(QColor(0, 0, 0, 0))
+            p = QPainter(img)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            tiles.draw_tile(p, 12, 12, 72, "P", t=t, teleport_id=tid,
+                            teleport_animated=animated)
+            p.end()
+            return img
+
+        def diff(a: QImage, b: QImage) -> int:
+            return sum(
+                1 for y in range(a.height()) for x in range(a.width())
+                if a.pixel(x, y) != b.pixel(x, y)
+            )
+
+        self.assertGreater(diff(render(0.0, tid=1, animated=True),
+                                render(0.7, tid=1, animated=True)), 20)
+        self.assertEqual(diff(render(0.0, tid=1, animated=False),
+                              render(1.3, tid=1, animated=False)), 0)
+        self.assertGreater(diff(render(0.0, tid=1, animated=False),
+                                render(0.0, tid=2, animated=False)), 20)
+
     def test_tiles_are_clipped_to_their_cell(self):
         from PySide6.QtGui import QColor, QImage, QPainter
         from xorclone import tiles
@@ -1526,7 +1577,7 @@ class TestFieldTileVisuals(UITestCase):
 
         from xorclone.levelkit import NEW_OBJECT_CHARS
         new_chars = [char for char, *_ in LEGEND_NEW]
-        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzXFK~"))
+        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzXF KP~".replace(" ", "")))
         self.assertEqual(set(new_chars), set(NEW_OBJECT_CHARS))
         self.assertEqual(len(new_chars), len(set(new_chars)))
         old_chars = {char for char, *_ in LEGEND}

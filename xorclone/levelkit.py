@@ -34,7 +34,7 @@ TILE_ORDER: tuple[str, ...] = (
     ".", "#", "!", "m", "x", "t", "*", "G", "g", "w",
     "s", "c", "r", "u", "b", "p", "h", "q", "e", "F", "d", "i",
     "L", "o", "n", "N", ">", "<", "^", "v", "z", "f", "l", "K",
-    "T", "A", "B", "X",
+    "T", "P", "A", "B", "X",
 )
 
 TILE_NAMES: dict[str, str] = {
@@ -72,7 +72,8 @@ TILE_NAMES: dict[str, str] = {
     "f": "X-поле",
     "l": "Стеклянный забор",
     "K": "Кристалл",
-    "T": "Телепорт",
+    "T": "Телепорт (классический)",
+    "P": "Новый телепорт",
     "A": "Квестор (A)",
     "B": "Магус (B)",
     "X": "Сюрприз (чёрный ящик)",
@@ -89,7 +90,8 @@ NEW_OBJECT_CHARS = (frozenset(TILE_NAMES) - ORIGINAL_TILE_CHARS) | {DENSE_FOG_CH
 # objects (fish, chicken, bombs, swift, hedgehog, doll, petarda, firework,
 # idol, shields) and empty floor are excluded.
 MOVING_OBJECT_CHARS = frozenset("scbprhuqediABF")
-MESSAGE_STATIC_CHARS = frozenset(TILE_NAMES) - MOVING_OBJECT_CHARS - {"."}
+# Classic teleport T is intentionally non-configurable (no message dialog).
+MESSAGE_STATIC_CHARS = frozenset(TILE_NAMES) - MOVING_OBJECT_CHARS - {".", "T"}
 
 # World rule for resting gravity objects (editor/generator authoring rule;
 # embedded maps from the original game are validated without it by default):
@@ -117,9 +119,9 @@ _FIELD_PASS_UP = frozenset({".", "w", "L", "o", "^", "f", "l"})
 DOWN_UNSUPPORTED = frozenset({".", "w"})
 LEFT_UNSUPPORTED = frozenset({".", "g"})
 
-# Hard limits for special tiles on a map.  MAX_TELEPORTS документирует размер
-# стандартной пары без идентификатора; дополнительные пары задаются ID в
-# настройках телепортов и этим пределом не ограничены.
+# Hard limits for special tiles on a map.  MAX_TELEPORTS ограничивает пару
+# классических телепортов T; новые настраиваемые телепорты P задаются ID в
+# настройках и этим пределом не ограничены.
 MAX_TELEPORTS = 2
 MAX_MAP_PIECES = 4
 MAX_SURPRISES = 1
@@ -361,37 +363,53 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
             if not (0 <= x < W and 0 <= y < H):
                 v.errors.append(f"Густой туман в ({x}, {y}) вне карты")
 
-        # Teleport settings and pairing: unassigned pads form the legacy
-        # default pair (exactly two); every positive ID must be shared by
-        # exactly two pads.  «Только вход» may be set on at most one pad of
-        # a pair.
-        tel_positions = [(x, y) for y in range(H) for x in range(W)
-                         if rows[y][x] == "T"]
+        # Classic teleport T is a single fixed non-configurable pair.
+        classic_tel = [(x, y) for y in range(H) for x in range(W)
+                       if rows[y][x] == "T"]
+        if len(classic_tel) == 1:
+            mx, my = classic_tel[0]
+            v.warnings.append(
+                f"Классический телепорт в ({mx + 1}, {my + 1}) "
+                "не имеет пары и не работает"
+            )
+        elif len(classic_tel) > 2:
+            v.errors.append(
+                f"Классических телепортов (T) {len(classic_tel)} — "
+                "их можно разместить только парой (ровно два)"
+            )
+
+        # Configurable new teleports P are paired by numeric ID; context
+        # settings (ID, «только вход») are allowed only on P.
         for x, y, _tid, _only in level.settings.teleports:
             if not (0 <= x < W and 0 <= y < H):
                 v.errors.append(f"Настройка телепорта в ({x}, {y}) вне карты")
                 continue
-            if rows[y][x] != "T":
+            if rows[y][x] != "P":
                 v.errors.append(
                     f"Настройка телепорта в ({x + 1}, {y + 1}) привязана к клетке "
-                    f"«{rows[y][x]}», а не к телепорту (T)"
+                    f"«{rows[y][x]}», а не к телепорту (P)"
                 )
         groups: dict[int, list[tuple[int, int, bool]]] = {}
-        for x, y in tel_positions:
-            tid, only = level.settings.teleport_at(x, y)
-            groups.setdefault(tid, []).append((x, y, only))
+        for y in range(H):
+            for x in range(W):
+                if rows[y][x] != "P":
+                    continue
+                tid, only = level.settings.teleport_at(x, y)
+                groups.setdefault(tid, []).append((x, y, only))
         for tid, members in sorted(groups.items()):
             if len(members) == 1:
                 mx, my, _only = members[0]
                 suffix = "" if tid == 0 else f" с ID {tid}"
                 v.warnings.append(
-                    f"Телепорт в ({mx + 1}, {my + 1}){suffix} не имеет пары и не работает"
+                    f"Новый телепорт в ({mx + 1}, {my + 1}){suffix} "
+                    "не имеет пары и не работает"
                 )
             elif len(members) > 2:
                 if tid == 0:
                     v.errors.append(
-                        f"Телепортов без идентификатора {len(members)} — укажите "
-                        "одинаковый числовой ID для каждой пары (или оставьте два)"
+                        f"Новых телепортов без идентификатора {len(members)} — "
+                        "укажите одинаковый числовой ID для каждой пары "
+                        "(или оставьте два)"
                     )
                 else:
                     v.errors.append(

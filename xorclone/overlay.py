@@ -108,6 +108,7 @@ class Overlay(QWidget):
         self._btn_box = QVBoxLayout()
         self._btn_box.setSpacing(10)
         lay.addLayout(self._btn_box)
+        self.buttons: list[QPushButton] = []
 
         self.card.setStyleSheet(
             f"""
@@ -153,6 +154,7 @@ class Overlay(QWidget):
                     w.setParent(None)
                     w.deleteLater()
 
+        self.buttons = []
         for spec in buttons:
             label, kind, callback = spec[0], spec[1], spec[2]
             enabled = spec[3] if len(spec) > 3 else True
@@ -171,6 +173,7 @@ class Overlay(QWidget):
             btn.setEnabled(enabled)
             btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             btn.clicked.connect(make_handler())
+            self.buttons.append(btn)
             holder = QHBoxLayout()
             holder.addStretch(1)
             holder.addWidget(btn, 6)
@@ -184,6 +187,16 @@ class Overlay(QWidget):
             self.layout().activate()
         self.show()
         self.raise_()
+        # Put keyboard focus on the primary action so Enter activates it.
+        target = next(
+            (b for b in self.buttons
+             if b.isEnabled() and b.property("kind") == "primary"),
+            None,
+        )
+        if target is None:
+            target = next((b for b in self.buttons if b.isEnabled()), None)
+        if target is not None:
+            target.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def place(self, width: int, height: int) -> None:
         self.setGeometry(0, 0, width, height)

@@ -46,6 +46,7 @@ from .levelkit import (
     NEW_OBJECT_CHARS,
     MAX_MAP_PIECES,
     MAX_SURPRISES,
+    MAX_TELEPORTS,
     MESSAGE_STATIC_CHARS,
     SURPRISE_CHAR,
     TILE_NAMES,
@@ -261,14 +262,15 @@ class ObjectSettingsDialog(QDialog):
     """Non-blocking modal dialog for per-cell message / Surprise counter."""
 
     def __init__(self, x: int, y: int, ch: str, settings: LevelSettings,
-                 total_masks: int, parent=None):
+                 total_masks: int, parent=None, teleport_cells=None):
         super().__init__(parent)
         self.x = int(x)
         self.y = int(y)
         self.char = ch
+        self._teleport_cells = list(teleport_cells or ())
         self.setWindowTitle("Настройки объекта")
         self.setModal(True)
-        self.is_teleport = (ch == "T")
+        self.is_teleport = (ch == "P")
         self.is_surprise = (ch == SURPRISE_CHAR)
         self.resize(460, 452 if self.is_teleport
                     else (492 if self.is_surprise else 342))
@@ -340,6 +342,10 @@ class ObjectSettingsDialog(QDialog):
                 "Только вход — с него можно войти, но появиться в нём из пары нельзя"
             )
             self.chk_entry_only.setChecked(bool(only))
+            self.spin_teleport_id.valueChanged.connect(
+                lambda _value: self._sync_entry_only_availability()
+            )
+            self._sync_entry_only_availability()
             lay.addWidget(self.chk_entry_only)
 
         msg_cap = QLabel("Сообщение при ударе или уничтожении объекта")
@@ -401,6 +407,28 @@ class ObjectSettingsDialog(QDialog):
         cursor.insertText(f"[{name}]")
         self.edit_message.setTextCursor(cursor)
         self.edit_message.setFocus()
+
+    def _sync_entry_only_availability(self) -> None:
+        if self.chk_entry_only is None or self.spin_teleport_id is None:
+            return
+        tid = int(self.spin_teleport_id.value())
+        partner_has_entry = any(
+            (px, py) != (self.x, self.y)
+            and int(ptid) == tid and bool(ponly)
+            for px, py, ptid, ponly in self._teleport_cells
+        )
+        self.chk_entry_only.setEnabled(not partner_has_entry)
+        if partner_has_entry:
+            self.chk_entry_only.setChecked(False)
+            self.chk_entry_only.setToolTip(
+                "На парной площадке уже выбран режим «Только вход» — "
+                "на ней анимация выключена, а здесь вход отметить нельзя."
+            )
+        else:
+            self.chk_entry_only.setToolTip(
+                "Только вход: с этой площадки можно войти, "
+                "но появиться на ней из пары нельзя."
+            )
 
     def values(self) -> tuple[str, int | None]:
         message = self.edit_message.toPlainText().strip()
@@ -1014,7 +1042,9 @@ class EditorBoard(QWidget):
         accepted: list[tuple[int, int, int, int, str]] = []
         counts = {"t": sum(row.count("t") for row in self._rows),
                   "X": sum(row.count("X") for row in self._rows)}
-        limits = {"t": MAX_MAP_PIECES, "X": MAX_SURPRISES}
+        counts["T"] = sum(row.count("T") for row in self._rows)
+        limits = {"t": MAX_MAP_PIECES, "X": MAX_SURPRISES,
+                  "T": MAX_TELEPORTS}
         min_x = min_y = 10 ** 6
         max_x = max_y = -1
         for dy, row in enumerate(src):
@@ -1121,6 +1151,8 @@ class EditorBoard(QWidget):
             limit = MAX_MAP_PIECES
         elif ch == "X":
             limit = MAX_SURPRISES
+        elif ch == "T":
+            limit = MAX_TELEPORTS
         else:
             return True
         if self._rows[y][x] == ch:
@@ -2295,7 +2327,7 @@ class EditorPage(QWidget):
                 settings = settings.with_extra_moves(x, y, None)
         for x, y, _tid, _only in settings.teleports:
             ch = rows[y][x] if 0 <= x < W and 0 <= y < H else "."
-            if ch != "T":
+            if ch != "P":
                 settings = settings.with_teleport(x, y, 0, False)
         if settings != lv.settings:
             self.levels[self.current] = Level(
@@ -2305,7 +2337,7 @@ class EditorPage(QWidget):
     def _on_board_double_click(self, x: int, y: int, ch: str) -> None:
         if self.board.read_only():
             return
-        if ch == ".":
+        if ch in (".", "T"):
             return
         if ch != SURPRISE_CHAR and ch not in MESSAGE_STATIC_CHARS:
             dialogs.show_warning(
@@ -2337,7 +2369,15 @@ class EditorPage(QWidget):
                 pass
             self._settings_dialog = None
         total_masks = sum(row.count("m") for row in lv.rows)
-        dlg = ObjectSettingsDialog(x, y, ch, lv.settings, total_masks, self)
+        teleport_cells = []
+        if ch == "P":
+            for py in range(H):
+                for px in range(W):
+                    if lv.rows[py][px] == "P":
+                        tid, only = lv.settings.teleport_at(px, py)
+                        teleport_cells.append((px, py, tid, only))
+        dlg = ObjectSettingsDialog(x, y, ch, lv.settings, total_masks, self,
+                                   teleport_cells=teleport_cells)
         dlg.accepted.connect(lambda d=dlg: self._apply_object_dialog(d))
         dlg.finished.connect(lambda _result, d=dlg: self._clear_settings_dialog(d))
         self._settings_dialog = dlg
@@ -2433,7 +2473,7 @@ class EditorPage(QWidget):
             self.edit_object_settings(dlg.x, dlg.y, message=message,
                                       min_masks=count,
                                       extra_moves=dlg.extra_moves_value())
-        elif dlg.char == "T":
+        elif dlg.char == "P":
             tid, only = dlg.teleport_values()
             self.edit_object_settings(dlg.x, dlg.y, message=message,
                                       teleport_id=tid, entry_only=only)
@@ -2486,8 +2526,16 @@ class EditorPage(QWidget):
                 except (TypeError, ValueError):
                     new_id = 0
             new_only = old_only if entry_only is _UNSET else bool(entry_only)
-            if (new_id > 0 or new_only) and ch != "T":
+            if (new_id > 0 or new_only) and ch != "P":
                 return False
+            if new_only and ch == "P":
+                for py in range(H):
+                    for px in range(W):
+                        if (px, py) == (x, y) or lv.rows[py][px] != "P":
+                            continue
+                        otid, oonly = settings.teleport_at(px, py)
+                        if otid == new_id and oonly:
+                            return False
             settings = settings.with_teleport(x, y, new_id, new_only)
         if settings == lv.settings:
             return False
@@ -2939,7 +2987,8 @@ class EditorPage(QWidget):
             self.lbl_status.setStyleSheet(f"color: {theme.RED}; font-size: 13px; font-weight: 700; background: transparent; border: none;")
         self.lbl_details.setText(
             f"Маски: {c.get('m', 0)}  ·  Выходы: {c.get('G', 0)}  ·  Фрагменты: {c.get('t', 0)}\n"
-            f"Щит A: {c.get('A', 0)}  ·  Щит B: {c.get('B', 0)}  ·  Телепорты: {c.get('T', 0)}"
+            f"Щит A: {c.get('A', 0)}  ·  Щит B: {c.get('B', 0)}  ·  "
+            f"Телепорты T: {c.get('T', 0)}  ·  P: {c.get('P', 0)}"
         )
         notes: list[str] = []
         if v.errors:

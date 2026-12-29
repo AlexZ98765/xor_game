@@ -413,6 +413,24 @@ class BoardResizeTestCase(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(board.grab().isNull())
 
+    def test_new_teleport_pair_palette_and_disabled_exit_animation(self):
+        rows = room((4, 4, 14, 14), {
+            (4, 5): "A", (5, 5): "P", (10, 5): "P", (4, 8): "B",
+        })
+        settings = LevelSettings(teleports=((5, 5, 7, True), (10, 5, 7, False)))
+        board = self.make_board(rows, settings=settings)
+        entries = {(x, y): (ch, tid, animated)
+                   for x, y, ch, tid, animated in board._teleports}
+        self.assertEqual(entries[(5, 5)], ("P", 7, True))
+        self.assertEqual(entries[(10, 5)], ("P", 7, False))
+        self.assertFalse(board.grab().isNull())
+
+        classic = self.make_board(room((4, 4, 14, 14), {
+            (4, 5): "A", (5, 5): "T", (10, 5): "T", (4, 8): "B",
+        }))
+        self.assertTrue(all(animated for *_rest, animated
+                            in classic._teleports))
+
     def test_glass_and_crystal_are_in_animated_layer_not_static_base(self):
         rows = room((4, 4, 10, 10), {
             (4, 5): "A", (6, 5): "l", (7, 5): "K", (4, 8): "B",

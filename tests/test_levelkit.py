@@ -116,11 +116,11 @@ class TestValidate(unittest.TestCase):
 
     def test_teleport_ids_pairs_and_entry_only_validation(self):
         rows = [list(r) for r in template_level().rows]
-        # Default pair plus two pairs with explicit IDs.
+        # Classic pair T plus two configurable P pairs with explicit IDs.
         for x in (10, 11):
             rows[10][x] = "T"
-        rows[12][10] = rows[12][11] = "T"
-        rows[14][10] = rows[14][11] = "T"
+        rows[12][10] = rows[12][11] = "P"
+        rows[14][10] = rows[14][11] = "P"
         map_rows = tuple("".join(r) for r in rows)
         settings = LevelSettings(teleports=(
             (10, 12, 5, True), (11, 12, 5, False),
@@ -131,58 +131,75 @@ class TestValidate(unittest.TestCase):
         self.assertTrue(v.ok, v.errors)
         self.assertFalse(any("телепорт" in w.lower() for w in v.warnings), v.warnings)
 
-        # Same positive ID on a single pad: warning, does not work.
+        # Same positive ID on a single P pad: warning, does not work.
         base = [list(r) for r in template_level().rows]
-        for x in (10, 11, 12):
+        for x in (10, 11):
             base[10][x] = "T"
+        base[12][10] = "P"
         one_rows = tuple("".join(r) for r in base)
         one = Level(2, "One ID", one_rows, LevelSettings(teleports=(
-            (12, 10, 5, False),
+            (10, 12, 5, False),
         )))
         v = validate_level(one)
         self.assertTrue(v.ok)
         self.assertTrue(any("не имеет пары" in w and "5" in w for w in v.warnings),
                         v.warnings)
 
-        # Three pads with the same positive ID: hard error.
-        bad3 = Level(3, "Three", one_rows, LevelSettings(teleports=(
-            (10, 10, 5, False), (11, 10, 5, False), (12, 10, 5, False),
-        )))
+        # Three P pads with the same positive ID: hard error.
+        three = [list(r) for r in template_level().rows]
+        three[10][10] = three[10][11] = "T"
+        three[12][10] = three[12][11] = three[12][12] = "P"
+        bad3 = Level(3, "Three", tuple("".join(r) for r in three),
+                     LevelSettings(teleports=(
+                         (10, 12, 5, False), (11, 12, 5, False),
+                         (12, 12, 5, False),
+                     )))
         v = validate_level(bad3)
         self.assertFalse(v.ok)
         self.assertTrue(any("телепорта 5" in e and "3" in e for e in v.errors),
                         v.errors)
 
-        # More than two pads without IDs: error until IDs are assigned.
+        # More than two P pads without IDs: error until IDs are assigned.
         raw = [list(r) for r in template_level().rows]
-        for x in (10, 11, 12, 13):
+        for x in (10, 11):
             raw[10][x] = "T"
+        for x in (10, 11, 12, 13):
+            raw[12][x] = "P"
         bad_unassigned = Level(4, "No IDs", tuple("".join(r) for r in raw))
         v = validate_level(bad_unassigned)
         self.assertFalse(v.ok)
         self.assertTrue(any("без идентификатора" in e for e in v.errors), v.errors)
 
-        # Both pads of a pair cannot be entry-only at once.
+        # Both P pads of a pair cannot be entry-only at once.
         both_base = [list(r) for r in template_level().rows]
-        both_base[10][10] = "T"
-        both_base[10][11] = "T"
+        both_base[10][10] = both_base[10][11] = "T"
+        both_base[12][10] = both_base[12][11] = "P"
         both_rows = tuple("".join(r) for r in both_base)
         both_entry = Level(5, "Entry both", both_rows, LevelSettings(teleports=(
-            (10, 10, 5, True), (11, 10, 5, True),
+            (10, 12, 5, True), (11, 12, 5, True),
         )))
         v = validate_level(both_entry)
         self.assertFalse(v.ok)
         self.assertTrue(any("только вход" in e for e in v.errors), v.errors)
 
-        # Teleport settings on a non-T cell are rejected.
+        # Classic T cannot be configured, and only a pair of T is allowed.
         wrong_cell = Level(6, "Wrong", map_rows, LevelSettings(teleports=(
             (10, 12, 5, False), (11, 12, 5, False),
             (10, 14, 7, False), (11, 14, 7, False),
-            (1, 1, 9, False),
+            (10, 10, 9, False),
         )))
         v = validate_level(wrong_cell)
         self.assertFalse(v.ok)
         self.assertTrue(any("не к телепорту" in e for e in v.errors), v.errors)
+
+        too_many_classic = [list(r) for r in template_level().rows]
+        for x in (10, 11, 12):
+            too_many_classic[10][x] = "T"
+        v = validate_level(Level(7, "Three T",
+                                 tuple("".join(r) for r in too_many_classic)))
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Классических телепортов" in e and "парой" in e
+                            for e in v.errors), v.errors)
 
     def test_hard_limits_for_map_pieces_and_teleport_warnings(self):
         rows = [list(r) for r in template_level().rows]
@@ -195,11 +212,11 @@ class TestValidate(unittest.TestCase):
         self.assertTrue(v.ok, v.errors)
         self.assertFalse(any("телепорт" in w.lower() for w in v.warnings))
         self.assertFalse(any("Фрагмент" in w for w in v.warnings))
-        # Many teleports are allowed when they are paired by IDs.
+        # Many new teleports P are allowed when they are paired by IDs.
         extra = [list(r) for r in rows]
         for y in (13, 14, 15):
-            extra[y][10] = "T"
-            extra[y][11] = "T"
+            extra[y][10] = "P"
+            extra[y][11] = "P"
         pairs = []
         for i, y in enumerate((13, 14, 15), start=1):
             pairs.append((10, y, 20 + i, i == 1))
@@ -291,9 +308,9 @@ class TestValidate(unittest.TestCase):
     def test_palette_covers_every_editor_character(self):
         # Every tile (including the cracked wall and all extended objects) is
         # available as an editor brush, in palette order.
-        self.assertEqual(len(TILE_ORDER), 38)
+        self.assertEqual(len(TILE_ORDER), 39)
         self.assertEqual(set(TILE_ORDER), set(TILE_NAMES))
-        expected = set(".mscgwbpdxt*GTAB#!ruhqfeilLoNn><^vzXFK")
+        expected = set(".mscgwbpdxt*GTAB#!ruhqfeilLoNn><^vzXFKT P".replace(" ", ""))
         self.assertEqual(set(TILE_ORDER), expected)
         self.assertIn("!", TILE_ORDER)
         self.assertIn("!", TILE_NAMES)

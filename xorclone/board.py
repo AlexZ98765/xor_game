@@ -15,9 +15,9 @@ from PySide6.QtWidgets import QWidget
 
 from . import animations, config, level_messages, theme, tiles
 from .engine import (
-    BALLOON, CHICKEN, CRYSTAL, DOLL, EXIT, FENCE, FIREWORK, FISH, GLASS,
-    H_BOMB, H_FIELD, ICON_TO_CHAR, MASK, PETARDA, PLAYER0, PLAYER1, RAM,
-    RIGHT_BOMB, SWIFT, TELEPORT, UP_BOMB,
+    BALLOON, CHICKEN, CRYSTAL, CUSTOM_TELEPORT, DOLL, EXIT, FENCE, FIREWORK,
+    FISH, GLASS, H_BOMB, H_FIELD, ICON_TO_CHAR, MASK, PETARDA, PLAYER0,
+    PLAYER1, RAM, RIGHT_BOMB, SWIFT, TELEPORT, UP_BOMB,
     V_BOMB, V_FIELD, GameState, W, H,
 )
 from .fog import (
@@ -98,7 +98,7 @@ class BoardView(QWidget):
         self._anim_cache_key = None
 
         self._fields: list[tuple[int, int, str]] = []
-        self._teleports: list[tuple[int, int]] = []
+        self._teleports: list[tuple[int, int, str, int, bool]] = []
         self._exits: list[tuple[int, int]] = []
         self._effects: list[dict] = []
         self._popups: list[dict] = []
@@ -626,7 +626,18 @@ class BoardView(QWidget):
             elif icon == FENCE: self._fields.append((idx % W, idx // W, "f"))
             elif icon == GLASS: self._fields.append((idx % W, idx // W, "l"))
             elif icon == CRYSTAL: self._fields.append((idx % W, idx // W, "K"))
-            elif icon == TELEPORT: self._teleports.append((idx % W, idx // W))
+            elif icon in (TELEPORT, CUSTOM_TELEPORT):
+                x, y = idx % W, idx // W
+                if icon == CUSTOM_TELEPORT:
+                    tid, _only = st.settings.teleport_at(x, y)
+                    partner = st.teleport_partner.get((x, y))
+                    animated = not bool(
+                        partner is not None
+                        and st.teleport_entry_only.get(partner, False)
+                    )
+                    self._teleports.append((x, y, "P", int(tid), animated))
+                else:
+                    self._teleports.append((x, y, "T", 0, True))
             elif icon == EXIT: self._exits.append((idx % W, idx // W))
 
     def showEvent(self, event):
@@ -1319,7 +1330,7 @@ class BoardView(QWidget):
                     if (gx, gy) in anim_lookup:
                         continue
                     ch = ICON_TO_CHAR[st.grid[base + gx]]
-                    if ch in (".", "g", "w", "f", "l", "K", "G", "T", "A", "B", "?"):
+                    if ch in (".", "g", "w", "f", "l", "K", "G", "T", "P", "A", "B", "?"):
                         continue
                     tx, ty = (gx - vx) * cs, (gy - vy) * cs
                     tiles.draw_tile(
@@ -1379,7 +1390,7 @@ class BoardView(QWidget):
 
             ch = ICON_TO_CHAR[new_grid[gy * W + gx]]
             st = self.state
-            if ch not in (".", "g", "w", "f", "l", "K", "G", "T", "A", "B", "?"):
+            if ch not in (".", "g", "w", "f", "l", "K", "G", "T", "P", "A", "B", "?"):
                 tiles.draw_tile(
                     p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis,
                     exit_open=exit_open,
@@ -1415,10 +1426,11 @@ class BoardView(QWidget):
             if self._zoomed and not self._in_view(gx, gy): continue
             x, y = (gx - cam_x) * cs, (gy - cam_y) * cs
             tiles.draw_tile(p, x, y, cs, ch, t=t)
-        for gx, gy in self._teleports:
+        for gx, gy, ch, tid, animated in self._teleports:
             if self._zoomed and not self._in_view(gx, gy): continue
             x, y = (gx - cam_x) * cs, (gy - cam_y) * cs
-            tiles.draw_tile(p, x, y, cs, "T", t=t)
+            tiles.draw_tile(p, x, y, cs, ch, t=t, teleport_id=tid,
+                            teleport_animated=animated)
         for gx, gy in self._exits:
             if self._zoomed and not self._in_view(gx, gy): continue
             x, y = (gx - cam_x) * cs, (gy - cam_y) * cs

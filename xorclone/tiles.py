@@ -908,24 +908,43 @@ def _draw_exit(p: QPainter, t: float, open_: bool) -> None:
     p.drawRoundedRect(QRectF(4.0, 20.6, 16.0, 1.3), 0.65, 0.65)
 
 
-def _draw_teleport(p: QPainter, t: float) -> None:
-    pulse = 0.5 + 0.5 * math.sin(t * 3.4 + 0.7)
-    _glow(p, 12.0, 12.0, 11.8, "#8f7bff", 0.24 + 0.12 * pulse)
+def teleport_palette(teleport_id: int = 0) -> tuple[str, str, str, str]:
+    """Deterministic colour palette for a configurable teleport pair."""
+    tid = max(0, int(teleport_id))
+    hue = (28 + tid * 47) % 360
+    glow = QColor.fromHsv(hue, 185, 255).name()
+    ring = QColor.fromHsv(hue, 92, 255).name()
+    accent = QColor.fromHsv((hue + 38) % 360, 205, 255).name()
+    core = QColor.fromHsv(hue, 22, 255).name()
+    return glow, ring, accent, core
+
+
+def _draw_teleport(p: QPainter, t: float, *, custom: bool = False,
+                   teleport_id: int = 0, animated: bool = True) -> None:
+    tt = float(t or 0.0) if animated else 0.0
+    pulse = 0.5 + 0.5 * math.sin(tt * 3.4 + 0.7)
+    if custom:
+        glow, ring, accent, core = teleport_palette(teleport_id)
+    else:
+        glow, ring, accent, core = (
+            "#8f7bff", "#b7a9ff", "#3ee6ff", "#effcff"
+        )
+    _glow(p, 12.0, 12.0, 11.8, glow, 0.24 + 0.12 * pulse)
     p.save()
     p.translate(12.0, 12.0)
     p.setBrush(NO_BRUSH)
-    p.setPen(_pen("#b7a9ff", 1.5, 0.9))
+    p.setPen(_pen(ring, 1.5, 0.9))
     p.drawEllipse(QPointF(0.0, 0.0), 8.1, 8.1)
-    p.rotate(math.degrees(t * 1.5))
-    pen = _pen("#3ee6ff", 1.45, 0.92, DASH)
+    p.rotate(math.degrees(tt * 1.5))
+    pen = _pen(accent, 1.45, 0.92, DASH)
     pen.setDashPattern([3.0, 2.4])
     p.setPen(pen)
     p.drawEllipse(QPointF(0.0, 0.0), 5.7, 5.7)
     p.restore()
     p.setPen(NO_PEN)
-    p.setBrush(_c("#effcff", 0.96))
+    p.setBrush(_c(core, 0.96))
     p.drawEllipse(QPointF(12.0, 12.0), 1.75 + 0.35 * pulse, 1.75 + 0.35 * pulse)
-    p.setBrush(QColor("#3ee6ff"))
+    p.setBrush(QColor(accent))
     for dx, dy in ((0.0, -8.1), (0.0, 8.1), (-8.1, 0.0), (8.1, 0.0)):
         p.drawEllipse(QPointF(12.0 + dx, 12.0 + dy), 1.2, 1.2)
 
@@ -2400,6 +2419,9 @@ HANDLERS = {
     "*": lambda p, t, **k: _draw_sun(p, t),
     "G": lambda p, t, exit_open=True, **k: _draw_exit(p, t, exit_open),
     "T": lambda p, t, **k: _draw_teleport(p, t),
+    "P": lambda p, t, teleport_id=0, teleport_animated=True, **k:
+        _draw_teleport(p, t, custom=True, teleport_id=teleport_id,
+                       animated=teleport_animated),
     "A": lambda p, t, active=True, **k: draw_shield(p, 0, active, t),
     "B": lambda p, t, active=True, **k: draw_shield(p, 1, active, t),
     "r": lambda p, t, **k: _draw_swift(p, t),
@@ -2429,7 +2451,8 @@ HANDLERS = {
 def draw_tile(p: QPainter, x: float, y: float, size: float, ch: str,
               t: float = 0.0, wall_vis: bool = True, exit_open: bool = True,
               active: bool = True, open_: bool = False,
-              lever_on: bool = False) -> None:
+              lever_on: bool = False, teleport_id: int = 0,
+              teleport_animated: bool = True) -> None:
     """Draw map character ``ch`` at pixel rect ``(x, y, size, size)``."""
     if ch == "." or ch == "?":
         return
@@ -2450,7 +2473,8 @@ def draw_tile(p: QPainter, x: float, y: float, size: float, ch: str,
         _draw_wall(p, cracked=(ch == "!"), ghost=not wall_vis)
     else:
         handler(p, t, exit_open=exit_open, active=active,
-                open_=open_, lever_on=lever_on)
+                open_=open_, lever_on=lever_on, teleport_id=teleport_id,
+                teleport_animated=teleport_animated)
     p.restore()
 
 

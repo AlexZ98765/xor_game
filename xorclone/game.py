@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -98,7 +99,8 @@ MINI_COLORS = {
     "*": "#ffe08a",   # little sun: reveals the whole map
     "x": "#8f7bff",
     "G": "#5dffa0",
-    "T": "#3b82f6",   # teleport: blue
+    "T": "#3b82f6",   # classic teleport: blue
+    "P": "#ffb347",   # configurable teleport: warm base colour
     "X": "#f4f7ff",   # surprise: black box with white X
     "A": MINI_SHIELD_INACTIVE,
     "B": MINI_SHIELD_INACTIVE,
@@ -1280,14 +1282,16 @@ class GamePage(QWidget):
     def _show_result(self, title: str, subtitle: str, body: str, mode: str) -> None:
         self._stop_autorepeat()
         self._long_slides_pending = 0
-        self._overlay_primary = None
         can_undo = bool(self.state is not None and self.state.can_undo)
         buttons: list[tuple] = []
         if can_undo:
-            buttons.append(("↶  Отменить ход (Z)", "primary", self.undo))
+            primary = self.undo
+            buttons.append(("↶  Отменить ход (Z)", "primary", primary))
             buttons.append(("⟲  Начать заново", "secondary", self.restart))
         else:
-            buttons.append(("⟲  Начать заново", "primary", self.restart))
+            primary = self.restart
+            buttons.append(("⟲  Начать заново", "primary", primary))
+        self._overlay_primary = primary
         if self.editor_return:
             buttons.append(("Вернуться в редактор", "ghost", self._go_editor))
         buttons.append(("К уровням", "ghost", self._go_levels))
@@ -1483,10 +1487,13 @@ class GamePage(QWidget):
 
         buttons: list[tuple] = []
         if next_level is not None:
+            primary_cb = lambda n=next_level: self.start_level(n, hard=self.hard)
             buttons.append((f"{next_label}  ·  {next_level:02d}  →", "primary",
-                            lambda n=next_level: self.start_level(n, hard=self.hard)))
+                            primary_cb))
         else:
-            buttons.append(("К уровням", "primary", self._go_levels))
+            primary_cb = self._go_levels
+            buttons.append(("К уровням", "primary", primary_cb))
+        self._overlay_primary = primary_cb
         buttons.append(("⟲  Пройти ещё раз", "secondary", self.restart))
         if self.editor_return:
             buttons.append(("Вернуться в редактор", "ghost", self._go_editor))
@@ -1711,10 +1718,17 @@ class GamePage(QWidget):
             if key == Qt.Key.Key_Escape:
                 self._escape()
             elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                if self.overlay.mode == "pause":
-                    self._dismiss_overlay()
-                elif self._overlay_primary is not None:
-                    self._overlay_primary()
+                focused = QApplication.focusWidget()
+                clicked = False
+                if (isinstance(focused, QPushButton) and focused.isEnabled()
+                        and self.overlay.isAncestorOf(focused)):
+                    focused.click()
+                    clicked = True
+                if not clicked:
+                    if self.overlay.mode == "pause":
+                        self._dismiss_overlay()
+                    elif self._overlay_primary is not None:
+                        self._overlay_primary()
             event.accept()
             return
         st = self.state
