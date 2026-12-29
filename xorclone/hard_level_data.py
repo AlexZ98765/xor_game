@@ -208,7 +208,7 @@ HARD_LEVELS_JSON = r'''{
         "#...wc.#wg>*.uwg..f#P.ws.#n##i##",
         "#......#wc#x.w.r#p###.wg.#....r#",
         "#..#...#wc#xuwg.#####.sc.#....r#",
-        "#.##bs.#wc#x.ur.#m<m#sgwc#.#...#",
+        "#.##bs.#wc#x.ur.#m<m#sgwc#.#..r#",
         "#.s#gg.#wl<x.g..#m#^us.w.e<..ic#",
         "#.######.#h..r..nff..gwc.#.....#",
         "#......#.o####p#######eg##uuuwu#",
