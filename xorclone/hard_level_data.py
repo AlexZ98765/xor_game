@@ -23,7 +23,7 @@ HARD_LEVELS_JSON = r'''{
   "maps": [
     null,
     {
-      "title": "Something Fishy +",
+      "title": "Something Fishy",
       "rows": [
         "################################",
         "#.......m#m#m#m#..#..g...rrrr#m#",
@@ -59,14 +59,14 @@ HARD_LEVELS_JSON = r'''{
         "################################"
       ],
       "settings": {
-        "start_message": "Только инверсия:\n\n[Курица] ||| [Ёж]\n\n[Рыба] ||| [Стриж]"
+        "start_message": "Только инверсия:\n\n[Курица] => [Ёж]\n\n[Рыба] => [Стриж]"
       }
     },
     null,
     null,
     null,
     {
-      "title": "The Dolls' House +",
+      "title": "The Dolls' House",
       "rows": [
         "################################",
         "#.....A#......########m#.s#mmmc#",
@@ -102,11 +102,11 @@ HARD_LEVELS_JSON = r'''{
         "################################"
       ],
       "settings": {
-        "start_message": "Тот же уровень, но местами чуть сложнее...[Кукла]"
+        "start_message": "Тот же уровень, но местами чуть сложнее...\n\n[Кукла]"
       }
     },
     {
-      "title": "Dolly's Revenge +",
+      "title": "Dolly's Revenge",
       "rows": [
         "################################",
         "##.........................#..s#",
@@ -140,12 +140,15 @@ HARD_LEVELS_JSON = r'''{
         "#m#bg.#.###################....#",
         "#m###m#...m#mmmmmmmm......#....#",
         "################################"
-      ]
+      ],
+      "settings": {
+        "start_message": "Тот же уровень, но местами чуть сложнее...\n\n[Кукла]"
+      }
     },
     null,
     null,
     {
-      "title": "Patience Pending +",
+      "title": "Patience Pending",
       "rows": [
         "################################",
         "#..........#s#w...w#s#.........#",
@@ -179,14 +182,17 @@ HARD_LEVELS_JSON = r'''{
         "#m....#wc#mgw#wc#s.m..wc#..sc..#",
         "#m..mm#gwm#m#m...g...wcm#mwc.#m#",
         "################################"
-      ]
+      ],
+      "settings": {
+        "start_message": "Тот же уровень, но местами чуть сложнее...\n\n[Фрагмент карты]"
+      }
     },
     null,
     null,
     null,
     null,
     {
-      "title": "The Decoder +",
+      "title": "The Decoder",
       "rows": [
         "################################",
         "#..........#####.....#.........#",

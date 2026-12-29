@@ -698,6 +698,9 @@ class TestGameplayScreen(UITestCase):
                          ["Дополнительные ходы!"])
         self.assertEqual(popups[0]["big_number"], "+5")
         self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (4.0, 6.0))
+        from xorclone import theme
+        self.assertEqual(g.board._popup_number_color(popups[0], theme.AMBER),
+                         theme.AMBER)
 
         _key(g, Qt.Key.Key_Z)
         self.assertEqual(g.state.max_moves, initial)
@@ -727,9 +730,12 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.moves_used, 6)
         self.assertIn(f"Лимит: {initial} ходов", g.lbl_sub.text())
         popups = g.board.active_popups()
-        self.assertEqual([p["text"] for p in popups], ["Штраф ходами!"])
+        self.assertEqual([p["text"] for p in popups], ["Потеря запаса ходов!"])
         self.assertEqual(popups[0]["big_number"], "-5")
         self.assertEqual((popups[0]["gx"], popups[0]["gy"]), (4.0, 6.0))
+        from xorclone import theme
+        self.assertEqual(g.board._popup_number_color(popups[0], theme.AMBER),
+                         theme.RED)
 
         _key(g, Qt.Key.Key_Z)
         self.assertEqual(g.state.max_moves, initial)

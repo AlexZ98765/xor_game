@@ -1159,7 +1159,7 @@ class GamePage(QWidget):
                     )
                 elif extra < 0:
                     self.board.show_popup(
-                        "Штраф ходами!",
+                        "Потеря запаса ходов!",
                         "Ходов отнято:",
                         x, y, kind="surprise", big_number=f"{extra}",
                     )

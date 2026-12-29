@@ -1161,6 +1161,13 @@ class BoardView(QWidget):
         return [(popup, box) for popup, _m, box, _ax, _ay
                 in self._layout_popups(rect, cam_x, cam_y, cs)]
 
+    def _popup_number_color(self, popup: dict, accent: str) -> str:
+        """Negative move changes are highlighted in red."""
+        number = str(popup.get("big_number") or "").strip()
+        if number.startswith(("-", "\u2212")):
+            return theme.RED
+        return accent
+
     def _paint_popups(self, p: QPainter, rect: QRectF, cam_x: float,
                       cam_y: float, cs: float) -> None:
         if not self._popups:
@@ -1248,7 +1255,7 @@ class BoardView(QWidget):
                 else:
                     ty += th + gap
                 p.setFont(m["font_b"])
-                p.setPen(_c(accent, alpha))
+                p.setPen(_c(self._popup_number_color(popup, accent), alpha))
                 p.drawText(QRectF(x + pad_x, ty, w - 2.0 * pad_x, m["bh"]),
                            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                            str(popup["big_number"]))
