@@ -92,6 +92,39 @@ def draw_floor_cell(p: QPainter, x: float, y: float, size: float,
     p.drawEllipse(QPointF(x + size / 2.0, y + size / 2.0), dot, dot)
 
 
+_CRACK_PATHS: tuple[tuple[QPainterPath, float], ...] | None = None
+
+
+def _wall_crack_paths() -> tuple[tuple[QPainterPath, float], ...]:
+    """Masonry-seam crack (chosen variant 3): fractures follow brick joints."""
+    global _CRACK_PATHS
+    if _CRACK_PATHS is not None:
+        return _CRACK_PATHS
+    raw = (
+        ([(16.2, 1.2), (15.4, 3.6), (16.4, 5.2), (15.6, 6.8),
+          (16.2, 8.3)], 1.0),
+        ([(16.2, 8.3), (14.6, 7.7), (13.2, 8.6), (11.4, 8.0),
+          (10.1, 9.4)], 1.0),
+        ([(12.2, 8.3), (11.5, 10.4), (12.8, 12.0), (11.5, 13.8),
+          (12.2, 16.0)], 1.0),
+        ([(12.2, 16.0), (10.8, 15.5), (9.4, 16.4), (8.2, 16.0)], 0.95),
+        ([(8.2, 16.0), (7.4, 18.0), (8.8, 19.6), (8.2, 21.2),
+          (8.8, 22.3)], 0.95),
+        ([(18.3, 11.1), (19.2, 13.0), (18.4, 14.6), (19.4, 16.0)], 0.78),
+        ([(4.1, 16.0), (5.2, 17.1), (4.6, 18.6)], 0.72),
+        ([(8.2, 8.3), (7.3, 6.9), (8.0, 5.4)], 0.72),
+    )
+    paths = []
+    for points, width in raw:
+        path = QPainterPath()
+        path.moveTo(QPointF(*points[0]))
+        for pt in points[1:]:
+            path.lineTo(QPointF(*pt))
+        paths.append((path, width))
+    _CRACK_PATHS = tuple(paths)
+    return _CRACK_PATHS
+
+
 def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
     if ghost:
         r = QRectF(1.0, 1.0, 22.0, 22.0)
@@ -106,25 +139,10 @@ def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
         p.setBrush(NO_BRUSH)
         p.drawPath(path)
         if cracked:
-            crack = QPainterPath()
-            crack.moveTo(13.9, 2.6)
-            crack.lineTo(12.7, 5.4)
-            crack.lineTo(14.0, 7.5)
-            crack.lineTo(11.5, 10.2)
-            crack.lineTo(12.8, 13.4)
-            crack.lineTo(11.6, 17.2)
-            crack.lineTo(12.4, 20.4)
-            branch = QPainterPath()
-            branch.moveTo(14.0, 7.5)
-            branch.lineTo(16.1, 8.6)
-            branch.moveTo(11.5, 10.2)
-            branch.lineTo(8.9, 11.4)
-            branch.moveTo(12.8, 13.4)
-            branch.lineTo(15.0, 14.7)
-            p.setPen(_pen("#ffb86b", 0.9, 0.48))
-            p.drawPath(crack)
-            p.setPen(_pen("#ffb86b", 0.7, 0.42))
-            p.drawPath(branch)
+            p.setBrush(NO_BRUSH)
+            for path, width in _wall_crack_paths():
+                p.setPen(_pen("#ffb86b", width * 0.9, 0.48))
+                p.drawPath(path)
         return
 
     p.setPen(NO_PEN)
@@ -170,40 +188,14 @@ def _draw_wall(p: QPainter, cracked: bool = False, ghost: bool = False) -> None:
     p.restore()
 
     if cracked:
-        crack = QPainterPath()
-        crack.moveTo(14.0, 1.9)
-        crack.lineTo(12.7, 4.1)
-        crack.lineTo(14.1, 5.6)
-        crack.lineTo(11.6, 7.3)
-        crack.lineTo(13.1, 9.4)
-        crack.lineTo(10.4, 10.8)
-        crack.lineTo(12.2, 12.9)
-        crack.lineTo(11.1, 15.3)
-        crack.lineTo(13.4, 17.4)
-        crack.lineTo(11.8, 19.6)
-        crack.lineTo(12.4, 22.0)
-        branches = QPainterPath()
-        branches.moveTo(14.1, 5.6)
-        branches.lineTo(16.4, 6.6)
-        branches.lineTo(17.3, 8.4)
-        branches.moveTo(13.1, 9.4)
-        branches.lineTo(15.1, 10.6)
-        branches.lineTo(16.2, 12.3)
-        branches.moveTo(10.4, 10.8)
-        branches.lineTo(8.5, 11.6)
-        branches.lineTo(7.4, 13.1)
-        branches.moveTo(11.1, 15.3)
-        branches.lineTo(9.4, 16.7)
-        branches.lineTo(8.8, 18.6)
+        paths = _wall_crack_paths()
         p.setBrush(NO_BRUSH)
-        p.setPen(_pen("#2a1602", 1.55, 0.50))
-        p.drawPath(crack)
-        p.setPen(_pen("#2a1602", 1.15, 0.42))
-        p.drawPath(branches)
-        p.setPen(_pen("#ffc078", 1.05, 0.92))
-        p.drawPath(crack)
-        p.setPen(_pen("#ffc078", 0.72, 0.82))
-        p.drawPath(branches)
+        for path, width in paths:
+            p.setPen(_pen("#2a1602", width + 0.65, 0.50))
+            p.drawPath(path)
+        for path, width in paths:
+            p.setPen(_pen("#ffc078", width, 0.92))
+            p.drawPath(path)
 
 
 # ---------------------------------------------------------------------------
@@ -1774,16 +1766,16 @@ def _draw_crystal(p: QPainter, t: float) -> None:
     # Три золотистых блика на рёбрах кристалла: центр лежит на ребре,
     # а лучи расходятся и внутрь, и наружу. Размер и частота мигания разные.
     for sx, sy, base_r, speed, phase in (
-        (7.8, 7.1, 2.65, 3.4, 0.4),
-        (16.2, 7.1, 1.45, 7.0, 2.1),
-        (16.2, 16.9, 1.95, 5.1, 4.2),
+        (7.8, 7.1, 3.40, 3.4, 0.4),
+        (16.2, 7.1, 1.90, 7.0, 2.1),
+        (16.2, 16.9, 2.50, 5.1, 4.2),
     ):
         tw = 0.5 + 0.5 * math.sin(tt * speed + phase)
         a = 0.10 + 0.90 * tw
         r = base_r * (0.84 + 0.16 * tw)
-        _glow(p, sx, sy, r * 1.30, "#ffd166", 0.30 * a)
+        _glow(p, sx, sy, r * 1.30, "#ffd166", 0.32 * a)
         spark = QPainterPath()
-        w = max(0.16, r * 0.082)
+        w = max(0.18, r * 0.088)
         for dx, dy in ((1.0, 0.0), (-1.0, 0.0),
                        (0.0, 1.0), (0.0, -1.0)):
             px, py = -dy, dx
