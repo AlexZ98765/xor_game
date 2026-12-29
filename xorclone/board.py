@@ -786,7 +786,7 @@ class BoardView(QWidget):
                     color, label, pal = ("#ffd166", "+1",
                                          ["#fff4c2", "#ffd166", "#ffb347"])
                 elif what == "sun":
-                    color, label, pal = ("#ffe08a", "СВЕТ",
+                    color, label, pal = ("#ffe08a", "LIGHT",
                                          ["#ffffff", "#fff3b0", "#ffe08a", "#ffd166"])
                 elif what == "surprise":
                     color, label, pal = ("#f4f7ff", "X",

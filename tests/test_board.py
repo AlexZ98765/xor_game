@@ -213,7 +213,7 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertTrue(all(board._fog.revealed_bytes()))
         self.assertEqual(board._render_fog(board.board_rect().width(),
                                            board.devicePixelRatioF()), (None, None))
-        self.assertTrue(any(e["kind"] == "burst" and e.get("label") == "СВЕТ"
+        self.assertTrue(any(e["kind"] == "burst" and e.get("label") == "LIGHT"
                             for e in board._effects))
         self.assertFalse(board.grab().isNull())
 
