@@ -3135,6 +3135,8 @@ class TestMainWindowCustomFlow(QtCase):
         g.quick_save()
         _pump(20)
         self.assertIn("КАРТА 01", g.lbl_save.text())
+        self.assertIn("СОХР.", g.lbl_save.text())
+        self.assertIn("ОСТАЛОСЬ ХОДОВ: 1999", g.lbl_save.text())
         self.assertTrue(g.lbl_save.isVisible())
 
         g.start_level(2)

@@ -652,8 +652,8 @@ class GamePage(QWidget):
             f"background: rgba(62,230,255,0.10); "
             f"border: 1px solid rgba(62,230,255,0.35); "
             f"border-radius: 11px; "
-            f"padding: 0px 12px; "
-            f"font-size: 11px; font-weight: 700; letter-spacing: 0.5px;"
+            f"padding: 0px 4px; "
+            f"font-size: 10px; font-weight: 700; letter-spacing: 0px;"
         )
         self.lbl_save.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -1042,7 +1042,17 @@ class GamePage(QWidget):
             return
         lvl_num = qs[0].number
         prefix = "КАРТА" if qs[1] else "УР."
-        self.lbl_save.setText(f"● СОХРАНЕНО · {prefix} {lvl_num:02d} · F9")
+        saved_word = "СОХР." if qs[1] else "СОХРАНЕНО"
+        saved_state = qs[3]
+        moves_left = max(0, int(saved_state.moves_remaining))
+        self.lbl_save.setText(
+            f"● {saved_word} · {prefix} {lvl_num:02d}\n"
+            f"ОСТАЛОСЬ ХОДОВ: {moves_left}"
+        )
+        self.lbl_save.setToolTip(
+            f"Сохранение F5: {prefix.lower()} {lvl_num:02d}, "
+            f"осталось ходов: {moves_left}. Загрузить — F9"
+        )
         self.lbl_save.setVisible(True)
 
     def _on_minimap_clicked(self, gx: float, gy: float) -> None:

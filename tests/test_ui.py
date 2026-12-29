@@ -402,6 +402,33 @@ class TestGameplayScreen(UITestCase):
             self.assertEqual(widget.maximumHeight(), 36)
         self.assertFalse(win.menu.grab().isNull())
 
+    def test_quicksave_badge_shows_level_and_remaining_moves(self):
+        win, g = self._game()
+        self.assertFalse(g.lbl_save.isVisible())
+
+        _key(g, Qt.Key.Key_Right)  # 1 move
+        _key(g, Qt.Key.Key_F5)
+        self.assertTrue(g.lbl_save.isVisible())
+        text = g.lbl_save.text()
+        self.assertIn("УР. 01", text)
+        self.assertIn("ОСТАЛОСЬ ХОДОВ: 1999", text)
+        self.assertIn("F9", g.lbl_save.toolTip())
+
+        # The badge keeps the saved snapshot's moves even after new moves,
+        # and a repeated F5 updates both the level and remaining moves.
+        _key(g, Qt.Key.Key_Left)  # 2nd move
+        self.assertEqual(g.state.moves_remaining, 1998)
+        self.assertIn("ОСТАЛОСЬ ХОДОВ: 1999", g.lbl_save.text())
+        _key(g, Qt.Key.Key_F5)
+        self.assertIn("ОСТАЛОСЬ ХОДОВ: 1998", g.lbl_save.text())
+
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_F9)
+        self.assertEqual(g.state.active_pos(), (4, 5))
+        self.assertEqual(g.state.moves_remaining, 1998)
+        self.assertIn("УР. 01", g.lbl_save.text())
+        self.assertIn("ОСТАЛОСЬ ХОДОВ: 1998", g.lbl_save.text())
+
     def test_level_start_and_final_messages_with_macros(self):
         from xorclone.maps import LevelSettings
 
