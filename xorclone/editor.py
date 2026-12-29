@@ -647,7 +647,7 @@ class TilePalette(QWidget):
     tile_changed = Signal(str)
 
     COLS = 5
-    CELL = 38
+    CELL = 37
     GAP = 4
 
     def __init__(self, tile: str = "m", parent=None, order=None):

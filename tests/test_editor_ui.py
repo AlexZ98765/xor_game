@@ -1663,7 +1663,7 @@ class TestEditorPage(QtCase):
         self.assertTrue(editor.validation_of(0).ok)
         # the cracked wall and every extended object are offered as brushes
         editor.palette.set_tile("m")
-        for ch in "*!ruhqfeilLoNn><^vzXK":
+        for ch in "*!ruhqfeilLoNn><^vzXKO":
             editor.palette.set_tile(ch)
             self.assertEqual(editor.palette.tile, ch)
         editor.palette.set_tile("m")

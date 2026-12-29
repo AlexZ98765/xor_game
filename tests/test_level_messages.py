@@ -36,6 +36,7 @@ class TestLevelMessages(unittest.TestCase):
             "Фейерверк": "F",
             "Кукла": "d",
             "Кристалл": "K",
+            "Обсидиан": "O",
             "X-поле": "f",
             "Стеклянный забор": "l",
             "Каменный истукан": "i",
@@ -99,7 +100,7 @@ class TestLevelMessages(unittest.TestCase):
         raw = base64.b64decode(uri.split(",", 1)[1])
         self.assertEqual(raw[:8], b"\x89PNG\r\n\x1a\n")
         # Every tile, including the floor, can be rendered as a macro.
-        for ch in ("s", "K", "F", "f", "."):
+        for ch in ("s", "K", "O", "F", "f", "."):
             with self.subTest(ch=ch):
                 self.assertTrue(icon_data_uri(ch, 32).startswith("data:image/"))
 

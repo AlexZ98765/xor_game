@@ -64,6 +64,7 @@ PETARDA = 35        # "e" — petarda: slides like a doll, explodes in its own c
 FIREWORK = 36       # "F" — firework: slides like a doll; explodes on explosives/shields
 CRYSTAL = 37        # "K" — crystal: holds resting movers like a shield, shatters on hit
 CUSTOM_TELEPORT = 38  # "P" — configurable teleport paired by numeric ID
+OBSIDIAN = 39        # "O" — obsidian: dark crystal, broken only by the idol or a moving bomb
 
 PLAYER_NAMES = {0: "Questor", 1: "Magus"}
 
@@ -106,6 +107,7 @@ CHAR_TO_ICON = {
     "e": PETARDA,
     "F": FIREWORK,
     "K": CRYSTAL,
+    "O": OBSIDIAN,
     "P": CUSTOM_TELEPORT,
 }
 
@@ -148,6 +150,7 @@ ICON_TO_CHAR = {
     PETARDA: "e",
     FIREWORK: "F",
     CRYSTAL: "K",
+    OBSIDIAN: "O",
     CUSTOM_TELEPORT: "P",
 }
 
@@ -226,6 +229,7 @@ ACTIONS = {
     FENCE: (MVI_NONE, CT_PASS, 0, 0),
     GLASS: (MVI_NONE, CT_BLOCK, 0, 0),
     CRYSTAL: (MVI_NONE, CT_BLOCK, 0, 0),
+    OBSIDIAN: (MVI_NONE, CT_BLOCK, 0, 0),
     RAM: (MVI_NONE, CT_HARDPUSH, 0, ANY),
     LEVER: (MVI_NONE, CT_PASS, 0, 0),
     PLATE: (MVI_NONE, CT_PASS, 0, 0),
@@ -749,6 +753,16 @@ class GameState:
             if from_obj in GRAVITY_MOVERS and mv.moves_count > 0:
                 return CT_PASS
             return CT_BLOCK
+        if to == OBSIDIAN:
+            # Dark crystal: holds resting or pushed objects exactly like the
+            # ordinary crystal.  Only the stone idol and bombs that are
+            # already travelling break through it; fish, birds and all other
+            # movers just stop against it and leave it intact.
+            if from_obj == RAM:
+                return CT_PASS
+            if from_obj in BOMB_ICONS and mv.moves_count > 0:
+                return CT_PASS
+            return CT_BLOCK
         if to == GLASS:
             if from_obj == RAM:
                 return CT_PASS
@@ -934,6 +948,8 @@ class GameState:
                         events.append(("glass_destroyed", cmv.to_x, cmv.to_y))
                     elif destroyed == CRYSTAL:
                         events.append(("crystal_destroyed", cmv.to_x, cmv.to_y))
+                    elif destroyed == OBSIDIAN:
+                        events.append(("obsidian_destroyed", cmv.to_x, cmv.to_y))
                     self._enter_cell(cmv.to_x, cmv.to_y)
                     cmv.from_x = cmv.to_x
                     cmv.from_y = cmv.to_y
@@ -1009,6 +1025,8 @@ class GameState:
                 self._activate_surprise(bx, by)
             elif icon == CRYSTAL:
                 self.events.append(("crystal_destroyed", bx, by))
+            elif icon == OBSIDIAN:
+                self.events.append(("obsidian_destroyed", bx, by))
         self.events.append((
             "explode", FIREWORK, fx, fy, tuple(cells), direction,
         ))
@@ -1120,6 +1138,8 @@ class GameState:
                 self._activate_surprise(x, y)
             elif icon == CRYSTAL:
                 self.events.append(("crystal_destroyed", x, y))
+            elif icon == OBSIDIAN:
+                self.events.append(("obsidian_destroyed", x, y))
 
         self.events.append(("explode", bomb, bombx, bomby, tuple(cells), detdir))
 
@@ -1223,6 +1243,8 @@ class GameState:
                     self.events.append(("fence_destroyed", nx, ny))
                 elif destroyed == CRYSTAL:
                     self.events.append(("crystal_destroyed", nx, ny))
+                elif destroyed == OBSIDIAN:
+                    self.events.append(("obsidian_destroyed", nx, ny))
                 self._enter_cell(nx, ny)
                 omv.from_x, omv.from_y = nx, ny
             elif res == CT_DESTROY:
@@ -1270,7 +1292,10 @@ class GameState:
                     self.events.append(("glass_destroyed", nx, ny))
                 elif destroyed == CRYSTAL:
                     self.events.append(("crystal_destroyed", nx, ny))
-                if destroyed in (H_FIELD, V_FIELD, FENCE, GLASS, CRYSTAL):
+                elif destroyed == OBSIDIAN:
+                    self.events.append(("obsidian_destroyed", nx, ny))
+                if destroyed in (H_FIELD, V_FIELD, FENCE, GLASS, CRYSTAL,
+                                 OBSIDIAN):
                     if (nx, ny) not in wake_cells:
                         wake_cells.append((nx, ny))
                 self._enter_cell(nx, ny)
@@ -1399,6 +1424,8 @@ class GameState:
             self.events.append(("fence_destroyed", omv.to_x, omv.to_y))
         elif destroyed == CRYSTAL:
             self.events.append(("crystal_destroyed", omv.to_x, omv.to_y))
+        elif destroyed == OBSIDIAN:
+            self.events.append(("obsidian_destroyed", omv.to_x, omv.to_y))
         self._enter_cell(omv.to_x, omv.to_y)
         self._vacate_cell(pmv.from_x, pmv.from_y)
         grid[pmv.to_y * W + pmv.to_x] = pmv.from_obj
@@ -1506,7 +1533,7 @@ class GameState:
             kind = ev[0]
             if kind in ("mask_destroyed", "wall_cracked", "wall_broken",
                         "fence_destroyed", "glass_destroyed", "field_destroyed",
-                        "crystal_destroyed"):
+                        "crystal_destroyed", "obsidian_destroyed"):
                 self._trigger_message(ev[1], ev[2])
             elif kind == "toggle":
                 self._trigger_message(ev[2], ev[3])
@@ -1704,6 +1731,8 @@ class GameState:
                     self.events.append(("fence_destroyed", pmv.to_x, pmv.to_y))
                 elif destroyed == CRYSTAL:
                     self.events.append(("crystal_destroyed", pmv.to_x, pmv.to_y))
+                elif destroyed == OBSIDIAN:
+                    self.events.append(("obsidian_destroyed", pmv.to_x, pmv.to_y))
                 self._enter_cell(pmv.to_x, pmv.to_y)
                 self._process_old_pos(pmv)
                 self.players[p] = (pmv.to_x, pmv.to_y)

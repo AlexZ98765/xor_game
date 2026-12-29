@@ -25,6 +25,7 @@ from xorclone.engine import (
     LEVER_GATE,
     LEFT,
     MASK,
+    OBSIDIAN,
     PLATE,
     PLATE_GATE,
     PLAYER0,
@@ -661,6 +662,7 @@ class TestExtendedObjects(unittest.TestCase):
             ("f", ("fence_destroyed", 6, 5)),
             ("l", ("glass_destroyed", 6, 5)),
             ("K", ("crystal_destroyed", 6, 5)),
+            ("O", ("obsidian_destroyed", 6, 5)),
         ):
             with self.subTest(support=support):
                 st = GameState(room((1, 1, 15, 15), {
@@ -2036,6 +2038,184 @@ class TestCrystal(unittest.TestCase):
         self.assertIn(("crystal_destroyed", 9, 12), st.events)
         self.assertTrue(st.undo())
         self.assertEqual(st.icon_at(9, 12), CRYSTAL)
+
+
+class TestObsidian(unittest.TestCase):
+    def test_obsidian_holds_resting_and_pushed_active_elements(self):
+        # A resting fish / bomb on top of the obsidian does not break it.
+        for ch, icon in (("s", FISH), ("b", H_BOMB)):
+            with self.subTest(resting=ch):
+                st = GameState(room((1, 1, 15, 15), {
+                    (5, 5): ch, (5, 6): "O",
+                    (2, 12): "A", (4, 12): "B",
+                }))
+                self.assertEqual(st.icon_at(5, 5), icon)
+                st.do_move(RIGHT)
+                self.assertEqual(st.icon_at(5, 5), icon)
+                self.assertEqual(st.icon_at(5, 6), OBSIDIAN)
+                self.assertNotIn("explode", [e[0] for e in st.events])
+                self.assertNotIn("obsidian_destroyed",
+                                 [e[0] for e in st.events])
+
+        # Pushing a fish/bomb horizontally onto the obsidian as a support
+        # holds it on top without shattering the obsidian.
+        for ch, icon in (("s", FISH), ("b", H_BOMB)):
+            with self.subTest(pushed=ch):
+                st = GameState(room((1, 1, 15, 15), {
+                    (4, 5): "A", (5, 5): ch, (5, 6): "m",
+                    (6, 6): "O", (2, 12): "B",
+                }))
+                st.do_move(RIGHT)
+                self.assertEqual(st.active_pos(), (5, 5))
+                self.assertEqual(st.icon_at(6, 5), icon)
+                self.assertEqual(st.icon_at(6, 6), OBSIDIAN)
+                self.assertNotIn("obsidian_destroyed",
+                                 [e[0] for e in st.events])
+                self.assertNotIn("explode", [e[0] for e in st.events])
+                self.assertEqual(st.moves_used, 1)
+
+    def test_fish_and_birds_cannot_break_obsidian(self):
+        fixtures = (
+            ("s", FISH, {
+                (6, 6): "A", (5, 6): "m", (5, 5): "s",
+                (5, 7): "O", (2, 12): "B",
+            }, LEFT, RIGHT, (5, 6), (5, 7)),
+            ("c", CHICKEN, {
+                (4, 6): "A", (4, 5): "m", (5, 5): "c",
+                (3, 5): "O", (2, 12): "B",
+            }, UP, DOWN, (4, 5), (3, 5)),
+            ("r", SWIFT, {
+                (6, 4): "A", (5, 4): "m", (5, 5): "r",
+                (5, 3): "O", (2, 12): "B",
+            }, LEFT, RIGHT, (5, 4), (5, 3)),
+            ("u", BALLOON, {
+                (6, 6): "A", (6, 5): "m", (5, 5): "u",
+                (7, 5): "O", (2, 12): "B",
+            }, UP, DOWN, (6, 5), (7, 5)),
+        )
+        for ch, icon, placements, first, second, stop, crystal in fixtures:
+            with self.subTest(mover=ch):
+                st = GameState(room((1, 1, 15, 15), placements))
+                st.do_move(first)
+                st.do_move(second)
+                self.assertEqual(st.icon_at(*stop), icon)
+                self.assertEqual(st.icon_at(*crystal), OBSIDIAN)
+                self.assertEqual(st.grid.count(OBSIDIAN), 1)
+                self.assertNotIn("obsidian_destroyed",
+                                 [e[0] for e in st.events])
+                self.assertNotIn("explode", [e[0] for e in st.events])
+                self.assertEqual(st.moves_used, 2)
+                self.assertTrue(st.undo())
+                self.assertEqual(st.icon_at(*crystal), OBSIDIAN)
+                self.assertEqual(st.moves_used, 1)
+
+    def test_moving_bombs_break_obsidian_without_exploding(self):
+        fixtures = (
+            ("b", H_BOMB, {
+                (6, 6): "A", (5, 6): "m", (5, 5): "b",
+                (5, 7): "O", (2, 12): "B",
+            }, LEFT, RIGHT, (5, 7), (5, 15)),
+            ("p", V_BOMB, {
+                (4, 6): "A", (4, 5): "m", (5, 5): "p",
+                (3, 5): "O", (2, 12): "B",
+            }, UP, DOWN, (3, 5), (1, 5)),
+            ("h", UP_BOMB, {
+                (6, 4): "A", (5, 4): "m", (5, 5): "h",
+                (5, 3): "O", (2, 12): "B",
+            }, LEFT, RIGHT, (5, 3), (5, 1)),
+            ("q", RIGHT_BOMB, {
+                (6, 6): "A", (6, 5): "m", (5, 5): "q",
+                (7, 5): "O", (2, 12): "B",
+            }, UP, DOWN, (7, 5), (15, 5)),
+        )
+        for ch, icon, placements, first, second, crystal, finish in fixtures:
+            with self.subTest(bomb=ch):
+                st = GameState(room((1, 1, 15, 15), placements))
+                st.do_move(first)
+                st.do_move(second)
+                self.assertEqual(st.grid.count(OBSIDIAN), 0)
+                self.assertIn(("obsidian_destroyed", *crystal), st.events)
+                self.assertNotIn("explode", [e[0] for e in st.events])
+                self.assertEqual(st.icon_at(*finish), icon)
+                self.assertEqual(st.grid.count(icon), 1)
+                self.assertEqual(st.moves_used, 2)
+                self.assertTrue(st.undo())
+                self.assertEqual(st.icon_at(*crystal), OBSIDIAN)
+                self.assertEqual(st.icon_at(5, 5), icon)
+                self.assertEqual(st.grid.count(OBSIDIAN), 1)
+
+    def test_shield_pushed_objects_and_sliders_cannot_break_obsidian(self):
+        # Pushing a fish/bomb into the obsidian's side is blocked.
+        for ch, icon in (("s", FISH), ("b", H_BOMB)):
+            with self.subTest(pushed=ch):
+                st = GameState(room((1, 1, 15, 15), {
+                    (4, 5): "A", (5, 5): ch, (6, 5): "O", (2, 12): "B",
+                }))
+                st.do_move(RIGHT)
+                self.assertEqual((st.active_pos(), st.moves_used),
+                                 ((4, 5), 0))
+                self.assertEqual(st.icon_at(5, 5), icon)
+                self.assertEqual(st.icon_at(6, 5), OBSIDIAN)
+                self.assertNotIn("obsidian_destroyed",
+                                 [e[0] for e in st.events])
+
+        # Walking into the obsidian: blocked, obsidian stays, move fails.
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "A", (5, 5): "O", (2, 12): "B",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual((st.active_pos(), st.moves_used), ((4, 5), 0))
+        self.assertEqual(st.icon_at(5, 5), OBSIDIAN)
+        self.assertNotIn("obsidian_destroyed", [e[0] for e in st.events])
+
+        # Doll, petarda and firework stop in front of the obsidian.
+        for obj in ("d", "e", "F"):
+            with self.subTest(obj=obj):
+                st = GameState(room((1, 1, 15, 15), {
+                    (2, 5): "A", (3, 5): obj, (6, 5): "O", (2, 12): "B",
+                }))
+                st.do_move(RIGHT)
+                self.assertEqual(st.active_pos(), (3, 5))
+                self.assertEqual(st.moves_used, 1)
+                self.assertEqual(char_at(st, 5, 5), obj)
+                self.assertEqual(st.icon_at(6, 5), OBSIDIAN)
+                self.assertNotIn("obsidian_destroyed",
+                                 [e[0] for e in st.events])
+                self.assertNotIn("explode", [e[0] for e in st.events])
+
+    def test_stone_idol_shatters_obsidian_and_continues_sliding(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (4, 5): "A", (5, 5): "i", (6, 5): "O", (7, 5): "#",
+            (2, 12): "B",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertEqual(st.icon_at(5, 5), PLAYER0)
+        self.assertEqual(st.grid.count(OBSIDIAN), 0)
+        self.assertEqual(st.grid.count(RAM), 0)
+        self.assertIn(("obsidian_destroyed", 6, 5), st.events)
+        self.assertIn(("wall_cracked", 7, 5), st.events)
+        self.assertEqual(st.icon_at(7, 5), CRACKED_WALL)
+        self.assertEqual(st.moves_used, 1)
+        self.assertTrue(st.undo())
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.icon_at(5, 5), RAM)
+        self.assertEqual(st.icon_at(6, 5), OBSIDIAN)
+        self.assertEqual(st.icon_at(7, 5), WALL)
+
+    def test_explosion_destroys_obsidian(self):
+        st = GameState(room((1, 1, 15, 15), {
+            (10, 10): "A", (10, 9): "b", (10, 12): "b",
+            (9, 12): "O", (2, 14): "B",
+        }))
+        st.do_move(RIGHT)  # falling bomb hits the lower bomb; blast clears (9,12)
+        self.assertEqual(st.icon_at(9, 12), SPACE)
+        self.assertEqual(st.grid.count(OBSIDIAN), 0)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertIn((9, 12, OBSIDIAN), explode[4])
+        self.assertIn(("obsidian_destroyed", 9, 12), st.events)
+        self.assertTrue(st.undo())
+        self.assertEqual(st.icon_at(9, 12), OBSIDIAN)
 
 
 class TestDenseFog(unittest.TestCase):

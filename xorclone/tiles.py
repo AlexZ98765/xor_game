@@ -1952,6 +1952,94 @@ def _draw_crystal(p: QPainter, t: float) -> None:
         p.drawEllipse(QPointF(sx, sy), core, core)
 
 
+def _draw_obsidian(p: QPainter, t: float) -> None:
+    """Обсидиан ``O``: тёмный гранёный кристалл с фиолетовыми гранями."""
+    tt = t or 0.0
+    pulse = 0.5 + 0.5 * math.sin(tt * 2.8)
+    _glow(p, 12.0, 12.0, 11.8, "#8b5cf6", 0.20 + 0.08 * pulse)
+    _glow(p, 12.0, 12.0, 7.2, "#4c1d95", 0.26 + 0.08 * pulse)
+
+    top = (12.0, 2.2)
+    right = (20.4, 12.0)
+    bottom = (12.0, 21.8)
+    left = (3.6, 12.0)
+    center = (12.0, 12.0)
+    faces = (
+        (top, right, "#6d5bd0", "#2a1b5e", 12.0, 2.2, 20.4, 12.0),
+        (right, bottom, "#3a2a78", "#120a26", 20.4, 12.0, 12.0, 21.8),
+        (bottom, left, "#1a1033", "#4a2a86", 12.0, 21.8, 3.6, 12.0),
+        (left, top, "#4f3b9e", "#9a86e8", 3.6, 12.0, 12.0, 2.2),
+    )
+    for a, b, col_a, col_b, gx1, gy1, gx2, gy2 in faces:
+        path = QPainterPath()
+        path.moveTo(QPointF(*center))
+        path.lineTo(QPointF(*a))
+        path.lineTo(QPointF(*b))
+        path.closeSubpath()
+        g = QLinearGradient(QPointF(gx1, gy1), QPointF(gx2, gy2))
+        g.setColorAt(0.0, QColor(col_a))
+        g.setColorAt(1.0, QColor(col_b))
+        p.setBrush(QBrush(g))
+        p.setPen(_pen("#b9a7ff", 0.9, 0.9))
+        p.drawPath(path)
+
+    # Тёмная внутренняя огранка и холодное фиолетовое ядро.
+    inner = ((12.0, 7.0), (16.4, 12.0), (12.0, 17.0), (7.6, 12.0))
+    p.setBrush(NO_BRUSH)
+    p.setPen(_pen("#d8ccff", 0.5, 0.45))
+    p.drawPolygon(QPolygonF([QPointF(*pt) for pt in inner]))
+    for ix, iy in inner:
+        p.drawLine(QPointF(ix, iy), QPointF(12.0, 12.0))
+
+    core = QRadialGradient(QPointF(12.0, 12.0),
+                           4.2 + 0.3 * math.sin(tt * 3.8))
+    core.setColorAt(0.0, _c("#f5f0ff", 0.95))
+    core.setColorAt(0.35, _c("#b79cff", 0.50))
+    core.setColorAt(1.0, _c("#3b1878", 0.0))
+    p.setPen(NO_PEN)
+    p.setBrush(QBrush(core))
+    p.drawEllipse(QPointF(12.0, 12.0), 4.2, 4.2)
+
+    p.setPen(_pen("#d4c8ff", 1.0, 0.9))
+    p.setBrush(NO_BRUSH)
+    p.drawPolygon(QPolygonF([QPointF(*pt)
+                             for pt in (top, right, bottom, left)]))
+
+    # Три холодных блика на рёбрах — в отличие от золотых искр обычного
+    # кристалла, у обсидиана они приглушённые сиреневые.
+    for sx, sy, base_r, speed, phase in (
+        (7.8, 7.1, 2.90, 3.0, 0.7),
+        (16.2, 7.1, 1.70, 6.2, 2.4),
+        (16.2, 16.9, 2.20, 4.7, 4.0),
+    ):
+        tw = 0.5 + 0.5 * math.sin(tt * speed + phase)
+        a = 0.08 + 0.82 * tw
+        r = base_r * (0.84 + 0.16 * tw)
+        _glow(p, sx, sy, r * 1.30, "#b794ff", 0.30 * a)
+        spark = QPainterPath()
+        w = max(0.18, r * 0.088)
+        for dx, dy in ((1.0, 0.0), (-1.0, 0.0),
+                       (0.0, 1.0), (0.0, -1.0)):
+            px, py = -dy, dx
+            spark.moveTo(sx + dx * r, sy + dy * r)
+            spark.lineTo(sx + px * w, sy + py * w)
+            spark.lineTo(sx - px * w, sy - py * w)
+            spark.closeSubpath()
+        spark.setFillRule(Qt.FillRule.WindingFill)
+        grad = QRadialGradient(QPointF(sx, sy), r)
+        grad.setColorAt(0.0, _c("#ffffff", a))
+        grad.setColorAt(0.16, _c("#eee8ff", 0.96 * a))
+        grad.setColorAt(0.42, _c("#c9b4ff", 0.74 * a))
+        grad.setColorAt(0.74, _c("#8b5cf6", 0.32 * a))
+        grad.setColorAt(1.0, _c("#6d4bd6", 0.0))
+        p.setPen(NO_PEN)
+        p.setBrush(QBrush(grad))
+        p.drawPath(spark)
+        p.setBrush(_c("#f3eeff", 0.92 * a))
+        core = max(0.26, r * 0.15)
+        p.drawEllipse(QPointF(sx, sy), core, core)
+
+
 def _draw_ram(p: QPainter, t: float) -> None:
     """Stone idol (ram): a regular octagon with a slightly turned face."""
     _glow(p, 12.0, 12.0, 12.4, "#b9c6e0", 0.22)
@@ -2570,6 +2658,7 @@ HANDLERS = {
     "f": lambda p, t, **k: _draw_fence(p, t),
     "l": lambda p, t, **k: _draw_glass(p, t),
     "K": lambda p, t, **k: _draw_crystal(p, t),
+    "O": lambda p, t, **k: _draw_obsidian(p, t),
     "i": lambda p, t, **k: _draw_ram(p, t),
     "L": lambda p, t, lever_on=False, **k: _draw_lever(p, t, lever_on),
     "o": lambda p, t, **k: _draw_plate(p, t),

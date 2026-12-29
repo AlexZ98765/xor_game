@@ -1552,6 +1552,14 @@ class TestFieldTileVisuals(UITestCase):
                             outside += 1
                 self.assertEqual(outside, 0)
 
+    def test_obsidian_is_a_dark_violet_crystal(self):
+        kr, kg, kb = self._avg_rgb("K")
+        orr, og, ob = self._avg_rgb("O")
+        lum_k = 0.299 * kr + 0.587 * kg + 0.114 * kb
+        lum_o = 0.299 * orr + 0.587 * og + 0.114 * ob
+        self.assertLess(lum_o, lum_k * 0.72)
+        self.assertGreater(ob, orr)
+
     def test_h_field_is_cyan_waves_v_field_green_diamonds(self):
         from xorclone import help as help_page
         from xorclone.levelkit import TILE_NAMES
@@ -1577,7 +1585,7 @@ class TestFieldTileVisuals(UITestCase):
 
         from xorclone.levelkit import NEW_OBJECT_CHARS
         new_chars = [char for char, *_ in LEGEND_NEW]
-        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzXF KP~".replace(" ", "")))
+        self.assertEqual(set(new_chars), set("*!ruhqfeilLoNn><^vzXFKOP~".replace(" ", "")))
         self.assertEqual(set(new_chars), set(NEW_OBJECT_CHARS))
         self.assertEqual(len(new_chars), len(set(new_chars)))
         old_chars = {char for char, *_ in LEGEND}

@@ -445,11 +445,13 @@ class BoardResizeTestCase(unittest.TestCase):
 
     def test_glass_and_crystal_are_in_animated_layer_not_static_base(self):
         rows = room((4, 4, 10, 10), {
-            (4, 5): "A", (6, 5): "l", (7, 5): "K", (4, 8): "B",
+            (4, 5): "A", (6, 5): "l", (7, 5): "K", (8, 5): "O",
+            (4, 8): "B",
         })
         board = self.make_board(rows)
         self.assertIn((6, 5, "l"), board._fields)
         self.assertIn((7, 5, "K"), board._fields)
+        self.assertIn((8, 5, "O"), board._fields)
         self.app.processEvents()
         self.assertFalse(board.grab().isNull())
 
@@ -466,7 +468,7 @@ class BoardResizeTestCase(unittest.TestCase):
             p.end()
             return img
 
-        for ch in ("l", "K"):
+        for ch in ("l", "K", "O"):
             with self.subTest(ch=ch):
                 a = render(ch, 0.0)
                 b = render(ch, 0.9)

@@ -267,7 +267,7 @@ class TestValidate(unittest.TestCase):
         problems = gravity_support_problems(floating)
         self.assertEqual([(x, y) for x, y, _ in problems], [(6, 8)])
         # a wall, a mask or an H-field below makes it valid
-        for support in ("#", "m", "g", "d", "K"):
+        for support in ("#", "m", "g", "d", "K", "O"):
             with self.subTest(support=support):
                 rows = rows_with(**{"6,8": "s", f"6,9": support})
                 self.assertTrue(validate_rows(rows, check_gravity=True).ok,
@@ -293,7 +293,7 @@ class TestValidate(unittest.TestCase):
                 # H-field passes leftward runners: not a support
                 self.assertFalse(validate_rows(rows_with(**{"12,10": obj, "11,10": "g"}),
                                                check_gravity=True).ok)
-                for support in ("#", "w", "d", "m", "K"):
+                for support in ("#", "w", "d", "m", "K", "O"):
                     rows = rows_with(**{"12,10": obj, f"11,10": support})
                     self.assertTrue(validate_rows(rows, check_gravity=True).ok,
                                     validate_rows(rows, check_gravity=True).errors)
@@ -308,9 +308,9 @@ class TestValidate(unittest.TestCase):
     def test_palette_covers_every_editor_character(self):
         # Every tile (including the cracked wall and all extended objects) is
         # available as an editor brush, in palette order.
-        self.assertEqual(len(TILE_ORDER), 39)
+        self.assertEqual(len(TILE_ORDER), 40)
         self.assertEqual(set(TILE_ORDER), set(TILE_NAMES))
-        expected = set(".mscgwbpdxt*GTAB#!ruhqfeilLoNn><^vzXFKT P".replace(" ", ""))
+        expected = set(".mscgwbpdxt*GTAB#!ruhqfeilLoNn><^vzXFKOT P".replace(" ", ""))
         self.assertEqual(set(TILE_ORDER), expected)
         self.assertIn("!", TILE_ORDER)
         self.assertIn("!", TILE_NAMES)
@@ -456,7 +456,7 @@ class TestValidate(unittest.TestCase):
             return make_rows(((1, 1, 30, 30),), base)
 
         # Every new symbol is accepted by validation and the engine.
-        symbols = "*!ruhqfeilLoNn><^vzXK"
+        symbols = "*!ruhqfeilLoNn><^vzXKO"
         placements = {}
         x = 3
         for ch in symbols:
@@ -475,11 +475,15 @@ class TestValidate(unittest.TestCase):
             (8, 5): "q", (9, 5): "#",
             (11, 5): "r", (11, 4): "#",
             (14, 5): "h", (14, 4): "#",
-            # Crystal is a firm support from every side, like a shield.
+            # Crystal and obsidian are firm supports from every side.
             (17, 5): "u", (18, 5): "K",
             (20, 5): "q", (21, 5): "K",
             (11, 8): "r", (11, 7): "K",
             (14, 8): "h", (14, 7): "K",
+            (17, 9): "u", (18, 9): "O",
+            (20, 9): "q", (21, 9): "O",
+            (11, 12): "r", (11, 11): "O",
+            (14, 12): "h", (14, 11): "O",
         })
         v = validate_rows(valid, check_gravity=True)
         self.assertTrue(v.ok, v.errors)

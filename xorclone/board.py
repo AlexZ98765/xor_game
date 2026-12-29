@@ -16,8 +16,8 @@ from PySide6.QtWidgets import QWidget
 from . import animations, config, level_messages, theme, tiles
 from .engine import (
     BALLOON, CHICKEN, CRYSTAL, CUSTOM_TELEPORT, DOLL, EXIT, FENCE, FIREWORK,
-    FISH, GLASS, H_BOMB, H_FIELD, ICON_TO_CHAR, MASK, PETARDA, PLATE_GATE,
-    PLAYER0, PLAYER1, RAM, RIGHT_BOMB, SWIFT, TELEPORT, UP_BOMB,
+    FISH, GLASS, H_BOMB, H_FIELD, ICON_TO_CHAR, MASK, OBSIDIAN, PETARDA,
+    PLATE_GATE, PLAYER0, PLAYER1, RAM, RIGHT_BOMB, SWIFT, TELEPORT, UP_BOMB,
     V_BOMB, V_FIELD, GameState, W, H,
 )
 from .fog import (
@@ -628,6 +628,7 @@ class BoardView(QWidget):
             elif icon == FENCE: self._fields.append((idx % W, idx // W, "f"))
             elif icon == GLASS: self._fields.append((idx % W, idx // W, "l"))
             elif icon == CRYSTAL: self._fields.append((idx % W, idx // W, "K"))
+            elif icon == OBSIDIAN: self._fields.append((idx % W, idx // W, "O"))
             elif icon == PLATE_GATE:
                 x, y = idx % W, idx // W
                 self._animated_gates.append((x, y, st.gate_open_at(x, y)))
@@ -827,6 +828,10 @@ class BoardView(QWidget):
                 _, x, y = ev
                 self._effects.append({"kind": "burst", "t0": t0, "dur": 0.5, "x": x, "y": y, "color": "#9ff3ff", "label": None, "scale": 0.7, "particles": _particles(seed, 14, 0.7, 2.8, 0.6, 1.5, ["#ffffff", "#d9fbff", "#8fe8ff", "#b388ff"])})
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": x, "y": y, "color": "#9ff3ff", "max_cells": 0.9, "width": 0.10})
+            elif kind == "obsidian_destroyed":
+                _, x, y = ev
+                self._effects.append({"kind": "burst", "t0": t0, "dur": 0.5, "x": x, "y": y, "color": "#8b5cf6", "label": None, "scale": 0.7, "particles": _particles(seed, 14, 0.7, 2.8, 0.6, 1.5, ["#f3eeff", "#c9b4ff", "#8b5cf6", "#3b1878"])})
+                self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": x, "y": y, "color": "#8b5cf6", "max_cells": 0.9, "width": 0.10})
             elif kind == "spikes_destroy":
                 _, _icon, fx, fy, tx, ty = ev
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.35, "x": tx, "y": ty, "color": "#ff5c7a", "max_cells": 0.9, "width": 0.11})
@@ -1335,7 +1340,7 @@ class BoardView(QWidget):
                     if (gx, gy) in anim_lookup:
                         continue
                     ch = ICON_TO_CHAR[st.grid[base + gx]]
-                    if ch in (".", "g", "w", "f", "l", "K", "G", "T", "P", "N", "A", "B", "?"):
+                    if ch in (".", "g", "w", "f", "l", "K", "O", "G", "T", "P", "N", "A", "B", "?"):
                         continue
                     tx, ty = (gx - vx) * cs, (gy - vy) * cs
                     tiles.draw_tile(
@@ -1395,7 +1400,7 @@ class BoardView(QWidget):
 
             ch = ICON_TO_CHAR[new_grid[gy * W + gx]]
             st = self.state
-            if ch not in (".", "g", "w", "f", "l", "K", "G", "T", "P", "N", "A", "B", "?"):
+            if ch not in (".", "g", "w", "f", "l", "K", "O", "G", "T", "P", "N", "A", "B", "?"):
                 tiles.draw_tile(
                     p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis,
                     exit_open=exit_open,

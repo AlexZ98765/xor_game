@@ -86,6 +86,7 @@ MINI_COLORS = {
     "f": "#c89b6a",   # wattle fence
     "l": "#9fe8ff",   # glass fence
     "K": "#7df9ff",   # crystal
+    "O": "#8b5cf6",   # obsidian: dark violet crystal
     "L": "#ffd166",   # lever
     "o": "#ffb347",   # pressure plate
     "n": "#ff8f6b",   # lever gate
@@ -1177,8 +1178,9 @@ class GamePage(QWidget):
         if "field_destroyed" in names:
             self.audio.play("sizzle")
         if any(n in names for n in ("fence_destroyed", "glass_destroyed",
-                                    "crystal_destroyed", "spikes_destroy",
-                                    "wall_cracked", "wall_broken")):
+                                    "crystal_destroyed", "obsidian_destroyed",
+                                    "spikes_destroy", "wall_cracked",
+                                    "wall_broken")):
             self.audio.play("impact")
 
         if slides:
