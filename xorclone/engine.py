@@ -1060,8 +1060,11 @@ class GameState:
             ))
         self._spawn_blast_chains(specs)
 
-    def _explode_process_detonator(self, detlnk: _Link) -> None:
-        detmv = detlnk.xmv
+    def _explode_process_detonator(self, detlnk: _Link | None,
+                                   detmv: Move | None = None
+                                   ) -> list[tuple[int, int, int]]:
+        if detmv is None:
+            detmv = detlnk.xmv
         bombx, bomby = detmv.to_x, detmv.to_y
         bomb = self.grid[bomby * W + bombx]
         exp_x = [detmv.from_x, bombx, 0, 0]
@@ -1086,11 +1089,12 @@ class GameState:
             exp_x[3] = bombx
             exp_y[3] = bomby + 1
         else:
-            return
+            return []
 
         cells: list[tuple[int, int, int]] = []
         cleared: list[tuple[int, int]] = []
         dead: list[int] = []
+        seen: set[int] = set()
         for i in range(4):
             if not exp[i]:
                 continue
@@ -1098,6 +1102,9 @@ class GameState:
             if x <= 0 or x > W - 2 or y <= 0 or y > H - 2:
                 continue
             idx = y * W + x
+            if idx in seen:
+                continue
+            seen.add(idx)
             icon = self.grid[idx]
             self._destroy_device(idx)
             self.grid[idx] = SPACE
@@ -1123,10 +1130,11 @@ class GameState:
                 if not self.alive[p]:
                     self.players[p] = None
 
-        if detmv.chain is not None:
-            detlnk.xmv = detmv.chain
-        else:
-            self._mvlist.unlink(detlnk)
+        if detlnk is not None:
+            if detmv.chain is not None:
+                detlnk.xmv = detmv.chain
+            else:
+                self._mvlist.unlink(detlnk)
 
         # Every cleared cell may now be entered by any gravity object from any
         # of its four sides (falling, rising, running left or flying right).
@@ -1138,7 +1146,12 @@ class GameState:
                 (cx - 1, cy, RIGHT),
                 (cx + 1, cy, LEFT),
             ))
+        if detlnk is None:
+            # Standalone blast (e.g. pushed idol hit a bomb): let the caller
+            # place the shield first, then wake falling chains.
+            return specs
         self._spawn_blast_chains(specs)
+        return []
 
     def _spawn_blast_chains(self, specs: Iterable[tuple[int, int, int]]) -> None:
         """Wake gravity movers next to cells cleared by an explosion.
@@ -1240,6 +1253,7 @@ class GameState:
         omv = Move(ram_x0, ram_y0, 0, pmv.dir)
         moved = False
         wake_cells: list[tuple[int, int]] = []
+        blast_specs: list[tuple[int, int, int]] = []
         while True:
             res = self._move_object_init(omv)
             if res == CT_PASS:
@@ -1263,6 +1277,12 @@ class GameState:
                 omv.from_x, omv.from_y = nx, ny
                 moved = True
                 continue
+            if res == CT_EXPLODE and omv.to_obj in BOMB_ICONS:
+                # The idol triggers a bomb: the explosion consumes the idol
+                # and bomb; the shield still advances into the idol's old cell.
+                blast_specs = self._explode_process_detonator(None, omv)
+                moved = True
+                break
             if res == CT_DESTROY:
                 self.events.append(("spikes_destroy", RAM, omv.from_x, omv.from_y,
                                     omv.to_x, omv.to_y))
@@ -1298,6 +1318,8 @@ class GameState:
         self.events.append(("move", pmv.from_obj, pmv.from_x, pmv.from_y,
                             ram_x0, ram_y0))
         self._enter_cell(ram_x0, ram_y0)
+        if blast_specs:
+            self._spawn_blast_chains(blast_specs)
         self._process_old_pos(pmv)
         self.players[self.cur] = (ram_x0, ram_y0)
         pmv.from_obj = pmv.to_obj

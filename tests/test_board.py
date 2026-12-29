@@ -413,6 +413,18 @@ class BoardResizeTestCase(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(board.grab().isNull())
 
+    def test_barrier_is_animated_and_follows_plate_open_state(self):
+        rows = room((4, 4, 12, 12), {
+            (4, 5): "A", (5, 5): "o", (7, 5): "N", (4, 8): "B",
+        })
+        board = self.make_board(rows)
+        self.assertEqual(board._animated_gates, [(7, 5, False)])
+        self.assertFalse(board.grab().isNull())
+        self.assertTrue(board.state.do_move(RIGHT))
+        board.refresh()
+        self.assertEqual(board._animated_gates, [(7, 5, True)])
+        self.assertFalse(board.grab().isNull())
+
     def test_new_teleport_pair_palette_and_disabled_exit_animation(self):
         rows = room((4, 4, 14, 14), {
             (4, 5): "A", (5, 5): "P", (10, 5): "P", (4, 8): "B",

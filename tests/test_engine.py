@@ -707,6 +707,63 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertEqual(st.icon_at(6, 4), H_BOMB)
         self.assertNotIn("wall_broken", [e[0] for e in st.events])
 
+    def test_stone_idol_triggers_bombs(self):
+        # Direct hit on a horizontal bomb: blast removes the idol, the bomb
+        # and the cell ahead; the shield advances into the idol's old cell.
+        st = GameState(room((1, 1, 15, 15), {
+            (3, 5): "A", (4, 5): "i", (5, 5): "b", (6, 5): "m",
+            (2, 12): "B", (10, 10): "G",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.icon_at(4, 5), PLAYER0)
+        self.assertEqual(st.grid.count(H_BOMB), 0)
+        self.assertEqual(st.grid.count(RAM), 0)
+        self.assertEqual(st.icon_at(5, 5), SPACE)
+        self.assertEqual(st.icon_at(6, 5), SPACE)
+        self.assertIn(("mask_destroyed", 6, 5), st.events)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual((explode[1], explode[2], explode[3], explode[5]),
+                         (H_BOMB, 5, 5, RIGHT))
+        cells = [(x, y) for x, y, _icon in explode[4]]
+        self.assertEqual(len(cells), len(set(cells)))
+        self.assertIn((4, 5), cells)
+        self.assertEqual(st.moves_used, 1)
+        self.assertTrue(st.undo())
+        self.assertEqual(st.active_pos(), (3, 5))
+        self.assertEqual(char_at(st, 4, 5), "i")
+        self.assertEqual(char_at(st, 5, 5), "b")
+        self.assertEqual(char_at(st, 6, 5), "m")
+
+        # The idol may slide a few cells before hitting the bomb below it.
+        st = GameState(room((1, 1, 15, 15), {
+            (5, 3): "A", (5, 4): "i", (5, 5): ".", (5, 6): "p",
+            (5, 7): "m", (2, 12): "B", (10, 10): "G",
+        }))
+        st.do_move(DOWN)
+        self.assertEqual(st.active_pos(), (5, 4))
+        self.assertEqual(st.icon_at(5, 4), PLAYER0)
+        self.assertEqual(st.grid.count(V_BOMB), 0)
+        self.assertEqual(st.grid.count(RAM), 0)
+        self.assertEqual(st.icon_at(5, 5), SPACE)
+        self.assertEqual(st.icon_at(5, 6), SPACE)
+        self.assertEqual(st.icon_at(5, 7), SPACE)
+        self.assertIn(("mask_destroyed", 5, 7), st.events)
+        explode = next(e for e in st.events if e[0] == "explode")
+        self.assertEqual((explode[1], explode[2], explode[3]),
+                         (V_BOMB, 5, 6))
+
+        # Resting movers above the explosion lose support and fall at once.
+        st = GameState(room((1, 1, 15, 15), {
+            (3, 5): "A", (4, 5): "i", (5, 5): "b", (5, 4): "s",
+            (2, 12): "B", (10, 10): "G",
+        }))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (4, 5))
+        self.assertEqual(st.icon_at(5, 15), FISH)
+        self.assertEqual(st.grid.count(RAM), 0)
+        self.assertEqual(st.grid.count(H_BOMB), 0)
+
     def test_stone_idol_border_destructibles_spikes_and_gates(self):
         # The map border never breaks: pushing the idol into it just fails.
         st = GameState(room((1, 1, 15, 15), {

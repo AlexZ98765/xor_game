@@ -1564,8 +1564,8 @@ def _draw_chemical_flask(p: QPainter, t: float) -> None:
     p.restore()
 
 
-def _draw_fence(p: QPainter, t: float) -> None:
-    """X-поле ``f``: искровой энергетический крест (стопорит только куклу)."""
+def _draw_barrier_closed(p: QPainter, t: float) -> None:
+    """Барьер ``N`` закрыт: энергетический крест с разрядами."""
     tt = t or 0.0
     pulse = 0.5 + 0.5 * math.sin(tt * 5.2)
     surge = 0.5 + 0.5 * math.sin(tt * 8.0 + 1.2)
@@ -1661,6 +1661,141 @@ def _draw_fence(p: QPainter, t: float) -> None:
                     sy + 0.3 * math.cos(tt * 6.3 + phase)),
             rr, rr,
         )
+
+
+def _draw_barrier_open(p: QPainter, t: float) -> None:
+    """Барьер ``N`` открыт: лучи исчезли, на угловых столбиках искрят разряды."""
+    tt = t or 0.0
+    pulse = 0.5 + 0.5 * math.sin(tt * 3.4 + 0.4)
+    _glow(p, 12.0, 12.0, 11.6, "#ffb347", 0.09 + 0.04 * pulse)
+    posts = (
+        (4.9, 4.9, -1.0, -1.0),
+        (19.1, 4.9, 1.0, -1.0),
+        (4.9, 19.1, -1.0, 1.0),
+        (19.1, 19.1, 1.0, 1.0),
+    )
+    for idx, (cx, cy, sx, sy) in enumerate(posts):
+        flick = 0.5 + 0.5 * math.sin(tt * 8.5 + idx * 1.7)
+        # Corner post.
+        p.setPen(_pen("#0d111c", 0.75, 0.88))
+        p.setBrush(QColor("#2b3659"))
+        p.drawRoundedRect(QRectF(cx - 2.05, cy - 2.05, 4.1, 4.1), 1.0, 1.0)
+        p.setPen(_pen("#ffd166", 0.85, 0.72 + 0.2 * flick))
+        p.setBrush(NO_BRUSH)
+        p.drawRoundedRect(QRectF(cx - 1.55, cy - 1.55, 3.1, 3.1), 0.75, 0.75)
+        p.setPen(NO_PEN)
+        p.setBrush(_c("#fff0c2", 0.78 + 0.2 * flick))
+        p.drawEllipse(QPointF(cx, cy), 0.72, 0.72)
+        # Two tiny crackling arcs around the post.
+        for j, (px, py, length, phase) in enumerate((
+            (-sx * 0.707, -sy * 0.707, 1.55, 0.0),
+            (sy * 0.9, -sx * 0.9, 1.25, 1.5),
+        )):
+            cr = 0.5 + 0.5 * math.sin(tt * (9.0 + j * 1.0)
+                                     + idx * 1.4 + phase)
+            if cr < 0.12:
+                continue
+            ux, uy = px, py
+            vx, vy = -uy, ux
+            bx, by = cx + ux * 0.75, cy + uy * 0.75
+            amp = 0.34 * math.sin(tt * 11.0 + idx * 2.1 + j)
+            p1 = (bx + ux * length * 0.35 + vx * amp,
+                  by + uy * length * 0.35 + vy * amp)
+            p2 = (bx + ux * length * 0.68 - vx * amp * 0.8,
+                  by + uy * length * 0.68 - vy * amp * 0.8)
+            p3 = (bx + ux * length, by + uy * length)
+            arc = QPainterPath()
+            arc.moveTo(bx, by)
+            arc.lineTo(*p1)
+            arc.lineTo(*p2)
+            arc.lineTo(*p3)
+            area = (0.22 + 0.78 * cr)
+            p.setBrush(NO_BRUSH)
+            p.setPen(_pen("#ff7a3d", 1.15, 0.35 * area))
+            p.drawPath(arc)
+            p.setPen(_pen("#fff0c2", 0.62, 0.45 + 0.5 * area))
+            p.drawPath(arc)
+            p.setPen(NO_PEN)
+            p.setBrush(_c("#ffd166", 0.5 + 0.5 * area))
+            p.drawEllipse(QPointF(*p3), 0.38 + 0.2 * cr, 0.38 + 0.2 * cr)
+
+
+def _draw_barrier(p: QPainter, t: float, open_: bool = False) -> None:
+    if open_:
+        _draw_barrier_open(p, t)
+    else:
+        _draw_barrier_closed(p, t)
+
+
+def _draw_fence(p: QPainter, t: float) -> None:
+    """X-поле ``f``: аварийная крестовина с вращающимся крестиком в центре."""
+    tt = t or 0.0
+    _glow(p, 12.0, 12.0, 11.5, "#ffb347", 0.20)
+    panel = QRectF(2.4, 2.4, 19.2, 19.2)
+    grad = QLinearGradient(0.0, 2.4, 0.0, 21.6)
+    grad.setColorAt(0.0, QColor("#182238"))
+    grad.setColorAt(1.0, QColor("#0a0f1e"))
+    p.setPen(_pen("#d9a23c", 0.8, 0.75))
+    p.setBrush(QBrush(grad))
+    p.drawRoundedRect(panel, 3.2, 3.2)
+
+    # Yellow-black striped crossed beams.
+    for angle in (45.0, -45.0):
+        p.save()
+        p.translate(12.0, 12.0)
+        p.rotate(angle)
+        beam = QPainterPath()
+        beam.addRoundedRect(QRectF(-9.2, -2.0, 18.4, 4.0), 1.3, 1.3)
+        p.setPen(_pen("#0d111c", 1.0, 0.95))
+        p.setBrush(QColor("#ffd166"))
+        p.drawPath(beam)
+        p.save()
+        p.setClipPath(beam)
+        p.setPen(NO_PEN)
+        p.setBrush(QColor("#202742"))
+        for sx in (-8.6, -5.0, -1.4, 2.2, 5.8):
+            stripe = QPainterPath()
+            stripe.moveTo(sx, -2.4)
+            stripe.lineTo(sx + 1.5, -2.4)
+            stripe.lineTo(sx - 0.4, 2.4)
+            stripe.lineTo(sx - 1.9, 2.4)
+            stripe.closeSubpath()
+            p.drawPath(stripe)
+        p.restore()
+        p.setPen(_pen("#fff3c4", 0.55, 0.65))
+        p.setBrush(NO_BRUSH)
+        p.drawRoundedRect(QRectF(-9.0, -1.8, 18.0, 3.6), 1.1, 1.1)
+        p.restore()
+
+    # Central steel hub with a spinning cross in the middle.
+    hub = QPolygonF([
+        QPointF(12.0, 7.9), QPointF(16.1, 12.0),
+        QPointF(12.0, 16.1), QPointF(7.9, 12.0),
+    ])
+    p.setPen(_pen("#fff3c4", 1.0, 0.95))
+    p.setBrush(QColor("#3a4767"))
+    p.drawPolygon(hub)
+    p.setPen(_pen("#b9c6e0", 0.8, 0.9))
+    p.setBrush(QColor("#7f8fb3"))
+    p.drawEllipse(QPointF(12.0, 12.0), 1.7, 1.7)
+
+    p.save()
+    p.translate(12.0, 12.0)
+    p.rotate(math.degrees((tt * 2.0) % math.tau))
+    p.setPen(_pen("#fff3c4", 0.68, 0.95))
+    p.setBrush(NO_BRUSH)
+    p.drawLine(QPointF(-1.12, 0.0), QPointF(1.12, 0.0))
+    p.drawLine(QPointF(0.0, -1.12), QPointF(0.0, 1.12))
+    p.restore()
+
+    # Corner bolts.
+    p.setPen(_pen("#0d111c", 0.7, 0.9))
+    p.setBrush(QColor("#c3ccdf"))
+    for cx, cy in ((5.0, 5.0), (19.0, 5.0), (5.0, 19.0), (19.0, 19.0)):
+        p.drawEllipse(QPointF(cx, cy), 1.15, 1.15)
+        p.setBrush(QColor("#4e5a78"))
+        p.drawEllipse(QPointF(cx, cy), 0.45, 0.45)
+        p.setBrush(QColor("#c3ccdf"))
 
 
 def _draw_glass(p: QPainter, t: float) -> None:
@@ -2048,7 +2183,11 @@ def _draw_gate(p: QPainter, t: float, open_: bool, accent: str, emblem: str) -> 
 
 
 def _draw_gate_lever(p: QPainter, t: float, open_: bool = False, **k) -> None:
-    _draw_gate(p, t, open_, "#ffb86b", "lever")
+    if open_:
+        # Open lever gate uses the former plate-gate blue palette.
+        _draw_gate(p, t, True, "#7fd4ff", "plate")
+    else:
+        _draw_gate(p, t, False, "#ffb86b", "lever")
 
 
 def _draw_gate_plate(p: QPainter, t: float, open_: bool = False, **k) -> None:
@@ -2435,7 +2574,7 @@ HANDLERS = {
     "L": lambda p, t, lever_on=False, **k: _draw_lever(p, t, lever_on),
     "o": lambda p, t, **k: _draw_plate(p, t),
     "n": lambda p, t, open_=False, **k: _draw_gate_lever(p, t, open_),
-    "N": lambda p, t, open_=False, **k: _draw_gate_plate(p, t, open_),
+    "N": lambda p, t, open_=False, **k: _draw_barrier(p, t, open_),
     ">": lambda p, t, **k: _draw_turnstile(p, t, 0.0),
     "<": lambda p, t, **k: _draw_turnstile(p, t, 180.0),
     "^": lambda p, t, **k: _draw_turnstile(p, t, -90.0),
