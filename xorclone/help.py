@@ -35,7 +35,8 @@ def _s(ident: str) -> str:
 
 def _low(ident: str) -> str:
     name = _s(ident)
-    return name[:1].lower() + name[1:]
+    # return name[:1].lower() + name[1:]  # !! lower for name
+    return name
 
 
 LEGEND = [
