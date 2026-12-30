@@ -49,6 +49,30 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(set(config.ZOOM_LEVELS), {8, 16})
         self.assertIn(config.ZOOM_CELLS, config.ZOOM_LEVELS)
 
+    def test_dev_entry_forces_development_flags(self):
+        import importlib.util
+        from pathlib import Path
+
+        from xorclone import maps
+
+        old_new = config.SHOW_NEW_OBJECTS
+        old_all = config.SHOW_ALL_LEVELS
+        path = Path(__file__).resolve().parent.parent / "main_dev.py"
+        spec = importlib.util.spec_from_file_location("_xor_main_dev_test", path)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            config.SHOW_NEW_OBJECTS = False
+            config.SHOW_ALL_LEVELS = False
+            spec.loader.exec_module(module)
+            self.assertTrue(config.SHOW_NEW_OBJECTS)
+            self.assertTrue(config.SHOW_ALL_LEVELS)
+            self.assertTrue(maps.new_objects_visible())
+            self.assertTrue(maps.show_all_levels())
+            self.assertTrue(callable(module.main))
+        finally:
+            config.SHOW_NEW_OBJECTS = old_new
+            config.SHOW_ALL_LEVELS = old_all
+
     def test_modules_use_config_defaults(self):
         self.assertEqual(audio.SR, config.SOUND_SAMPLE_RATE)
         self.assertIs(audio.VOLUMES, config.SOUND_VOLUMES)

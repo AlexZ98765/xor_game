@@ -120,6 +120,13 @@ python main.py
 
 Также можно запускать как модуль: `python -m xorclone`.
 
+Для разработки есть отдельная точка входа `main_dev.py`: она всегда включает
+`SHOW_NEW_OBJECTS = True` и `SHOW_ALL_LEVELS = True` в памяти, не меняя `xorclone/config.py`:
+
+```powershell
+python main_dev.py
+```
+
 Файл `XOR.png` рядом с `main.py` для запуска **не требуется** — уровни уже встроены.
 Если нужно разобрать другой лист карт (или проверить исходный `XOR.png`), укажите путь:
 
@@ -351,10 +358,18 @@ API (`generate_pack`, `generate_level`); экран `GeneratorPage` в `generato
 
 ```powershell
 pip install pyinstaller
+
+# продакшн-версия
 pyinstaller --windowed --onefile --name XOR^2 main.py --icon=add/xor.ico
+
+# версия для разработки: новые объекты и все уровни открыты всегда
+pyinstaller --windowed --onefile --name XOR^2_dev main_dev.py --icon=add/xor.ico
 ```
 
-Готовый файл — `dist\xor.exe` (около 72 МБ, всё внутри: PySide6, numpy, Pillow и
+`main_dev.py` принудительно включает `SHOW_NEW_OBJECTS = True` и `SHOW_ALL_LEVELS = True`
+только в запущенном приложении — значения в `xorclone/config.py` менять не нужно.
+
+Готовый файл — `dist\XOR^2.exe` или `dist\XOR^2_dev.exe` (около 72 МБ, всё внутри: PySide6, numpy, Pillow и
 словарь уровней). Его можно скопировать в любую папку и запустить двойным кликом:
 `XOR.png` рядом не нужен, прогресс сохраняется в зашифрованный `save.bin` рядом с `xor.exe`
 (при запуске из исходников — в `%APPDATA%\XORClone\save.bin`).
@@ -474,6 +489,7 @@ pyinstaller --windowed --onefile --name XOR^2 main.py --icon=add/xor.ico
 
 ```
 main.py                точка входа (python main.py)
+main_dev.py            dev-точка входа: новые объекты и все уровни всегда открыты
 IDEAS_LAB.md           инструкция по запуску экспериментальной генерации из прототипа
 XOR.png                канонический лист из 15 карт (источник уровней)
 requirements.txt       зависимости: PySide6, pillow, numpy
