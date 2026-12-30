@@ -1775,6 +1775,25 @@ class TestEditorPage(QtCase):
         _levels, index_arg = spy.at(0)
         self.assertEqual(int(index_arg), 0)
 
+    def test_screenshot_button_copies_board_image_to_clipboard(self):
+        editor = self.make_editor()
+        self.assertEqual(editor.btn_screenshot.text(), "Скриншот")
+        self.assertTrue(editor.btn_screenshot.isVisible())
+        self.assertIn("буфер", editor.btn_screenshot.toolTip().lower())
+        self.assertTrue(editor.board.apply_cell(12, 12, "m"))
+        _pump(20)
+        clipboard = QApplication.clipboard()
+        clipboard.clear()
+        editor.btn_screenshot.click()
+        _pump(30)
+        image = clipboard.image()
+        self.assertFalse(image.isNull())
+        self.assertEqual((image.width(), image.height()), (1024, 1024))
+        # The copied image is an opaque map picture, not an empty pixmap.
+        self.assertEqual(image.pixelColor(0, 0).alpha(), 255)
+        self.assertNotEqual(image.pixelColor(0, 0).rgb(),
+                            image.pixelColor(512, 512).rgb())
+
     def test_rendering_smoke_at_small_size(self):
         editor = self.make_editor()
         editor.resize(1180, 840)

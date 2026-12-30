@@ -1296,12 +1296,8 @@ class EditorBoard(QWidget):
                             t=((gx * 3 + gy * 5) % 7) * 0.11,
                             wall_vis=True, exit_open=True)
 
-    def _render_full(self, side: float, dpr: float) -> QPixmap:
-        px = QPixmap(max(1, int(round(side * dpr))), max(1, int(round(side * dpr))))
-        px.setDevicePixelRatio(dpr)
-        px.fill(QColor("#050913"))
-        p = QPainter(px)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    def _paint_board_content(self, p: QPainter, side: float) -> None:
+        """Draw the clean 32x32 map picture (without editor overlays)."""
         cs = side / W
         radius = side * 0.024
         clip = QPainterPath()
@@ -1321,6 +1317,24 @@ class EditorBoard(QWidget):
             pos = i * cs
             p.drawLine(QPointF(pos, 0.0), QPointF(pos, side))
             p.drawLine(QPointF(0.0, pos), QPointF(side, pos))
+
+    def screenshot_pixmap(self, side: int = 1024) -> QPixmap:
+        """Return a clean standalone image of the current map for clipboard."""
+        px = QPixmap(side, side)
+        px.fill(QColor("#050913"))
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self._paint_board_content(p, float(side))
+        p.end()
+        return px
+
+    def _render_full(self, side: float, dpr: float) -> QPixmap:
+        px = QPixmap(max(1, int(round(side * dpr))), max(1, int(round(side * dpr))))
+        px.setDevicePixelRatio(dpr)
+        px.fill(QColor("#050913"))
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self._paint_board_content(p, side)
         p.end()
         self._pixmap = px
         self._pix_surface = (round(side, 2), round(dpr, 3))
@@ -1787,11 +1801,21 @@ class EditorPage(QWidget):
         self.act_export_set.triggered.connect(self._on_export_set)
         self.act_export_builtin.triggered.connect(self._on_export_builtin)
         self.btn_export.setMenu(export_menu)
+        self.btn_screenshot = QPushButton("Скриншот")
+        self.btn_screenshot.setProperty("kind", "ghost")
+        self.btn_screenshot.setToolTip(
+            "Скопировать игровое поле как изображение в буфер обмена"
+        )
+        self.btn_screenshot.setFixedHeight(36)
+        self.btn_screenshot.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_screenshot.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_screenshot.clicked.connect(self._on_screenshot)
         self.btn_help = QPushButton("?")
         self.btn_help.setProperty("kind", "ghost")
         self.btn_help.setFixedWidth(42)
         self.btn_help.setToolTip("Справка по редактору карт")
-        for btn in (self.btn_open, self.btn_save, self.btn_export, self.btn_help):
+        for btn in (self.btn_open, self.btn_save, self.btn_export,
+                    self.btn_screenshot, self.btn_help):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setFixedHeight(36)
@@ -2879,6 +2903,14 @@ class EditorPage(QWidget):
 
     def _on_paste_clicked(self) -> None:
         if self.paste_clipboard():
+            self.audio.play("menu_click")
+
+    def _on_screenshot(self) -> None:
+        self._sync_current()
+        pixmap = self.board.screenshot_pixmap()
+        clipboard = QApplication.clipboard()
+        if clipboard is not None and not pixmap.isNull():
+            clipboard.setPixmap(pixmap)
             self.audio.play("menu_click")
 
     def _on_editor_help(self) -> None:
