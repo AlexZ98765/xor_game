@@ -108,6 +108,39 @@ class UITestCase(unittest.TestCase):
 
 
 class TestNavigation(UITestCase):
+    def test_level_version_bump_invalidates_old_completion(self):
+        self.assertTrue(self.save.record_completion(1, 100))
+        self.assertTrue(self.save.record_hard_completion(1, 80))
+        base = _micro_levels()
+        base[0] = Level(1, "Micro 1", MICRO_ROWS, version=2)
+        hard = {1: Level(1, "Hard Micro", MICRO_ROWS, version=2)}
+        win = self.make_window(base, hard_levels=hard)
+        self.assertFalse(self.save.is_completed(1))
+        self.assertFalse(self.save.is_hard_completed(1))
+        self.assertIsNone(self.save.best_moves(1))
+        self.assertIsNone(self.save.best_hard_moves(1))
+        win._show_levels()
+        _pump(60)
+        cards = {c.level.number: c for c in win.levels_page.cards}
+        self.assertFalse(cards[1].completed)
+        self.assertFalse(cards[1].hard_completed)
+        self.assertEqual(win.levels_page.lbl_progress.text(), "Пройдено 0 / 15")
+
+        # Completing the bumped map writes its current version to the save.
+        win._start_level(1)
+        _pump(60)
+        g = win.game
+        self.assertEqual(g.level.version, 2)
+        _key(g, Qt.Key.Key_Right)
+        _key(g, Qt.Key.Key_Right)
+        _pump(850)
+        self.assertTrue(self.save.is_completed(1))
+        self.assertEqual(self.save.completed[1]["version"], 2)
+        reloaded = SaveData(self.save.path)
+        reloaded.set_level_versions({1: 2}, {1: 2})
+        self.assertTrue(reloaded.is_completed(1))
+        self.assertEqual(reloaded.best_moves(1), 2)
+
     def test_real_levels_and_pages(self):
         win = self.make_window()
         self.assertEqual(len(win.levels), 15)

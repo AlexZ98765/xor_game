@@ -3187,6 +3187,44 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertEqual(rows[6][6], "m")
         self.assertIn(1, g._edited_level_numbers)
 
+    def test_level_version_is_preserved_by_editor_edits_undo_and_save(self):
+        editor = self.make_editor()
+        lv = Level(1, "Versioned", template_level().rows, version=3)
+        editor.set_pack([lv], 0)
+        self.assertEqual(editor.levels[0].version, 3)
+        self.assertTrue(editor.board.apply_cell(12, 12, "m"))
+        _pump(20)
+        self.assertEqual(editor.current_level().version, 3)
+        editor.undo()
+        _pump(20)
+        self.assertEqual(editor.levels[0].version, 3)
+        editor._on_duplicate()
+        _pump(20)
+        self.assertEqual([x.version for x in editor.levels], [3, 3])
+        path = self._case_dir / "versioned.json"
+        editor.save_pack(path)
+        loaded = load_map_file(path)
+        self.assertEqual([x.version for x in loaded], [3, 3])
+
+    def test_game_drag_preserves_level_version_on_return(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        win.editor.set_pack([Level(1, "Versioned", MICRO_ROWS, version=4)], 0)
+        win.editor._on_play()
+        _pump(80)
+        g = win.game
+        self.assertEqual(g.level.version, 4)
+        g.btn_drag.click()
+        _pump(20)
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        with mock.patch("xorclone.game.dialogs.ask_choice",
+                        return_value="save"):
+            g.btn_editor.click()
+            _pump(60)
+        self.assertEqual(win.editor.levels[0].version, 4)
+        self.assertEqual(win.editor.board.rows()[6][6], "m")
+
     def test_close_editor_with_unsaved_changes_asks_before_quitting(self):
         win = self.make_window(self._micro_builtin())
         win.menu.btn_editor.click()

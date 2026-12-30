@@ -953,7 +953,8 @@ class GamePage(QWidget):
         else:
             rows[sy][sx], rows[ty][tx] = rows[ty][tx], rows[sy][sx]
         new_lvl = Level(lvl.number, lvl.title,
-                        tuple("".join(r) for r in rows), settings)
+                        tuple("".join(r) for r in rows), settings,
+                        lvl.version)
         self.level = new_lvl
         if 0 <= lvl.number - 1 < len(self.levels):
             self.levels[lvl.number - 1] = new_lvl
@@ -1602,9 +1603,11 @@ class GamePage(QWidget):
         moves_used = st.moves_used
         if not self.custom:
             if self.hard:
-                self.save.record_hard_completion(lvl.number, moves_used)
+                self.save.record_hard_completion(lvl.number, moves_used,
+                                                 version=lvl.version)
             else:
-                self.save.record_completion(lvl.number, moves_used)
+                self.save.record_completion(lvl.number, moves_used,
+                                            version=lvl.version)
         self._sync_header()
         self._overlay_token += 1
         token = self._overlay_token

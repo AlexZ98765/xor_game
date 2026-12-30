@@ -483,6 +483,18 @@ def _coerce_rows(raw, context: str = "map") -> tuple[str, ...]:
     return tuple(lines)
 
 
+def _coerce_version(raw, context: str = "map") -> int:
+    """Parse the per-map revision integer; missing means version 1."""
+    if raw is None:
+        return 1
+    if isinstance(raw, bool):
+        raise MapFileError(f"{context}: поле version должно быть целым числом")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise MapFileError(f"{context}: поле version должно быть целым числом") from None
+
+
 def levels_from_data(data, default_title: str = "Карта") -> list[Level]:
     """Build levels from already parsed JSON-like data."""
     entries = None
@@ -508,6 +520,7 @@ def levels_from_data(data, default_title: str = "Карта") -> list[Level]:
             if raw is None:
                 raise MapFileError(f"Карта {i}: нет поля rows")
             rows = _coerce_rows(raw, f"Карта {i}")
+            version = _coerce_version(entry.get("version"), f"Карта {i}")
             settings_raw = entry.get("settings", entry.get("level_settings"))
             try:
                 settings = LevelSettings.from_data(settings_raw)
@@ -517,9 +530,11 @@ def levels_from_data(data, default_title: str = "Карта") -> list[Level]:
             title = f"{default_title} {i}"
             rows = _coerce_rows(entry, f"Карта {i}")
             settings = LevelSettings()
+            version = 1
         else:
             raise MapFileError(f"Карта {i}: неожиданный формат записи")
-        levels.append(Level(number=i, title=title, rows=rows, settings=settings))
+        levels.append(Level(number=i, title=title, rows=rows,
+                            settings=settings, version=version))
     return levels
 
 
@@ -565,7 +580,8 @@ def _pretty_json(value: object, indent: int = 0) -> str:
 def pack_to_json(levels: Sequence[Level], title: str = "") -> str:
     maps = []
     for lv in levels:
-        entry = {"title": lv.title, "rows": list(lv.rows)}
+        entry = {"title": lv.title, "version": int(lv.version),
+                 "rows": list(lv.rows)}
         if not lv.settings.is_empty:
             entry["settings"] = lv.settings.to_dict()
         maps.append(entry)
@@ -583,10 +599,10 @@ def render_python_module(levels: Sequence[Level], title: str = "", *,
                          preamble: Sequence[str] = ()) -> str:
     """Render levels as an embeddable Python map-pack module.
 
-    The output always defines the same four top-level names
-    (``PACK_TITLE``, ``LEVEL_TITLES``, ``LEVEL_MAPS``, ``LEVEL_SETTINGS``),
-    so a saved ``.py`` pack can be pasted into any project using these
-    constants without reformatting the map block.
+    The output always defines the same five top-level names
+    (``PACK_TITLE``, ``LEVEL_TITLES``, ``LEVEL_MAPS``, ``LEVEL_SETTINGS``,
+    ``LEVEL_VERSIONS``), so a saved ``.py`` pack can be pasted into any
+    project using these constants without reformatting the map block.
     """
     lines: list[str] = [
         docstring or '"""Карты XOR, экспортированные из редактора."""',
@@ -603,6 +619,11 @@ def render_python_module(levels: Sequence[Level], title: str = "", *,
     for lv in levels:
         lines.append(f"    {lv.title!r},")
     lines.append("]")
+    lines.append("")
+    lines.append("LEVEL_VERSIONS = {")
+    for number, lv in enumerate(levels, start=1):
+        lines.append(f"    {number}: {int(lv.version)},")
+    lines.append("}")
     lines.append("")
     lines.append("# number (1-based) -> 32 rows of 32 map characters")
     lines.append("LEVEL_MAPS: dict[int, tuple[str, ...]] = {")
@@ -645,6 +666,7 @@ def _levels_from_python_source(text: str, default_title: str = "Карта") -> 
                        or namespace.get("level_settings") or {})
     if not isinstance(settings_by_key, dict):
         raise MapFileError("LEVEL_SETTINGS должен быть словарём")
+    versions = namespace.get("LEVEL_VERSIONS") or namespace.get("level_versions") or {}
     for i, key in enumerate(keys, start=1):
         rows = _coerce_rows(maps[key], f"Карта {i}")
         if isinstance(titles, dict):
@@ -658,7 +680,14 @@ def _levels_from_python_source(text: str, default_title: str = "Карта") -> 
             settings = LevelSettings.from_data(raw_settings)
         except ValueError as exc:
             raise MapFileError(f"Карта {i}: {exc}") from exc
-        levels.append(Level(number=i, title=title, rows=rows, settings=settings))
+        raw_version = None
+        if isinstance(versions, dict):
+            raw_version = versions.get(key, versions.get(str(key)))
+        elif isinstance(versions, (list, tuple)) and i - 1 < len(versions):
+            raw_version = versions[i - 1]
+        version = _coerce_version(raw_version, f"Карта {i}")
+        levels.append(Level(number=i, title=title, rows=rows,
+                            settings=settings, version=version))
     return levels
 
 
@@ -744,7 +773,7 @@ def export_embedded_maps(path: str | os.PathLike, levels: Sequence[Level] | None
 
 def renumber(levels: Sequence[Level]) -> list[Level]:
     return [Level(number=i, title=lv.title, rows=tuple(lv.rows),
-                  settings=lv.settings)
+                  settings=lv.settings, version=lv.version)
             for i, lv in enumerate(levels, start=1)]
 
 

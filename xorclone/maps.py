@@ -150,7 +150,8 @@ def hard_levels() -> dict[int, Level]:
                 f"hard_level_data.py: уровень {number}: {exc}"
             ) from exc
         result[number] = Level(number=number, title=parsed.title,
-                               rows=parsed.rows, settings=parsed.settings)
+                               rows=parsed.rows, settings=parsed.settings,
+                               version=parsed.version)
     return result
 
 class MapImageError(RuntimeError):
@@ -610,6 +611,7 @@ class Level:
     title: str
     rows: tuple[str, ...]
     settings: LevelSettings = field(default_factory=LevelSettings)
+    version: int = 1     # map revision; bump to invalidate old save completions
 
     @property
     def text(self) -> str:
@@ -637,7 +639,7 @@ def embedded_levels() -> list[Level]:
 
     ``level_data.py`` embeds the same JSON map-pack format that the editor
     saves (``format``/``version``/``title``/``maps`` with per-map ``title``,
-    ``rows`` and ``settings``), so replacing ``LEVEL_PACK_JSON`` with a saved
+    ``version``, ``rows`` and ``settings``), so replacing ``LEVEL_PACK_JSON`` with a saved
     pack swaps all built-in maps, their titles and all object settings.
     The parser is the same :func:`xorclone.levelkit.levels_from_data` used for
     saved map files.  The application uses this at startup, so it keeps

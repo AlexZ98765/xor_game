@@ -27,7 +27,9 @@ HEADER = '''"""Level pack embedded in the application (generated file).
 
 The JSON text below is exactly the saved map-pack format of the editor
 (``*.json`` / ``*.xormap``): top-level ``format``, ``version``, ``title`` and
-``maps``, where every map has ``title``, ``rows`` and optional ``settings``.
+``maps``, where every map has ``title``, ``version``, ``rows`` and optional
+``settings``.  The per-map ``version`` is an integer (default 1); bump it to
+invalidate old save completions for an updated map.
 To replace the built-in pack with your own saved pack, paste its JSON into
 ``LEVEL_PACK_JSON`` (or replace the whole file keeping this wrapper).
 

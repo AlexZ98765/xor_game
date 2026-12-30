@@ -2118,7 +2118,8 @@ class EditorPage(QWidget):
         if sync:
             self._sync_current()
         return {
-            "levels": [(lv.title, tuple(lv.rows), lv.settings) for lv in self.levels],
+            "levels": [(lv.title, tuple(lv.rows), lv.settings, lv.version)
+                       for lv in self.levels],
             "current": self.current,
             "dirty": self.dirty,
         }
@@ -2159,13 +2160,12 @@ class EditorPage(QWidget):
         self._title_edit_open = False
         self.levels = []
         for i, entry in enumerate(snap["levels"]):
-            if len(entry) >= 3:
-                title, rows, settings = entry[0], entry[1], entry[2]
-            else:
-                title, rows = entry[0], entry[1]
-                settings = LevelSettings()
+            title, rows = entry[0], entry[1]
+            settings = entry[2] if len(entry) >= 3 else LevelSettings()
+            version = entry[3] if len(entry) >= 4 else 1
             self.levels.append(Level(number=i + 1, title=title,
-                                     rows=tuple(rows), settings=settings))
+                                     rows=tuple(rows), settings=settings,
+                                     version=version))
         if not self.levels:
             self.levels = [template_level()]
         self.current = max(0, min(len(self.levels) - 1, int(snap["current"])))
@@ -2232,13 +2232,17 @@ class EditorPage(QWidget):
 
     def _draft_from_ui(self) -> Level:
         settings = LevelSettings()
+        version = 1
         if self.levels and 0 <= self.current < len(self.levels):
-            settings = self.levels[self.current].settings
+            current = self.levels[self.current]
+            settings = current.settings
+            version = current.version
         return Level(
             number=self.current + 1,
             title=self._current_title(),
             rows=self.board.rows(),
             settings=settings,
+            version=version,
         )
 
     def _sync_current(self) -> None:
@@ -2320,7 +2324,8 @@ class EditorPage(QWidget):
         settings = lv.settings.with_dense_fog(x, y, present)
         if settings == lv.settings:
             return
-        self.levels[self.current] = Level(lv.number, lv.title, lv.rows, settings)
+        self.levels[self.current] = Level(lv.number, lv.title, lv.rows,
+                                          settings, lv.version)
         self._mark_dirty()
         self._update_fog_checkbox_visibility()
 
@@ -2378,7 +2383,7 @@ class EditorPage(QWidget):
         settings = self._swap_cell_settings(lv.settings, (sx, sy), (tx, ty))
         if settings != lv.settings:
             self.levels[self.current] = Level(lv.number, lv.title, lv.rows,
-                                              settings)
+                                              settings, lv.version)
         self._mark_dirty()
 
     def _on_board_content_changed(self) -> None:
@@ -2415,7 +2420,7 @@ class EditorPage(QWidget):
                 settings = settings.with_teleport(x, y, 0, False)
         if settings != lv.settings:
             self.levels[self.current] = Level(
-                lv.number, lv.title, lv.rows, settings
+                lv.number, lv.title, lv.rows, settings, lv.version
             )
 
     def _on_board_double_click(self, x: int, y: int, ch: str) -> None:
@@ -2527,7 +2532,7 @@ class EditorPage(QWidget):
         if settings == lv.settings:
             return False
         self.levels[self.current] = Level(lv.number, lv.title, lv.rows,
-                                          settings)
+                                          settings, lv.version)
         self._mark_dirty()
         self._refresh_validation()
         self._refresh_level_message_buttons()
@@ -2621,7 +2626,8 @@ class EditorPage(QWidget):
             settings = settings.with_teleport(x, y, new_id, new_only)
         if settings == lv.settings:
             return False
-        self.levels[self.current] = Level(lv.number, lv.title, lv.rows, settings)
+        self.levels[self.current] = Level(lv.number, lv.title, lv.rows,
+                                          settings, lv.version)
         self._mark_dirty()
         self._refresh_validation()
         self._commit_page_edit(snap)
@@ -2808,7 +2814,8 @@ class EditorPage(QWidget):
         lv = self.levels[self.current]
         settings = self._settings_without_rect(lv.settings, rect)
         self.levels[self.current] = Level(lv.number, lv.title,
-                                          self.board.rows(), settings)
+                                          self.board.rows(), settings,
+                                          lv.version)
         self._mark_dirty()
         self._refresh_validation()
         self._update_selection_ui()
@@ -2847,7 +2854,8 @@ class EditorPage(QWidget):
         lv = self.levels[self.current]
         settings = self._settings_after_paste(lv.settings, accepted, clip)
         self.levels[self.current] = Level(lv.number, lv.title,
-                                          self.board.rows(), settings)
+                                          self.board.rows(), settings,
+                                          lv.version)
         self.board.set_selection(rect)
         self._mark_dirty()
         self._refresh_validation()
@@ -3142,7 +3150,7 @@ class EditorPage(QWidget):
         self._title_edit_open = False
         lvls = renumber([Level(number=i + 1, title=lv.title,
                                rows=enforce_border_walls(lv.rows),
-                               settings=lv.settings)
+                               settings=lv.settings, version=lv.version)
                          for i, lv in enumerate(levels)])
         if not lvls:
             lvls = [template_level()]
@@ -3187,7 +3195,7 @@ class EditorPage(QWidget):
             settings = change.get("settings")
             if not isinstance(settings, LevelSettings):
                 settings = lv.settings
-            new_lv = Level(lv.number, lv.title, rows, settings)
+            new_lv = Level(lv.number, lv.title, rows, settings, lv.version)
             if new_lv != lv:
                 self.levels[idx] = new_lv
                 updated = True
@@ -3258,7 +3266,8 @@ class EditorPage(QWidget):
         self._title_edit_open = False
         self.levels.append(Level(number=len(self.levels) + 1,
                                  title=f"{src.title} · копия", rows=src.rows,
-                                 settings=src.settings))
+                                 settings=src.settings,
+                                 version=src.version))
         self._refresh_list()
         self._load_into_ui(len(self.levels) - 1)
         self._mark_dirty()
@@ -3342,7 +3351,8 @@ class EditorPage(QWidget):
         self._title_edit_open = False
         src = self.levels[self.current]
         copy = Level(number=len(self.levels) + 1, title=f"{src.title} (копия)",
-                     rows=src.rows, settings=src.settings)
+                     rows=src.rows, settings=src.settings,
+                     version=src.version)
         self.levels.insert(self.current + 1, copy)
         self._refresh_list()
         self._load_into_ui(self.current + 1)

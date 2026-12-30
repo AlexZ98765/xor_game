@@ -99,10 +99,12 @@ class TestRecordCompletion(SaveDataTestCase):
         self.assertTrue(self.path.is_file())
         self.assertEqual(s.completed_count, 1)
         self.assertEqual(s.best_moves(1), 730)
-        self.assertEqual(s.completed[1], {"moves": 730, "score": 730})
+        self.assertEqual(s.completed[1],
+                         {"moves": 730, "score": 730, "version": 1})
 
         again = self.make()
-        self.assertEqual(again.completed, {1: {"moves": 730, "score": 730}})
+        self.assertEqual(again.completed,
+                         {1: {"moves": 730, "score": 730, "version": 1}})
         self.assertEqual(again.start_level(), 2)
 
     def test_only_new_best_is_recorded(self):
@@ -168,6 +170,89 @@ class TestRecordCompletion(SaveDataTestCase):
         self.assertEqual(again.best_hard_moves(3), 700)
         self.assertEqual(again.best_moves(3), 103)
         self.assertTrue(again.all_base_completed)
+
+
+class TestLevelVersions(SaveDataTestCase):
+    def test_old_save_without_version_loads_as_version_one_and_saves_it(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({
+            "version": 1,
+            "completed": {"1": {"moves": 100, "score": 100}},
+            "hard_completed": {"1": {"moves": 80, "score": 80}},
+        }), encoding="utf-8")
+        s = self.make()
+        self.assertEqual(s.completed[1]["version"], 1)
+        self.assertEqual(s.hard_completed[1]["version"], 1)
+        self.assertTrue(s.is_completed(1))
+        self.assertTrue(s.is_hard_completed(1))
+        self.assertTrue(s.save())
+        payload = json.loads(decrypt_save_bytes(
+            self.path.read_bytes()).decode("utf-8"))
+        self.assertEqual(payload["completed"]["1"],
+                         {"moves": 100, "score": 100, "version": 1})
+        self.assertEqual(payload["hard_completed"]["1"],
+                         {"moves": 80, "score": 80, "version": 1})
+
+    def test_newer_map_version_invalidates_old_completion(self):
+        s = self.make()
+        self.assertTrue(s.record_completion(1, 100))
+        self.assertTrue(s.record_hard_completion(1, 50))
+        # Simulate the next program version raising both maps to version 2.
+        reloaded = self.make()
+        reloaded.set_level_versions({1: 2}, {1: 2})
+        self.assertFalse(reloaded.is_completed(1))
+        self.assertIsNone(reloaded.best_moves(1))
+        self.assertFalse(reloaded.is_hard_completed(1))
+        self.assertIsNone(reloaded.best_hard_moves(1))
+        self.assertEqual(reloaded.completed_count, 0)
+        self.assertEqual(reloaded.hard_completed_count, 0)
+        self.assertNotIn(1, reloaded.completed)
+        self.assertNotIn(1, reloaded.hard_completed)
+        self.assertEqual(reloaded.start_level(), 1)
+
+        # Re-completing stores the current revision and persists it.
+        self.assertTrue(reloaded.record_completion(1, 200))
+        self.assertEqual(reloaded.completed[1],
+                         {"moves": 200, "score": 200, "version": 2})
+        self.assertTrue(reloaded.record_hard_completion(1, 90))
+        self.assertEqual(reloaded.hard_completed[1],
+                         {"moves": 90, "score": 90, "version": 2})
+        again = self.make()
+        again.set_level_versions({1: 2}, {1: 2})
+        self.assertTrue(again.is_completed(1))
+        self.assertTrue(again.is_hard_completed(1))
+        self.assertEqual(again.best_moves(1), 200)
+        self.assertEqual(again.best_hard_moves(1), 90)
+
+    def test_save_writes_current_versions_for_all_completed_levels(self):
+        s = self.make()
+        s.set_level_versions({1: 2, 2: 3}, {})
+        self.assertTrue(s.record_completion(1, 100))
+        self.assertTrue(s.record_completion(2, 150))
+        # Current revision equal to the saved one keeps the completion.
+        again = self.make()
+        again.set_level_versions({1: 2, 2: 3}, {})
+        self.assertTrue(again.is_completed(1))
+        self.assertEqual(again.best_moves(2), 150)
+        # Saving always writes the current programme versions.
+        again.level_versions = {1: 2, 2: 4}
+        self.assertTrue(again.save())
+        self.assertFalse(again.is_completed(2))
+        payload = json.loads(decrypt_save_bytes(
+            self.path.read_bytes()).decode("utf-8"))
+        self.assertEqual(payload["completed"]["1"]["version"], 2)
+        self.assertNotIn("2", payload["completed"])
+
+    def test_same_or_lower_current_version_keeps_completion(self):
+        s = self.make()
+        s.record_completion(1, 100)
+        s.set_level_versions({1: 1}, {})
+        self.assertTrue(s.is_completed(1))
+        # An explicit revision is recorded when no programme map is configured.
+        explicit = SaveData(self.dir / "explicit.bin")
+        self.assertTrue(explicit.record_completion(1, 90, version=2))
+        self.assertEqual(explicit.completed[1]["version"], 2)
+        self.assertTrue(explicit.is_completed(1))
 
 
 class TestSettingsAndReset(SaveDataTestCase):
@@ -270,12 +355,15 @@ class TestCorruptSaves(SaveDataTestCase):
         self.assertNotIn(b'"settings"', blob)
         payload = json.loads(decrypt_save_bytes(blob).decode("utf-8"))
         self.assertEqual(payload["version"], 1)
-        self.assertEqual(payload["completed"]["1"], {"moves": 123, "score": 123})
-        self.assertEqual(payload["completed"]["2"], {"moves": 456, "score": 456})
+        self.assertEqual(payload["completed"]["1"],
+                         {"moves": 123, "score": 123, "version": 1})
+        self.assertEqual(payload["completed"]["2"],
+                         {"moves": 456, "score": 456, "version": 1})
         self.assertEqual(payload["settings"],
                          {"sound": True, "volumes": {}, "animations": True})
         # Round-trips through another SaveData instance.
-        self.assertEqual(self.make().completed[2], {"moves": 456, "score": 456})
+        self.assertEqual(self.make().completed[2],
+                         {"moves": 456, "score": 456, "version": 1})
 
     def test_encryption_helper_and_tamper_detection(self):
         plain = b'{"hello": "world", "n": 1}'

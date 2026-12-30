@@ -2,7 +2,9 @@
 
 The JSON text below is exactly the saved map-pack format of the editor
 (``*.json`` / ``*.xormap``): top-level ``format``, ``version``, ``title`` and
-``maps``, where every map has ``title``, ``rows`` and optional ``settings``.
+``maps``, where every map has ``title``, ``version``, ``rows`` and optional
+``settings``.  The per-map ``version`` is an integer (default 1); bump it to
+invalidate old save completions for an updated map.
 To replace the built-in pack with your own saved pack, paste its JSON into
 ``LEVEL_PACK_JSON`` (or replace the whole file keeping this wrapper).
 
@@ -25,6 +27,7 @@ LEVEL_PACK_JSON = r'''
   "maps": [
     {
       "title": "Dots and Waves",
+      "version": 1,
       "rows": [
         "################################",
         "#..........ggg.................#",
@@ -62,6 +65,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Something Fishy",
+      "version": 1,
       "rows": [
         "################################",
         "##......................#m.B..m#",
@@ -99,6 +103,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Chicken Supreme",
+      "version": 1,
       "rows": [
         "################################",
         "#.......#sssm#.....#.m#.mc#mmms#",
@@ -136,6 +141,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Explosive Mixture",
+      "version": 1,
       "rows": [
         "################################",
         "#m##mt#t..#.b#m#s.m##...####s.t#",
@@ -173,6 +179,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Henry's Anguish",
+      "version": 1,
       "rows": [
         "################################",
         "#.s......#ms.....#......##s#m###",
@@ -210,6 +217,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "The Dolls' House",
+      "version": 1,
       "rows": [
         "################################",
         "#.....A#......########m#.s#mmmc#",
@@ -247,6 +255,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Dolly's Revenge",
+      "version": 1,
       "rows": [
         "################################",
         "##.........................#..s#",
@@ -284,6 +293,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Enlightenment",
+      "version": 1,
       "rows": [
         "################################",
         "#mmGs.#xcc#w.ssx#wt#msmm#ssm#m##",
@@ -321,6 +331,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "The Challenge",
+      "version": 1,
       "rows": [
         "################################",
         "##s##s##..mcwsc##mmc#........wx#",
@@ -358,6 +369,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Patience Pending",
+      "version": 1,
       "rows": [
         "################################",
         "#..........#s#w...w#s#.........#",
@@ -395,6 +407,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Razor Edge",
+      "version": 1,
       "rows": [
         "################################",
         "#m..#..#gs..wws#m.s...s.#..b..s#",
@@ -432,6 +445,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "The Happy Hour",
+      "version": 1,
       "rows": [
         "################################",
         "#.b.m##.........#.m#m.....##ms.#",
@@ -469,6 +483,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Deja Vu",
+      "version": 1,
       "rows": [
         "################################",
         "#...................##t..s.s.st#",
@@ -506,6 +521,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "Penultimate",
+      "version": 1,
       "rows": [
         "################################",
         "#...................#mwc.#m#ms.#",
@@ -543,6 +559,7 @@ LEVEL_PACK_JSON = r'''
     },
     {
       "title": "The Decoder",
+      "version": 1,
       "rows": [
         "################################",
         "#..........#####.....#.........#",

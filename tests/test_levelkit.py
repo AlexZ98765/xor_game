@@ -589,6 +589,7 @@ class TestFormats(unittest.TestCase):
         self.assertEqual(payload["version"], 1)
         self.assertEqual(payload["title"], "My pack")
         self.assertEqual([m["title"] for m in payload["maps"]], ["First", "Second"])
+        self.assertEqual([m["version"] for m in payload["maps"]], [1, 1])
         again = levels_from_json(text)
         self.assertEqual([lv.title for lv in again], ["First", "Second"])
         self.assertEqual([lv.rows for lv in again], [lv.rows for lv in pack])
@@ -631,6 +632,25 @@ class TestFormats(unittest.TestCase):
         self.assertEqual(load_map_file(path)[0].rows, lv.rows)
         with self.assertRaises(MapFileError):
             save_map_file(self.dir / "two.txt", self.pack())
+
+    def test_level_version_defaults_and_roundtrips_all_formats(self):
+        self.assertEqual(Level(1, "Default", template_level().rows).version, 1)
+        lv = Level(1, "V2", template_level().rows, version=2)
+        payload = json.loads(pack_to_json([lv]))
+        self.assertEqual(payload["maps"][0]["version"], 2)
+        self.assertEqual(levels_from_json(pack_to_json([lv]))[0].version, 2)
+        self.assertEqual(levels_from_data([{"title": "Old",
+                                            "rows": list(lv.rows)}])[0].version, 1)
+        self.assertEqual(levels_from_data([{"title": "V2", "version": 2,
+                                            "rows": list(lv.rows)}])[0].version, 2)
+        py_text = render_python_module([lv], "V")
+        self.assertIn("LEVEL_VERSIONS", py_text)
+        self.assertEqual(load_map_text(py_text, ".py")[0].version, 2)
+        self.assertEqual(load_map_text("\n".join(lv.rows) + "\n", ".txt")[0].version, 1)
+        self.assertEqual(renumber([lv])[0].version, 2)
+        with self.assertRaises(MapFileError):
+            levels_from_data([{"title": "Bad", "version": "x",
+                               "rows": list(lv.rows)}])
 
     def test_python_module_roundtrip(self):
         pack = renumber([template_level("Alpha"), template_level("Beta")])

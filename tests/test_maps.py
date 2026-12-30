@@ -256,7 +256,7 @@ class TestLevelAvailabilityAndHardData(unittest.TestCase):
 
     def test_hard_levels_loader_reads_non_null_entries(self):
         rows = list(template_level("Hard sample").rows)
-        entry = {"title": "Hard Sample", "rows": rows,
+        entry = {"title": "Hard Sample", "version": 2, "rows": rows,
                  "settings": {"dense_fog": [[5, 5]]}}
         payload = {"format": "xorclone-map-pack", "version": 1,
                    "title": "Hard", "maps": [None, entry, None]}
@@ -266,8 +266,19 @@ class TestLevelAvailabilityAndHardData(unittest.TestCase):
         self.assertEqual(list(loaded), [2])
         lv = loaded[2]
         self.assertEqual((lv.number, lv.title), (2, "Hard Sample"))
+        self.assertEqual(lv.version, 2)
         self.assertEqual(lv.rows, tuple(rows))
         self.assertEqual(lv.settings.dense_fog, ((5, 5),))
+
+    def test_builtin_and_hard_data_store_version_one(self):
+        for entry in level_data.LEVEL_PACK["maps"]:
+            self.assertEqual(entry["version"], 1)
+        hard_pack = json.loads(hard_level_data.HARD_LEVELS_JSON)
+        for entry in hard_pack["maps"]:
+            if isinstance(entry, dict):
+                self.assertEqual(entry["version"], 1)
+        self.assertTrue(all(lv.version == 1 for lv in embedded_levels()))
+        self.assertTrue(all(lv.version == 1 for lv in hard_levels().values()))
 
     def test_new_objects_visibility_toggle_and_progress(self):
         class Dummy:

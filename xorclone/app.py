@@ -38,6 +38,10 @@ class MainWindow(QMainWindow):
         self.custom_mode = False
         self._custom_set: list | None = None
         self.save = save if save is not None else SaveData()
+        self.save.set_level_versions(
+            {lv.number: lv.version for lv in self.builtin_levels},
+            {number: lv.version for number, lv in self.hard_levels.items()},
+        )
         self.audio = audio if audio is not None else SoundEngine(
             enabled=bool(self.save.settings.get("sound", True))
         )

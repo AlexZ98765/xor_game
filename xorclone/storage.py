@@ -103,9 +103,42 @@ class SaveData:
             self._legacy_paths = candidates
         self.completed: dict[int, dict[str, int]] = {}
         self.hard_completed: dict[int, dict[str, int]] = {}
+        # Current map revisions supplied by the application.  Completed levels
+        # whose saved revision is older are treated as not completed.
+        self.level_versions: dict[int, int] = {}
+        self.hard_level_versions: dict[int, int] = {}
         self.settings: dict[str, any] = {"sound": True, "volumes": {}, "animations": True}
         self.load_error = False
         self.load()
+
+    @staticmethod
+    def _entry_version(entry) -> int:
+        try:
+            version = int(entry.get("version", 1))
+        except (AttributeError, TypeError, ValueError):
+            version = 1
+        return max(1, version)
+
+    def _drop_stale_completions(self) -> None:
+        for table, versions in (
+            (self.completed, self.level_versions),
+            (self.hard_completed, self.hard_level_versions),
+        ):
+            for level, info in list(table.items()):
+                current = versions.get(int(level))
+                if current is not None and self._entry_version(info) < int(current):
+                    del table[level]
+
+    def set_level_versions(self, base: dict[int, int] | None = None,
+                           hard: dict[int, int] | None = None) -> None:
+        """Set current map revisions and invalidate outdated completions."""
+        self.level_versions = {
+            int(k): max(1, int(v)) for k, v in (base or {}).items()
+        }
+        self.hard_level_versions = {
+            int(k): max(1, int(v)) for k, v in (hard or {}).items()
+        }
+        self._drop_stale_completions()
 
     def load(self) -> None:
         self.completed = {}
@@ -138,7 +171,10 @@ class SaveData:
                 moves = int(entry.get("moves", 0))
                 score = int(entry.get("score", moves))
                 if moves > 0:
-                    self.completed[level] = {"moves": moves, "score": score}
+                    self.completed[level] = {
+                        "moves": moves, "score": score,
+                        "version": self._entry_version(entry),
+                    }
             for key, entry in dict(raw.get("hard_completed") or {}).items():
                 level = int(key)
                 if not 1 <= level <= LEVEL_COUNT or not isinstance(entry, dict):
@@ -146,11 +182,15 @@ class SaveData:
                 moves = int(entry.get("moves", 0))
                 score = int(entry.get("score", moves))
                 if moves > 0:
-                    self.hard_completed[level] = {"moves": moves, "score": score}
+                    self.hard_completed[level] = {
+                        "moves": moves, "score": score,
+                        "version": self._entry_version(entry),
+                    }
             settings = raw.get("settings") or {}
             self.settings["sound"] = bool(settings.get("sound", True))
             self.settings["volumes"] = dict(settings.get("volumes", {}))
             self.settings["animations"] = bool(settings.get("animations", True))
+            self._drop_stale_completions()
             if source != self.path:
                 # Old save.json / legacy location: write the encrypted
                 # save.bin in the current location and drop the old file.
@@ -165,15 +205,27 @@ class SaveData:
             self.settings = {"sound": True, "volumes": {}, "animations": True}
             self.load_error = True
 
+    @staticmethod
+    def _payload_entry(level: int, info: dict, versions: dict[int, int]) -> dict:
+        version = versions.get(int(level), SaveData._entry_version(info))
+        version = max(1, int(version))
+        info["version"] = version
+        return {
+            "moves": int(info["moves"]),
+            "score": int(info.get("score", info["moves"])),
+            "version": version,
+        }
+
     def save(self) -> bool:
+        self._drop_stale_completions()
         payload = {
             "version": SAVE_VERSION,
             "completed": {
-                str(level): {"moves": int(info["moves"]), "score": int(info.get("score", info["moves"]))}
+                str(level): self._payload_entry(level, info, self.level_versions)
                 for level, info in sorted(self.completed.items())
             },
             "hard_completed": {
-                str(level): {"moves": int(info["moves"]), "score": int(info.get("score", info["moves"]))}
+                str(level): self._payload_entry(level, info, self.hard_level_versions)
                 for level, info in sorted(self.hard_completed.items())
             },
             "settings": {
@@ -204,7 +256,7 @@ class SaveData:
 
     @property
     def completed_count(self) -> int:
-        return len(self.completed)
+        return sum(1 for level in self.completed if self.is_completed(level))
 
     @property
     def all_base_completed(self) -> bool:
@@ -212,22 +264,36 @@ class SaveData:
 
     @property
     def hard_completed_count(self) -> int:
-        return len(self.hard_completed)
+        return sum(1 for level in self.hard_completed
+                   if self.is_hard_completed(level))
 
     def is_completed(self, level: int) -> bool:
-        return level in self.completed
+        entry = self.completed.get(level)
+        if entry is None:
+            return False
+        current = self.level_versions.get(int(level))
+        return current is None or self._entry_version(entry) >= int(current)
 
     def is_hard_completed(self, level: int) -> bool:
-        return level in self.hard_completed
+        entry = self.hard_completed.get(level)
+        if entry is None:
+            return False
+        current = self.hard_level_versions.get(int(level))
+        return current is None or self._entry_version(entry) >= int(current)
 
     def is_unlocked(self, level: int) -> bool:
-        return is_unlocked(level, self.completed.keys())
+        return is_unlocked(level,
+                           [n for n in self.completed if self.is_completed(n)])
 
     def best_moves(self, level: int) -> int | None:
+        if not self.is_completed(level):
+            return None
         entry = self.completed.get(level)
         return int(entry["moves"]) if entry else None
 
     def best_hard_moves(self, level: int) -> int | None:
+        if not self.is_hard_completed(level):
+            return None
         entry = self.hard_completed.get(level)
         return int(entry["moves"]) if entry else None
 
@@ -249,23 +315,36 @@ class SaveData:
                 return level
         return 1
 
-    def record_completion(self, level: int, moves_used: int) -> bool:
+    @staticmethod
+    def _target_version(level: int, explicit: int | None,
+                        versions: dict[int, int]) -> int:
+        if explicit is not None:
+            return max(1, int(explicit))
+        return max(1, int(versions.get(int(level), 1)))
+
+    def _record(self, table: dict[int, dict[str, int]],
+                versions: dict[int, int], level: int, moves_used: int,
+                explicit_version: int | None) -> bool:
         moves = max(1, int(moves_used))
-        prev = self.completed.get(level)
-        if prev is not None and int(prev["moves"]) <= moves:
+        version = self._target_version(level, explicit_version, versions)
+        prev = table.get(level)
+        if (prev is not None
+                and self._entry_version(prev) >= version
+                and int(prev["moves"]) <= moves):
             return False
-        self.completed[level] = {"moves": moves, "score": moves}
+        table[level] = {"moves": moves, "score": moves, "version": version}
         self.save()
         return True
 
-    def record_hard_completion(self, level: int, moves_used: int) -> bool:
-        moves = max(1, int(moves_used))
-        prev = self.hard_completed.get(level)
-        if prev is not None and int(prev["moves"]) <= moves:
-            return False
-        self.hard_completed[level] = {"moves": moves, "score": moves}
-        self.save()
-        return True
+    def record_completion(self, level: int, moves_used: int,
+                          version: int | None = None) -> bool:
+        return self._record(self.completed, self.level_versions,
+                            level, moves_used, version)
+
+    def record_hard_completion(self, level: int, moves_used: int,
+                               version: int | None = None) -> bool:
+        return self._record(self.hard_completed, self.hard_level_versions,
+                            level, moves_used, version)
 
     def set_sound(self, enabled: bool) -> None:
         enabled = bool(enabled)
