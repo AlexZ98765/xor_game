@@ -249,10 +249,14 @@ class TestLevelAvailabilityAndHardData(unittest.TestCase):
     def test_hard_levels_template_has_builtin_variants(self):
         loaded = hard_levels()
         self.assertTrue(loaded)
+        from xorclone.levelkit import validate_level
+
         for number, lv in loaded.items():
             self.assertEqual(lv.number, number)
             self.assertEqual(len(lv.rows), 32)
             self.assertTrue(all(len(row) == 32 for row in lv.rows))
+            validation = validate_level(lv, check_gravity=True)
+            self.assertTrue(validation.ok, (number, validation.errors))
 
     def test_hard_levels_loader_reads_non_null_entries(self):
         rows = list(template_level("Hard sample").rows)

@@ -64,7 +64,7 @@ HARD_LEVELS_JSON = r'''{
         "start_message": "Всё то же самое...\n\nНо чуть быстрее!\n\n[z]",
         "extra_moves": [
           {
-            "obj_coords": [30,14],
+            "obj_coords": [30,12],
             "moves": -1364
           }
         ]
