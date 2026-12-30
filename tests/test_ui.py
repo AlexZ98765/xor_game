@@ -345,6 +345,39 @@ class TestGameplayScreen(UITestCase):
         self.assertEqual(g.state.cur, 0)
         self.assertFalse(g.overlay.isVisible())
 
+    def test_mask_effects_plus_minus_and_done(self):
+        from xorclone import theme
+
+        rows = room((4, 4, 10, 8), {
+            (4, 5): "A", (5, 5): "m", (6, 5): "m", (8, 5): "G", (4, 7): "B",
+        })
+        win, g = self._game([Level(1, "Two masks", rows)])
+
+        def bursts():
+            return [e for e in g.board._effects
+                    if e.get("kind") == "burst"
+                    and e.get("label") in ("+1", "-1", "DONE")]
+
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.masks_collected, 1)
+        self.assertEqual(len(bursts()), 1)
+        self.assertEqual((bursts()[0]["label"], bursts()[0]["color"]),
+                         ("+1", "#ffd166"))
+
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.masks_collected, 2)
+        self.assertEqual(len(bursts()), 2)
+        last = bursts()[-1]
+        self.assertEqual((last["label"], last["color"]),
+                         ("DONE", theme.GREEN))
+
+        g.board._effects.clear()
+        g.board.notify_events([("mask_destroyed", 5, 5)])
+        self.assertEqual(len(bursts()), 1)
+        destroyed = bursts()[0]
+        self.assertEqual((destroyed["label"], destroyed["color"]),
+                         ("-1", theme.RED))
+
     def test_sound_toggle_persists(self):
         win, g = self._game()
         self.assertIn("вкл", g.btn_sound.text())

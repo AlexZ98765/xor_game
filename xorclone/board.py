@@ -821,8 +821,20 @@ class BoardView(QWidget):
             elif kind == "collect":
                 _, what, x, y = ev
                 if what == "mask":
-                    color, label, pal = ("#ffd166", "+1",
-                                         ["#fff4c2", "#ffd166", "#ffb347"])
+                    st = self.state
+                    final_mask = bool(
+                        st is not None
+                        and st.masks_collected >= st.mask_goal
+                        and st.masks_collected - 1 < st.mask_goal
+                    )
+                    if final_mask:
+                        color, label, pal = (
+                            theme.GREEN, "DONE",
+                            ["#ffffff", "#b6ffd9", theme.GREEN, "#3ee6ff"],
+                        )
+                    else:
+                        color, label, pal = ("#ffd166", "+1",
+                                             ["#fff4c2", "#ffd166", "#ffb347"])
                 elif what == "sun":
                     color, label, pal = ("#ffe08a", "LIGHT",
                                          ["#ffffff", "#fff3b0", "#ffe08a", "#ffd166"])
@@ -852,6 +864,14 @@ class BoardView(QWidget):
             elif kind == "mask_destroyed":
                 _, x, y = ev
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.3, "x": x, "y": y, "color": "#ff9a4d", "max_cells": 0.7, "width": 0.09})
+                self._effects.append({
+                    "kind": "burst", "t0": t0, "dur": 0.75, "x": x, "y": y,
+                    "color": theme.RED, "label": "-1",
+                    "particles": _particles(
+                        seed, 14, 0.7, 2.5, 1.3, 3.2,
+                        ["#ffd6de", theme.RED, "#ff8f6b"],
+                    ),
+                })
             elif kind == "field_destroyed":
                 _, x, y, icon = ev
                 color = "#3ee6ff" if icon == H_FIELD else "#7cff1a"
