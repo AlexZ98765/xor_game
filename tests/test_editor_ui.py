@@ -920,7 +920,8 @@ class TestEditorPage(QtCase):
         self.assertFalse(editor.chk_hide_fog.isVisible())
         self.assertEqual(editor.board.toolTip(), "")
         self.assertIn("ЛКМ", editor.lbl_mouse_hint.text())
-        self.assertNotIn("Сюрприз", editor.lbl_mouse_hint.text())
+        from xorclone.objects import object_short_name
+        self.assertNotIn(object_short_name("X"), editor.lbl_mouse_hint.text())
         self.assertFalse(hasattr(editor, "lbl_tip"))
         # All editor info lives in the separate [?] help dialog.
         editor.btn_help.click()
@@ -932,7 +933,7 @@ class TestEditorPage(QtCase):
         browser = dlg.findChild(QTextBrowser)
         help_text = browser.toPlainText().lower()
         self.assertIn("перетащите объект", help_text)
-        self.assertNotIn("сюрприз", help_text)
+        self.assertNotIn(object_short_name("X").lower(), help_text)
         self.assertNotIn("густой туман", help_text)
         self.assertNotIn("стриж", help_text)
         dlg.accept()
@@ -946,7 +947,7 @@ class TestEditorPage(QtCase):
         editor.refresh_visibility()
         self.assertEqual(editor.palette.order(), tuple(PALETTE_ORDER))
         self.assertTrue(editor.chk_hide_fog.isVisible())
-        self.assertIn("Сюрприз", editor.lbl_mouse_hint.text())
+        self.assertIn(object_short_name("X"), editor.lbl_mouse_hint.text())
         for ch in hidden:
             self.assertIn(ch, editor.palette.order())
         editor.btn_help.click()
@@ -955,7 +956,7 @@ class TestEditorPage(QtCase):
         help_text = dlg.findChild(QTextBrowser).toPlainText().lower()
         self.assertIn("густой туман", help_text)
         self.assertIn("стриж", help_text)
-        self.assertIn("сюрприз", help_text)
+        self.assertIn(object_short_name("X").lower(), help_text)
         dlg.accept()
         _pump(30)
         # Header controls share one height.
@@ -965,12 +966,14 @@ class TestEditorPage(QtCase):
             self.assertEqual(btn.maximumHeight(), 36)
 
     def test_hints_are_under_history_buttons_without_board_tooltip(self):
+        from xorclone.objects import object_short_name
+
         editor = self.make_editor()
         self.assertEqual(editor.board.toolTip(), "")
         hint = editor.lbl_mouse_hint.text()
         self.assertIn("ЛКМ", hint)
         self.assertIn("ПКМ", hint)
-        self.assertIn("Сюрприз", hint)
+        self.assertIn(object_short_name("X"), hint)
         self.assertEqual(editor.lbl_sub.text(), "32×32 · рамка заблокирована")
         self.assertTrue(editor.lbl_mouse_hint.isVisible())
         self.assertTrue(editor.lbl_sub.isVisible())
@@ -980,6 +983,92 @@ class TestEditorPage(QtCase):
         sub_top = editor.lbl_sub.mapTo(editor, QPoint(0, 0)).y()
         self.assertGreater(hint_top, undo_bottom)
         self.assertGreater(sub_top, hint_top)
+
+    def test_bottom_coordinate_field_tracks_hovered_cell(self):
+        editor = self.make_editor()
+        label = editor.lbl_cell_coords
+        self.assertTrue(label.isVisible())
+        self.assertEqual(label.text(), "Клетка: —")
+        holder = editor.palette.parentWidget()
+        label_top = label.mapTo(holder, QPoint(0, 0)).y()
+        sub_top = editor.lbl_sub.mapTo(holder, QPoint(0, 0)).y()
+        self.assertGreater(label_top, sub_top)
+        bottom = label_top + label.height()
+        self.assertLessEqual(holder.height() - bottom, 12)
+
+        rect = editor.board.board_rect()
+        cs = rect.width() / 32.0
+
+        def cell_pos(gx: int, gy: int) -> QPoint:
+            return QPoint(int(rect.x() + (gx + 0.5) * cs),
+                          int(rect.y() + (gy + 0.5) * cs))
+
+        QTest.mouseMove(editor.board, cell_pos(5, 7))
+        _pump(30)
+        self.assertEqual(label.text(), "Клетка: (6, 8)")
+        QTest.mouseMove(editor.board, cell_pos(31, 31))
+        _pump(30)
+        self.assertEqual(label.text(), "Клетка: (32, 32)")
+        # Moving the pointer off the board clears the coordinate readout.
+        QTest.mouseMove(editor.palette, QPoint(6, 6))
+        _pump(30)
+        self.assertEqual(label.text(), "Клетка: —")
+
+    def test_setting_objects_show_red_corner_marker(self):
+        editor = self.make_editor()
+        base = [list(r) for r in template_level("Markers").rows]
+        base[10][10] = "X"
+        base[10][12] = "f"
+        base[10][14] = "P"
+        base[10][15] = "P"
+        rows = tuple("".join(r) for r in base)
+        editor.set_pack([Level(1, "Markers", rows)], 0)
+        _pump(30)
+        self.assertEqual(editor.board.setting_cells(), ())
+
+        # Message, Surprise and teleport settings all mark their cells.
+        self.assertTrue(editor.edit_object_settings(12, 10, message="Забор"))
+        _pump(20)
+        self.assertIn((12, 10), editor.board.setting_cells())
+        self.assertTrue(editor.edit_object_settings(
+            10, 10, min_masks=1, extra_moves=-2))
+        _pump(20)
+        self.assertIn((10, 10), editor.board.setting_cells())
+        self.assertTrue(editor.edit_object_settings(14, 10, teleport_id=4))
+        self.assertTrue(editor.edit_object_settings(15, 10, teleport_id=4))
+        _pump(20)
+        self.assertIn((14, 10), editor.board.setting_cells())
+        self.assertIn((15, 10), editor.board.setting_cells())
+
+        # The top-right corner of a configured cell is painted red.
+        img = editor.board.grab().toImage()
+        rect = editor.board.board_rect()
+        cs = rect.width() / 32.0
+        sx = img.width() / max(1, editor.board.width())
+        sy = img.height() / max(1, editor.board.height())
+        right = rect.x() + 13 * cs
+        top = rect.y() + 10 * cs
+        red = img.pixelColor(int((right - cs * 0.07) * sx),
+                             int((top + cs * 0.07) * sy))
+        self.assertGreater(red.red(), 200)
+        self.assertLess(red.green(), 120)
+        self.assertLess(red.blue(), 120)
+
+        # Clearing a setting removes the marker; undo restores it.
+        self.assertTrue(editor.edit_object_settings(12, 10, message=""))
+        _pump(20)
+        self.assertNotIn((12, 10), editor.board.setting_cells())
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertIn((12, 10), editor.board.setting_cells())
+
+        # Overwriting the object drops its settings and marker; undo restores.
+        editor.board.apply_cell(10, 10, ".")
+        _pump(30)
+        self.assertNotIn((10, 10), editor.board.setting_cells())
+        self.assertTrue(editor.undo())
+        _pump(20)
+        self.assertIn((10, 10), editor.board.setting_cells())
 
     def test_level_message_dialogs_undo_and_pack_roundtrip(self):
         editor = self.make_editor()
@@ -1382,7 +1471,8 @@ class TestEditorPage(QtCase):
         rows[10][12] = "X"
         editor.set_pack([Level(1, "Two X", tuple("".join(r) for r in rows))], 0)
         self.assertFalse(editor.btn_play.isEnabled())
-        self.assertTrue(any("Сюрприз" in e
+        from xorclone.objects import object_short_name
+        self.assertTrue(any(object_short_name("X") in e
                             for e in editor.validation_of(0).errors))
 
     def test_object_settings_validation_rejections_and_pack_roundtrip(self):

@@ -24,35 +24,14 @@ class TestLevelMessages(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication(["xor-message-tests"])
 
     def test_macros_resolve_by_editor_names_and_aliases(self):
-        names = {
-            "Рыба": "s",
-            "рыба": "s",
-            "  Курица  ": "c",
-            "Бомба": "b",
-            "Динамит": "p",
-            "Баллон": "h",
-            "Реактив": "q",
-            "Петарда": "e",
-            "Фейерверк": "F",
-            "Кукла": "d",
-            "Кристалл": "K",
-            "Обсидиан": "O",
-            "X-поле": "f",
-            "Стеклянный забор": "l",
-            "Каменный истукан": "i",
-            "Солнышко": "*",
-            "H-поле": "g",
-            "H-поле (голубое)": "g",
-            "V-поле": "w",
-            "Сюрприз": "X",
-            "Телепорт": "T",
-            "Портал": "P",
-            "Квестор": "A",
-            "Магус": "B",
-        }
-        for name, expected in names.items():
-            with self.subTest(name=name):
-                self.assertEqual(resolve_macro_name(name), expected)
+        from xorclone.objects import OBJECTS, object_name, object_short_name
+
+        for obj in OBJECTS:
+            full = object_name(obj.id)
+            short = object_short_name(obj.id)
+            for name in (full, full.lower(), f"  {full}  ", short, short.lower()):
+                with self.subTest(obj=obj.id, name=name):
+                    self.assertEqual(resolve_macro_name(name), obj.id)
         self.assertIsNone(resolve_macro_name("Неизвестный объект"))
         self.assertIsNone(resolve_macro_name(""))
 

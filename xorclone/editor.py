@@ -620,7 +620,9 @@ class EditorHelpDialog(QDialog):
             "<b>Ctrl+C / Ctrl+X / Ctrl+V</b> — копировать / вырезать / вставить "
             "вместе со всеми настройками и туманом; <b>Delete</b> — очистить "
             "выделение; <b>Esc</b> — снять выделение.</li>"
-            f"<li><b>Двойной клик</b> по объекту — настроить его сообщение{extra_settings}.</li>"
+            f"<li><b>Двойной клик</b> по объекту — настроить его сообщение{extra_settings}. "
+            "Объекты с настроенными параметрами помечаются красным уголком в правом "
+            "верхнем углу клетки; координаты клетки под курсором показаны внизу слева.</li>"
             "<li>Кнопки <b>«Стартовое сообщение…»</b> и <b>«Финальное сообщение…»</b> "
             "задают текст перед стартом и после завершения уровня. В любых "
             "сообщениях, включая сообщения объектов, можно использовать "
@@ -797,6 +799,7 @@ class EditorBoard(QWidget):
     cell_double_clicked = Signal(int, int, str)
     dense_fog_changed = Signal(int, int, bool)
     cells_swapped = Signal(int, int, int, int)
+    hover_cell_changed = Signal(object)
 
     PAD = 8.0
 
@@ -830,6 +833,7 @@ class EditorBoard(QWidget):
         self._pix_grid: bytes | None = None
         self._stroke_edit = False
         self._issue_cells: set[tuple[int, int]] = set()
+        self._setting_cells: set[tuple[int, int]] = set()
         # A click that overwrites an existing object is delayed briefly so a
         # double click can open the object settings without painting first.
         self._mouse_down = False
@@ -1249,6 +1253,22 @@ class EditorBoard(QWidget):
             self._issue_cells = new
             self.update()
 
+    def set_setting_cells(self, cells) -> None:
+        """Mark cells whose object has configured settings with a red corner."""
+        new = {(int(x), int(y)) for x, y in cells
+               if 0 <= int(x) < W and 0 <= int(y) < H}
+        if new != self._setting_cells:
+            self._setting_cells = new
+            self.update()
+
+    def setting_cells(self) -> tuple[tuple[int, int], ...]:
+        return tuple(sorted(self._setting_cells))
+
+    def _set_hover(self, cell: tuple[int, int] | None) -> None:
+        if cell != self._hover:
+            self._hover = cell
+            self.hover_cell_changed.emit(cell)
+
     # -- geometry / rendering ----------------------------------------------
     def board_rect(self) -> QRectF:
         side = max(64.0, min(self.width(), self.height()) - 2.0 * self.PAD)
@@ -1435,6 +1455,20 @@ class EditorBoard(QWidget):
             p.setPen(QPen(QColor(125, 243, 255, 230), 2.0))
             p.setBrush(QColor(62, 230, 255, 28))
             p.drawRect(hr)
+        # Excel-style note marker: red triangle in the cell's top-right corner.
+        if self._setting_cells:
+            tri = max(5.0, cs * 0.28)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 38, 38, 255))
+            for gx, gy in self._setting_cells:
+                right = rect.x() + (gx + 1) * cs
+                top = rect.y() + gy * cs
+                path = QPainterPath()
+                path.moveTo(right, top)
+                path.lineTo(right - tri, top)
+                path.lineTo(right, top + tri)
+                path.closeSubpath()
+                p.drawPath(path)
         p.end()
 
     # -- mouse -------------------------------------------------------------
@@ -1522,18 +1556,18 @@ class EditorBoard(QWidget):
                     self._painting = False
                     self._fog_paint_value = None
                 self._drag_hover = cell
-                self._hover = cell
+                self._set_hover(cell)
                 self._update_cursor()
                 self.update()
                 super().mouseMoveEvent(event)
                 return
             if not self._drag_active:
-                self._hover = cell
+                self._set_hover(cell)
                 self.update()
                 super().mouseMoveEvent(event)
                 return
             self._drag_hover = cell
-            self._hover = cell
+            self._set_hover(cell)
             self._update_cursor()
             self.update()
             super().mouseMoveEvent(event)
@@ -1546,7 +1580,7 @@ class EditorBoard(QWidget):
             # Dragging away starts the deferred paint as one continuous stroke.
             self._flush_pending(as_stroke=True)
         if cell != self._hover:
-            self._hover = cell
+            self._set_hover(cell)
             self._update_cursor()
             self.update()
         if self._fog_paint_value is not None:
@@ -1626,7 +1660,7 @@ class EditorBoard(QWidget):
         event.accept()
 
     def leaveEvent(self, event):
-        self._hover = None
+        self._set_hover(None)
         self._painting = False
         self._fog_paint_value = None
         if self._drag_active:
@@ -1800,7 +1834,7 @@ class EditorPage(QWidget):
 
         # Left: palette
         left = QVBoxLayout()
-        left.setSpacing(8)
+        left.setSpacing(5)
         left.addWidget(_caps("ПАЛИТРА"))
         self.palette = TilePalette("m")
         self.palette.tile_changed.connect(self._on_tile_changed)
@@ -1909,6 +1943,17 @@ class EditorPage(QWidget):
         self.lbl_sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 500;")
         left.addWidget(self.lbl_sub)
         left.addStretch(1)
+        self.lbl_cell_coords = QLabel("Клетка: —")
+        self.lbl_cell_coords.setFixedHeight(32)
+        self.lbl_cell_coords.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.lbl_cell_coords.setStyleSheet(
+            f"color: {theme.CYAN}; background: rgba(62, 230, 255, 0.08); "
+            f"border: 1px solid rgba(62, 230, 255, 0.30); border-radius: 9px; "
+            f"padding: 0px 10px; font-size: 11px; font-weight: 700;"
+        )
+        left.addWidget(self.lbl_cell_coords)
         left_holder = QWidget()
         left_holder.setFixedWidth(232)
         left_holder.setLayout(left)
@@ -1926,6 +1971,7 @@ class EditorPage(QWidget):
         self.board.cell_double_clicked.connect(self._on_board_double_click)
         self.board.dense_fog_changed.connect(self._on_dense_fog_changed)
         self.board.cells_swapped.connect(self._on_cells_swapped)
+        self.board.hover_cell_changed.connect(self._on_board_hover_changed)
         self.btn_copy.clicked.connect(self._on_copy_clicked)
         self.btn_cut.clicked.connect(self._on_cut_clicked)
         self.btn_paste.clicked.connect(self._on_paste_clicked)
@@ -2571,6 +2617,15 @@ class EditorPage(QWidget):
         self._commit_page_edit(snap)
         return True
 
+    def _on_board_hover_changed(self, cell) -> None:
+        if not hasattr(self, "lbl_cell_coords"):
+            return
+        if cell is None:
+            self.lbl_cell_coords.setText("Клетка: —")
+            return
+        x, y = cell
+        self.lbl_cell_coords.setText(f"Клетка: ({int(x) + 1}, {int(y) + 1})")
+
     def _on_selection_changed(self) -> None:
         self._update_selection_ui()
 
@@ -3001,6 +3056,7 @@ class EditorPage(QWidget):
         self._update_fog_checkbox_visibility()
         problems = gravity_support_problems(lv.rows)
         self.board.set_issue_cells([(x, y) for x, y, _msg in problems])
+        self.board.set_setting_cells(lv.settings.configured_cells())
         v: Validation = validate_level(lv, check_gravity=True)
         c = v.counts
         if v.ok:

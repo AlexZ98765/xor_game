@@ -60,7 +60,7 @@ OBJECTS: tuple[ObjectSpec, ...] = (
     ObjectSpec("P", "Портал"),
     ObjectSpec("A", "Квестор (A)"),
     ObjectSpec("B", "Магус (B)"),
-    ObjectSpec("X", "Сюрприз (чёрный ящик)"),
+    ObjectSpec("X", "Чёрный ящик"),
 )
 
 # Редакторский оверлей: не входит в TILE_ORDER/TILE_NAMES, но имеет имя.

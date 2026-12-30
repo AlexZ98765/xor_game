@@ -259,6 +259,14 @@ class LevelSettings:
                 return moves
         return None
 
+    def configured_cells(self) -> set[tuple[int, int]]:
+        """Cells carrying per-object settings (message, Surprise, teleport)."""
+        cells = {(x, y) for x, y, _text in self.messages}
+        cells.update((x, y) for x, y, _count in self.min_masks)
+        cells.update((x, y) for x, y, _moves in self.extra_moves)
+        cells.update((x, y) for x, y, _tid, _only in self.teleports)
+        return cells
+
     def message_map(self) -> dict[tuple[int, int], str]:
         return {(x, y): text for x, y, text in self.messages}
 

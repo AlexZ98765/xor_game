@@ -1644,6 +1644,7 @@ class TestFieldTileVisuals(UITestCase):
     def test_h_field_is_cyan_waves_v_field_green_diamonds(self):
         from xorclone import help as help_page
         from xorclone.levelkit import TILE_NAMES
+        from xorclone.objects import object_name
 
         gr, gg, gb = self._avg_rgb("g")
         wr, wg, wb = self._avg_rgb("w")
@@ -1651,11 +1652,11 @@ class TestFieldTileVisuals(UITestCase):
         self.assertGreater(gb, gg + 5)
         self.assertGreater(wg, wb + 100)  # V-field (w) draws neon-lime diamond threads
         self.assertGreater(wg, wr + 50)
-        self.assertIn("голубое", TILE_NAMES["g"])
-        self.assertIn("зелёное", TILE_NAMES["w"])
+        self.assertEqual(TILE_NAMES["g"], object_name("g"))
+        self.assertEqual(TILE_NAMES["w"], object_name("w"))
         legend = {char: name for char, name, *_ in help_page.LEGEND}
-        self.assertIn("голубое", legend["g"])
-        self.assertIn("зелёное", legend["w"])
+        self.assertEqual(legend["g"], object_name("g"))
+        self.assertEqual(legend["w"], object_name("w"))
 
     def test_extended_tiles_render_and_legend_has_separate_new_block(self):
         from PySide6.QtGui import QColor, QImage, QPainter

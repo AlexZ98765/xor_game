@@ -320,6 +320,7 @@ class TestValidate(unittest.TestCase):
         self.assertTrue(validate_rows(["".join(r) for r in rows]).ok)
 
     def test_surprise_and_object_settings_validation(self):
+        from xorclone.objects import object_short_name
         base = [list(r) for r in template_level().rows]
         base[15][15] = "X"
         base[15][14] = "f"
@@ -352,7 +353,7 @@ class TestValidate(unittest.TestCase):
                           LevelSettings(min_masks=((14, 15, 1),)))
         v = validate_level(wrong_obj)
         self.assertFalse(v.ok)
-        self.assertTrue(any("Сюрприз" in e for e in v.errors))
+        self.assertTrue(any(object_short_name("X") in e for e in v.errors))
 
         too_many = Level(1, "TooMany", rows,
                          LevelSettings(min_masks=((15, 15, total + 1),)))
@@ -370,13 +371,14 @@ class TestValidate(unittest.TestCase):
                             LevelSettings(extra_moves=((14, 15, 3),)))
         v = validate_level(wrong_moves)
         self.assertFalse(v.ok)
-        self.assertTrue(any("Дополнительные ходы" in e and "Сюрприз" in e
+        x_name = object_short_name("X")
+        self.assertTrue(any("Дополнительные ходы" in e and x_name in e
                             for e in v.errors))
         wrong_penalty = Level(1, "WrongPenalty", rows,
                               LevelSettings(extra_moves=((14, 15, -3),)))
         v = validate_level(wrong_penalty)
         self.assertFalse(v.ok)
-        self.assertTrue(any("Дополнительные ходы" in e and "Сюрприз" in e
+        self.assertTrue(any("Дополнительные ходы" in e and x_name in e
                             for e in v.errors))
 
         # Only one Surprise tile is allowed on a map.
@@ -384,7 +386,7 @@ class TestValidate(unittest.TestCase):
         with_extra_x[15][16] = "X"
         v = validate_rows(["".join(r) for r in with_extra_x])
         self.assertFalse(v.ok)
-        self.assertTrue(any("Сюрприз" in e and "больше 1" in e
+        self.assertTrue(any(object_short_name("X") in e and "больше 1" in e
                             for e in v.errors))
 
         # Data parser accepts the compact single-object shape from the docs
