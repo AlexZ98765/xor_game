@@ -560,7 +560,7 @@ class EditorHelpDialog(QDialog):
     def __init__(self, visible_new_objects: bool, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Справка по редактору")
-        self.resize(640, 580)
+        self.resize(840, 580)
         self.setStyleSheet(
             f"QDialog {{ background-color: {theme.BG}; color: {theme.TEXT}; }}"
             f"QLabel {{ color: {theme.TEXT}; }}"
@@ -598,7 +598,7 @@ class EditorHelpDialog(QDialog):
             name = object_short_name(ident)
             return name[:1].lower() + name[1:]
 
-        extra_settings = (f" и счётчик {object_short_name('X')}"
+        extra_settings = (f"{object_short_name('P')}, и счётчик {object_short_name('X')}"
                           if visible_new_objects else "")
         gravity = (
             f"{low('s')} и {low('b')} — снизу, {low('c')} и {low('p')} — слева"
@@ -620,7 +620,8 @@ class EditorHelpDialog(QDialog):
             "<b>Ctrl+C / Ctrl+X / Ctrl+V</b> — копировать / вырезать / вставить "
             "вместе со всеми настройками и туманом; <b>Delete</b> — очистить "
             "выделение; <b>Esc</b> — снять выделение.</li>"
-            f"<li><b>Двойной клик</b> по объекту — настроить его сообщение{extra_settings}. "
+            f"<li><b>Двойной клик</b> по объекту — настроить его сообщение, "
+            f"идентификатор и направление для {extra_settings}. "
             "Объекты с настроенными параметрами помечаются красным уголком в правом "
             "верхнем углу клетки; координаты клетки под курсором показаны внизу слева.</li>"
             "<li>Кнопки <b>«Стартовое сообщение…»</b> и <b>«Финальное сообщение…»</b> "
@@ -1678,17 +1679,24 @@ class EditorBoard(QWidget):
 # ---------------------------------------------------------------------------
 # Editor page
 # ---------------------------------------------------------------------------
-DEFAULT_EDITOR_HINT = "32×32 · рамка заблокирована"
+# DEFAULT_EDITOR_HINT = "32×32 · рамка заблокирована"
+# EDITOR_MOUSE_HINT = (
+#     "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
+#     "перенести его (на занятую клетку — поменять местами). "
+#     f"Двойной клик по объекту — настроить сообщение или счётчик "
+#     f"{object_short_name('X')}."
+# )
+# EDITOR_MOUSE_HINT_LOCKED = (
+#     "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
+#     "перенести его (на занятую клетку — поменять местами). "
+#     "Двойной клик по объекту — настроить его сообщение."
+# )
+DEFAULT_EDITOR_HINT = ""
 EDITOR_MOUSE_HINT = (
-    "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
-    "перенести его (на занятую клетку — поменять местами). "
-    f"Двойной клик по объекту — настроить сообщение или счётчик "
-    f"{object_short_name('X')}."
+    ""
 )
 EDITOR_MOUSE_HINT_LOCKED = (
-    "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
-    "перенести его (на занятую клетку — поменять местами). "
-    "Двойной клик по объекту — настроить его сообщение."
+    ""
 )
 
 
@@ -3143,10 +3151,10 @@ class EditorPage(QWidget):
         self._set_file_path(file_path)
         self._refresh_list()
         self._load_into_ui(self.current)
-        if source:
-            self.lbl_sub.setText(f"Загружено: {source}")
-        else:
-            self.lbl_sub.setText(DEFAULT_EDITOR_HINT)
+        # if source:
+        #     self.lbl_sub.setText(f"Загружено: {source}")
+        # else:
+        #     self.lbl_sub.setText(DEFAULT_EDITOR_HINT)
         self._update_selection_ui()
         if snap is not None:
             self._commit_page_edit(snap)
