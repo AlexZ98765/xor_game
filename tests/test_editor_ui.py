@@ -1788,11 +1788,14 @@ class TestEditorPage(QtCase):
         _pump(30)
         image = clipboard.image()
         self.assertFalse(image.isNull())
-        self.assertEqual((image.width(), image.height()), (1024, 1024))
+        # 1024 px map + one-cell (32 px) frame on both sides + 64 px title bar.
+        self.assertEqual((image.width(), image.height()), (1088, 1152))
         # The copied image is an opaque map picture, not an empty pixmap.
         self.assertEqual(image.pixelColor(0, 0).alpha(), 255)
         self.assertNotEqual(image.pixelColor(0, 0).rgb(),
-                            image.pixelColor(512, 512).rgb())
+                            image.pixelColor(544, 600).rgb())
+        # The frame pixels outside the map use the frame band colour.
+        self.assertEqual(image.pixelColor(5, 200).name(), "#0b1730")
 
     def test_rendering_smoke_at_small_size(self):
         editor = self.make_editor()

@@ -9,6 +9,8 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
+    QFont,
+    QFontMetrics,
     QKeySequence,
     QPainter,
     QPainterPath,
@@ -1318,13 +1320,59 @@ class EditorBoard(QWidget):
             p.drawLine(QPointF(pos, 0.0), QPointF(pos, side))
             p.drawLine(QPointF(0.0, pos), QPointF(side, pos))
 
-    def screenshot_pixmap(self, side: int = 1024) -> QPixmap:
-        """Return a clean standalone image of the current map for clipboard."""
-        px = QPixmap(side, side)
+    def screenshot_pixmap(self, title: str = "", side: int = 1024) -> QPixmap:
+        """Return a clean map picture with a one-cell frame and title bar."""
+        cell = side / float(W)
+        frame = max(1, int(round(cell)))
+        title_h = max(1, int(round(cell * 2.0)))
+        total_w = side + 2 * frame
+        total_h = title_h + side + 2 * frame
+        px = QPixmap(total_w, total_h)
         px.fill(QColor("#050913"))
         p = QPainter(px)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # Title bar above the framed map.
+        title_rect = QRectF(0.0, 0.0, float(total_w), float(title_h))
+        p.fillRect(title_rect, QColor("#081127"))
+        if title:
+            font = QFont()
+            font.setPixelSize(max(10, int(round(cell * 0.92))))
+            font.setBold(True)
+            p.setFont(font)
+            p.setPen(QColor(theme.TEXT))
+            shown = QFontMetrics(font).elidedText(
+                str(title), Qt.TextElideMode.ElideRight,
+                max(1, total_w - 2 * frame),
+            )
+            p.drawText(title_rect, int(Qt.AlignmentFlag.AlignCenter), shown)
+        p.setPen(QPen(QColor(62, 230, 255, 55), 1.0))
+        p.drawLine(QPointF(0.0, float(title_h)), QPointF(float(total_w), float(title_h)))
+
+        # Frame exactly one map cell wide around the map.
+        frame_rect = QRectF(0.0, float(title_h), float(total_w),
+                            float(total_h - title_h))
+        p.fillRect(frame_rect, QColor("#0b1730"))
+        p.setPen(QPen(QColor(62, 230, 255, 35), 1.0))
+        for i in range(1, W + 2):
+            x = i * cell
+            if x < total_w:
+                p.drawLine(QPointF(x, float(title_h)), QPointF(x, float(total_h)))
+            y = title_h + i * cell
+            if y < total_h:
+                p.drawLine(QPointF(0.0, y), QPointF(float(total_w), y))
+
+        # The map itself.
+        p.save()
+        p.translate(float(frame), float(title_h + frame))
         self._paint_board_content(p, float(side))
+        p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(92, 124, 208, 170), 1.5))
+        p.drawRect(QRectF(frame, title_h + frame, side, side))
+        p.setPen(QPen(QColor(62, 230, 255, 80), 1.5))
+        p.drawRect(QRectF(0.75, title_h + 0.75,
+                          total_w - 1.5, total_h - title_h - 1.5))
         p.end()
         return px
 
@@ -2907,7 +2955,10 @@ class EditorPage(QWidget):
 
     def _on_screenshot(self) -> None:
         self._sync_current()
-        pixmap = self.board.screenshot_pixmap()
+        title = ""
+        if self.levels and 0 <= self.current < len(self.levels):
+            title = self.levels[self.current].title
+        pixmap = self.board.screenshot_pixmap(title=title)
         clipboard = QApplication.clipboard()
         if clipboard is not None and not pixmap.isNull():
             clipboard.setPixmap(pixmap)
