@@ -993,15 +993,20 @@ class TestEditorPage(QtCase):
         self.assertTrue(dlg.isVisible())
         self.assertEqual(dlg.kind, "start")
         self.assertEqual(dlg.edit_message.toPlainText(), "")
-        # The macro helper inserts the editor's object name.
-        dlg.combo_macro.setCurrentIndex(dlg.combo_macro.findData("s"))
+        # The macro helper inserts the visible identifier+name token, while
+        # the stored message contains only the identifier.
+        combo = dlg.combo_macro
+        idx = combo.findData("s")
+        self.assertGreaterEqual(idx, 0)
+        self.assertEqual(combo.itemText(idx), "s — Рыба")
+        combo.setCurrentIndex(idx)
         dlg.btn_insert_macro.click()
-        self.assertEqual(dlg.edit_message.toPlainText(), "[Рыба]")
-        dlg.edit_message.setPlainText("Привет, [Рыба]!\nВперёд.")
+        self.assertEqual(dlg.edit_message.toPlainText(), "[s: Рыба]")
+        dlg.edit_message.setPlainText("Привет, [s: Рыба]!\nВперёд.")
         dlg.accept()
         _pump(30)
         settings = editor.current_level().settings
-        self.assertEqual(settings.start_message, "Привет, [Рыба]!\nВперёд.")
+        self.assertEqual(settings.start_message, "Привет, [s]!\nВперёд.")
         self.assertEqual(editor.btn_start_msg.text(), "Стартовое сообщение  ✓")
         self.assertEqual(len(editor._undo_stack), 1)
         self.assertTrue(editor.validation_of(0).ok)
@@ -1010,11 +1015,11 @@ class TestEditorPage(QtCase):
         self.assertIsNotNone(dlg2)
         self.assertEqual(dlg2.kind, "final")
         self.assertEqual(dlg2.edit_message.toPlainText(), "")
-        dlg2.edit_message.setPlainText("Победа!\n[Кристалл]")
+        dlg2.edit_message.setPlainText("Победа!\n[K: Кристалл]")
         dlg2.accept()
         _pump(30)
         settings = editor.current_level().settings
-        self.assertEqual(settings.final_message, "Победа!\n[Кристалл]")
+        self.assertEqual(settings.final_message, "Победа!\n[K]")
         self.assertEqual(editor.btn_final_msg.text(), "Финальное сообщение  ✓")
 
         # Both messages survive saving/loading a map pack.
@@ -1022,9 +1027,19 @@ class TestEditorPage(QtCase):
         editor.save_pack(path)
         loaded = load_map_file(path)
         self.assertEqual(loaded[0].settings.start_message,
-                         "Привет, [Рыба]!\nВперёд.")
+                         "Привет, [s]!\nВперёд.")
         self.assertEqual(loaded[0].settings.final_message,
-                         "Победа!\n[Кристалл]")
+                         "Победа!\n[K]")
+        # Reopening shows identifier + current name again, and the JSON
+        # configuration contains identifiers only.
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["maps"][0]["settings"]["start_message"],
+                         "Привет, [s]!\nВперёд.")
+        reopened = editor.open_level_message_dialog("start")
+        self.assertIsNotNone(reopened)
+        self.assertEqual(reopened.edit_message.toPlainText(),
+                         "Привет, [s: Рыба]!\nВперёд.")
+        reopened.reject()
 
         # Undo restores settings and the button indicators.
         self.assertTrue(editor.undo())
@@ -1200,11 +1215,12 @@ class TestEditorPage(QtCase):
         dlg.edit_message.setTextCursor(cursor)
         dlg.combo_macro.setCurrentIndex(dlg.combo_macro.findData("s"))
         dlg.btn_insert_macro.click()
+        self.assertIn("[s: Рыба]", dlg.edit_message.toPlainText())
         dlg.edit_message.insertPlainText("!")
         dlg.accept()
         _pump(60)
         settings = editor.current_level().settings
-        self.assertEqual(settings.message_at(12, 10), "Не трогать, [Рыба]!")
+        self.assertEqual(settings.message_at(12, 10), "Не трогать, [s]!")
         self.assertEqual(settings.min_masks, ((10, 10, 2),))
 
         # A single click that overwrites a configured object still paints it
@@ -1220,7 +1236,7 @@ class TestEditorPage(QtCase):
         self.assertEqual(editor.board.rows()[10][10], ".")
         self.assertEqual(editor.current_level().settings.min_masks, ())
         self.assertEqual(editor.current_level().settings.message_at(12, 10),
-                         "Не трогать, [Рыба]!")
+                         "Не трогать, [s]!")
 
     def test_surprise_extra_moves_dialog_validation_and_copy(self):
         editor = self.make_editor()
@@ -1366,7 +1382,7 @@ class TestEditorPage(QtCase):
         rows[10][12] = "X"
         editor.set_pack([Level(1, "Two X", tuple("".join(r) for r in rows))], 0)
         self.assertFalse(editor.btn_play.isEnabled())
-        self.assertTrue(any("Сюрпризов" in e
+        self.assertTrue(any("Сюрприз" in e
                             for e in editor.validation_of(0).errors))
 
     def test_object_settings_validation_rejections_and_pack_roundtrip(self):

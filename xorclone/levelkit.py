@@ -25,61 +25,14 @@ from typing import Iterable, Sequence
 
 from .engine import GameState, H, W
 from .maps import Level, LevelSettings
+from .objects import (OBJECT_IDS as TILE_ORDER, OBJECT_NAMES as TILE_NAMES,
+                      object_name, object_short_name)
 
 MAP_FORMAT = "xorclone-map-pack"
 MAP_VERSION = 1
 
-# Characters in the order they are shown in the editor palette.
-TILE_ORDER: tuple[str, ...] = (
-    ".", "#", "!", "m", "x", "t", "*", "G", "g", "w",
-    "s", "c", "r", "u", "b", "p", "h", "q", "e", "F", "d", "i",
-    "L", "o", "n", "N", ">", "<", "^", "v", "z", "f", "l", "K", "O",
-    "T", "P", "A", "B", "X",
-)
-
-TILE_NAMES: dict[str, str] = {
-    ".": "Пол (пусто)",
-    "#": "Кирпичная стена",
-    "!": "Сломанная стена",
-    "m": "Счастливая маска",
-    "x": "Маска-переключатель",
-    "t": "Фрагмент карты",
-    "*": "Солнышко",
-    "G": "Выход",
-    "g": "H-поле (голубое)",
-    "w": "V-поле (зелёное)",
-    "s": "Рыба",
-    "c": "Курица",
-    "r": "Стриж",
-    "u": "Ёж",
-    "b": "Бомба",
-    "p": "Динамит",
-    "h": "Баллон",
-    "q": "Реактив",
-    "e": "Петарда",
-    "F": "Фейерверк",
-    "d": "Кукла",
-    "i": "Каменный истукан",
-    "L": "Рычаг",
-    "o": "Нажимная плита",
-    "n": "Ворота",
-    "N": "Барьер",
-    ">": "Турникет вправо",
-    "<": "Турникет влево",
-    "^": "Турникет вверх",
-    "v": "Турникет вниз",
-    "z": "Чёрная дыра",
-    "f": "X-поле",
-    "l": "Стеклянный забор",
-    "K": "Кристалл",
-    "O": "Обсидиан",
-    "T": "Телепорт",
-    "P": "Портал",
-    "A": "Квестор (A)",
-    "B": "Магус (B)",
-    "X": "Сюрприз (чёрный ящик)",
-}
-
+# TILE_ORDER / TILE_NAMES are aliases of the single object registry in
+# xorclone/objects.py; names must be changed only there.
 VALID_CHARS = frozenset(TILE_NAMES)
 WALL_CHARS = frozenset("#!")
 SURPRISE_CHAR = "X"
@@ -176,62 +129,80 @@ def gravity_support_problems(rows: Iterable[str] | Level) -> list[tuple[int, int
             if ch in DOWN_GRAVITY_CHARS:
                 below = row_list[y + 1][x]
                 if below in _FIELD_PASS_DOWN:
-                    name = "Рыба" if ch == "s" else "Бомба"
+                    name = object_name(ch)
                     if below == ".":
                         what = "висит в воздухе"
                     elif below == "w":
-                        what = "висит над V-полем (оно пропускает вниз)"
+                        what = f"висит над {object_name('w')} (оно пропускает вниз)"
                     else:
                         what = "не стоит на твёрдой опоре снизу"
+                    supports = ", ".join((
+                        object_name("#"), object_name("g"), object_name("d"),
+                        object_name("m"), object_name("K"), object_name("O"),
+                    ))
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора снизу "
-                        "(стена, H-поле, кукла, маска, щит, кристалл, обсидиан…)",
+                        f"({supports}…)",
                     ))
             elif ch in UP_GRAVITY_CHARS:
                 above = row_list[y - 1][x]
                 if above in _FIELD_PASS_UP:
-                    name = "Стриж" if ch == "r" else "Баллон"
+                    name = object_name(ch)
                     if above == ".":
                         what = "висит в воздухе"
                     elif above == "w":
-                        what = "висит под V-полем (оно пропускает вверх)"
+                        what = f"висит под {object_name('w')} (оно пропускает вверх)"
                     else:
                         what = "не имеет твёрдой опоры сверху"
+                    supports = ", ".join((
+                        object_name("#"), object_name("g"), object_name("d"),
+                        object_name("m"), object_name("K"), object_name("O"),
+                    ))
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора сверху "
-                        "(стена, H-поле, кукла, маска, щит, кристалл, обсидиан…)",
+                        f"({supports}…)",
                     ))
             elif ch in LEFT_GRAVITY_CHARS:
                 left = row_list[y][x - 1]
                 if left in _FIELD_PASS_LEFT:
-                    name = "Курица" if ch == "c" else "Динамит"
+                    name = object_name(ch)
                     if left == ".":
                         what = "не упирается слева"
                     elif left == "g":
-                        what = "упирается в H-поле (оно пропускает влево)"
+                        what = (f"упирается в {object_name('g')} "
+                                "(оно пропускает влево)")
                     else:
                         what = "не имеет твёрдой опоры слева"
+                    supports = ", ".join((
+                        object_name("#"), object_name("w"), object_name("d"),
+                        object_name("m"), object_name("K"), object_name("O"),
+                    ))
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора слева "
-                        "(стена, V-поле, кукла, маска, щит, кристалл, обсидиан…)",
+                        f"({supports}…)",
                     ))
             elif ch in RIGHT_GRAVITY_CHARS:
                 right = row_list[y][x + 1]
                 if right in _FIELD_PASS_RIGHT:
-                    name = "Ёж" if ch == "u" else "Реактив"
+                    name = object_name(ch)
                     if right == ".":
                         what = "не упирается справа"
                     elif right == "g":
-                        what = "упирается в H-поле (оно пропускает вправо)"
+                        what = (f"упирается в {object_name('g')} "
+                                "(оно пропускает вправо)")
                     else:
                         what = "не имеет твёрдой опоры справа"
+                    supports = ", ".join((
+                        object_name("#"), object_name("w"), object_name("d"),
+                        object_name("m"), object_name("K"), object_name("O"),
+                    ))
                     out.append((
                         x, y,
                         f"{name} в ({x + 1}, {y + 1}) {what}: нужна твёрдая опора справа "
-                        "(стена, V-поле, кукла, маска, щит, кристалл, обсидиан…)",
+                        f"({supports}…)",
                     ))
     return out
 
@@ -270,11 +241,13 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
     v.counts = counts
 
     if counts.get("A", 0) != 1:
-        v.errors.append(f"Нужен ровно один щит Квестор (A), сейчас {counts.get('A', 0)}")
+        v.errors.append(
+            f"Нужен ровно один щит {object_name('A')}, сейчас {counts.get('A', 0)}")
     if counts.get("B", 0) != 1:
-        v.errors.append(f"Нужен ровно один щит Магус (B), сейчас {counts.get('B', 0)}")
+        v.errors.append(
+            f"Нужен ровно один щит {object_name('B')}, сейчас {counts.get('B', 0)}")
     if counts.get("G", 0) < 1:
-        v.errors.append("Нужен хотя бы один выход (G)")
+        v.errors.append(f"Нужен хотя бы один {object_name('G').lower()} (G)")
 
     # The engine addresses the grid without bounds checks; a non-wall border
     # would let a shield wrap around to the opposite side of the map.
@@ -302,7 +275,8 @@ def validate_rows(rows: Iterable[str] | Level, *, check_gravity: bool = False) -
     surprises = counts.get("X", 0)
     if surprises > MAX_SURPRISES:
         v.errors.append(
-            f"Сюрпризов не может быть больше {MAX_SURPRISES}, а сейчас {surprises}"
+            f"{object_name('X')}: не может быть больше {MAX_SURPRISES}, "
+            f"а сейчас {surprises}"
         )
 
     if not v.errors:
@@ -342,12 +316,13 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
             if ch != SURPRISE_CHAR:
                 v.errors.append(
                     f"Счётчик масок в ({x + 1}, {y + 1}) привязан к клетке "
-                    f"«{ch}», а не к объекту Сюрприз (X)"
+                    f"«{ch}», а не к объекту {object_name(SURPRISE_CHAR)} "
+                    f"({SURPRISE_CHAR})"
                 )
             elif count > total_masks:
                 v.errors.append(
-                    f"Сюрприз в ({x + 1}, {y + 1}): нужно {count} масок, "
-                    f"а на карте всего {total_masks}"
+                    f"{object_name(SURPRISE_CHAR)} в ({x + 1}, {y + 1}): "
+                    f"нужно {count} масок, а на карте всего {total_masks}"
                 )
         for x, y, _moves in level.settings.extra_moves:
             if not (0 <= x < W and 0 <= y < H):
@@ -357,7 +332,8 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
             if ch != SURPRISE_CHAR:
                 v.errors.append(
                     f"Дополнительные ходы в ({x + 1}, {y + 1}) привязаны к клетке "
-                    f"«{ch}», а не к объекту Сюрприз (X)"
+                    f"«{ch}», а не к объекту {object_name(SURPRISE_CHAR)} "
+                    f"({SURPRISE_CHAR})"
                 )
 
         for x, y in level.settings.dense_fog:
@@ -370,12 +346,12 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
         if len(classic_tel) == 1:
             mx, my = classic_tel[0]
             v.warnings.append(
-                f"Классический телепорт в ({mx + 1}, {my + 1}) "
+                f"{object_name('T')} в ({mx + 1}, {my + 1}) "
                 "не имеет пары и не работает"
             )
         elif len(classic_tel) > 2:
             v.errors.append(
-                f"Классических телепортов (T) {len(classic_tel)} — "
+                f"{object_name('T')} (T): {len(classic_tel)} — "
                 "их можно разместить только парой (ровно два)"
             )
 
@@ -387,8 +363,9 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
                 continue
             if rows[y][x] != "P":
                 v.errors.append(
-                    f"Настройка телепорта в ({x + 1}, {y + 1}) привязана к клетке "
-                    f"«{rows[y][x]}», а не к телепорту (P)"
+                    f"Настройка {object_short_name('P')} в ({x + 1}, {y + 1}) "
+                    f"привязана к клетке «{rows[y][x]}», а не к объекту "
+                    f"{object_name('P')} (P)"
                 )
         groups: dict[int, list[tuple[int, int, bool]]] = {}
         for y in range(H):
@@ -402,20 +379,20 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
                 mx, my, _only = members[0]
                 suffix = "" if tid == 0 else f" с ID {tid}"
                 v.warnings.append(
-                    f"Портал в ({mx + 1}, {my + 1}){suffix} "
+                    f"{object_name('P')} в ({mx + 1}, {my + 1}){suffix} "
                     "не имеет пары и не работает"
                 )
             elif len(members) > 2:
                 if tid == 0:
                     v.errors.append(
-                        f"Новых телепортов без идентификатора {len(members)} — "
+                        f"{object_name('P')} без идентификатора: {len(members)} — "
                         "укажите одинаковый числовой ID для каждой пары "
                         "(или оставьте два)"
                     )
                 else:
                     v.errors.append(
-                        f"Идентификатор телепорта {tid} указан у {len(members)} "
-                        "телепортов — он должен быть ровно у двух"
+                        f"{object_short_name('P')}: идентификатор пары {tid} "
+                        f"указан у {len(members)} объектов — он должен быть ровно у двух"
                     )
             else:
                 only_a, only_b = members[0][2], members[1][2]
@@ -423,8 +400,8 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
                     label = ("без идентификатора" if tid == 0
                              else f"с ID {tid}")
                     v.errors.append(
-                        f"У пары телепортов {label} режим «только вход» указан "
-                        "у обоих — оставьте его только у одного"
+                        f"{object_short_name('P')} ({label}): режим «только вход» "
+                        "указан у обоих — оставьте его только у одного"
                     )
     return v
 

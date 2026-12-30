@@ -1,9 +1,12 @@
-"""Macro parsing and rich-text rendering for editable game messages.
+"""Macro parsing, storage and rich-text rendering for editable game messages.
 
-A message is plain text; ``[Рыба]``-style macros are resolved by the object
-name shown in the editor palette (case-insensitive, short names without a
-parenthetical suffix also work).  A macro renders as an inline tile picture
-inside the text; line breaks happen only where the author put them.
+A message is plain text with inline object macros.  In saved maps/configuration
+a macro stores only the object identifier: ``[s]``.  In the editor it is shown
+as ``[s: Рыба]`` (identifier and current name from :mod:`xorclone.objects`).
+For backwards compatibility old ``[Рыба]`` name macros are still resolved when
+parsing/rendering or when old maps are loaded, and are normalized to ``[s]``.
+A macro renders as an inline tile picture inside the text; line breaks happen
+only where the author put them.
 """
 
 from __future__ import annotations
@@ -13,38 +16,89 @@ import functools
 import html
 import re
 
-from .levelkit import TILE_NAMES
+from .objects import OBJECTS, OBJECTS_BY_ID, object_name
 
 MACRO_RE = re.compile(r"\[([^\[\]\n]+)\]")
 
 
-@functools.lru_cache(maxsize=1)
-def _macro_map() -> dict[str, str]:
+def _macro_aliases() -> dict[str, str]:
     mapping: dict[str, str] = {}
-    for ch, label in TILE_NAMES.items():
-        name = str(label).strip()
+    for obj in OBJECTS:
+        name = object_name(obj.id).strip()
         if not name:
             continue
-        mapping[name.casefold()] = ch
+        mapping[name.casefold()] = obj.id
         if " (" in name:
             short = name.split(" (", 1)[0].strip()
             if short:
-                mapping.setdefault(short.casefold(), ch)
-        # Also accept the raw tile symbol for convenience, e.g. [K].
-        mapping.setdefault(ch.casefold(), ch)
+                mapping.setdefault(short.casefold(), obj.id)
     return mapping
 
 
-def resolve_macro_name(name: str) -> str | None:
-    """Return the tile character for macro ``name`` or ``None`` if unknown."""
-    key = str(name).strip().casefold()
-    if not key:
+def resolve_macro_id(token: str) -> str | None:
+    """Return the object identifier for a macro token, or ``None``."""
+    raw = str(token).strip()
+    if not raw:
         return None
-    return _macro_map().get(key)
+    # Canonical stored macro: [s]
+    if raw in OBJECTS_BY_ID:
+        return raw
+    # Visible editor macro: [s: Рыба], [s — Рыба] or [s - Рыба].
+    for sep in (":", "—", "–"):
+        if sep in raw:
+            ident = raw.split(sep, 1)[0].strip()
+            if ident in OBJECTS_BY_ID:
+                return ident
+    # Legacy name macro: [Рыба] / [H-поле] etc.
+    return _macro_aliases().get(raw.casefold())
+
+
+def resolve_macro_name(name: str) -> str | None:
+    """Backward-compatible alias returning the object identifier."""
+    return resolve_macro_id(name)
+
+
+def canonical_macro(ident: str) -> str:
+    """Stored form of a macro token (identifier only)."""
+    return f"[{ident}]"
+
+
+def visible_macro(ident: str) -> str:
+    """Editor form of a macro token: identifier and current object name."""
+    return f"[{ident}: {object_name(ident)}]"
+
+
+def macro_insert_text(ident: str) -> str:
+    """Text inserted into a message from the macro dropdown."""
+    if ident not in OBJECTS_BY_ID:
+        return ""
+    return visible_macro(ident)
+
+
+def normalize_message_macros(text: str | None) -> str:
+    """Convert every recognized macro in ``text`` to its stored ``[id]`` form."""
+    raw = "" if text is None else str(text)
+
+    def repl(match: re.Match[str]) -> str:
+        ident = resolve_macro_id(match.group(1))
+        return canonical_macro(ident) if ident is not None else match.group(0)
+
+    return MACRO_RE.sub(repl, raw)
+
+
+def display_message_macros(text: str | None) -> str:
+    """Expand stored ``[id]`` macros for editing as ``[id: Имя]``."""
+    raw = "" if text is None else str(text)
+
+    def repl(match: re.Match[str]) -> str:
+        ident = resolve_macro_id(match.group(1))
+        return visible_macro(ident) if ident is not None else match.group(0)
+
+    return MACRO_RE.sub(repl, raw)
 
 
 def parse_message(text: str | None) -> list[tuple[str, str]]:
-    """Split a message into ``("text", str)`` and ``("icon", char)`` tokens."""
+    """Split a message into ``("text", str)`` and ``("icon", id)`` tokens."""
     raw = "" if text is None else str(text)
     raw = raw.replace("\r\n", "\n").replace("\r", "\n")
     tokens: list[tuple[str, str]] = []
@@ -61,9 +115,9 @@ def parse_message(text: str | None) -> list[tuple[str, str]]:
     for match in MACRO_RE.finditer(raw):
         if match.start() > pos:
             add_text(raw[pos:match.start()])
-        ch = resolve_macro_name(match.group(1))
-        if ch is not None:
-            tokens.append(("icon", ch))
+        ident = resolve_macro_id(match.group(1))
+        if ident is not None:
+            tokens.append(("icon", ident))
         else:
             add_text(match.group(0))
         pos = match.end()

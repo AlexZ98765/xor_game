@@ -156,8 +156,8 @@ class TestValidate(unittest.TestCase):
                      )))
         v = validate_level(bad3)
         self.assertFalse(v.ok)
-        self.assertTrue(any("телепорта 5" in e and "3" in e for e in v.errors),
-                        v.errors)
+        self.assertTrue(any("идентификатор пары 5" in e and "3" in e
+                            for e in v.errors), v.errors)
 
         # More than two P pads without IDs: error until IDs are assigned.
         raw = [list(r) for r in template_level().rows]
@@ -190,7 +190,7 @@ class TestValidate(unittest.TestCase):
         )))
         v = validate_level(wrong_cell)
         self.assertFalse(v.ok)
-        self.assertTrue(any("не к телепорту" in e for e in v.errors), v.errors)
+        self.assertTrue(any("не к объекту Портал" in e for e in v.errors), v.errors)
 
         too_many_classic = [list(r) for r in template_level().rows]
         for x in (10, 11, 12):
@@ -198,7 +198,7 @@ class TestValidate(unittest.TestCase):
         v = validate_level(Level(7, "Three T",
                                  tuple("".join(r) for r in too_many_classic)))
         self.assertFalse(v.ok)
-        self.assertTrue(any("Классических телепортов" in e and "парой" in e
+        self.assertTrue(any("Телепорт (T)" in e and "парой" in e
                             for e in v.errors), v.errors)
 
     def test_hard_limits_for_map_pieces_and_teleport_warnings(self):
@@ -384,7 +384,7 @@ class TestValidate(unittest.TestCase):
         with_extra_x[15][16] = "X"
         v = validate_rows(["".join(r) for r in with_extra_x])
         self.assertFalse(v.ok)
-        self.assertTrue(any("Сюрпризов" in e and "больше 1" in e
+        self.assertTrue(any("Сюрприз" in e and "больше 1" in e
                             for e in v.errors))
 
         # Data parser accepts the compact single-object shape from the docs
@@ -414,13 +414,13 @@ class TestValidate(unittest.TestCase):
             start_message="  Привет, [Рыба]!\nВперёд.  ",
             final_message="Победа!\n[Кристалл]",
         )
-        self.assertEqual(story.start_message, "Привет, [Рыба]!\nВперёд.")
-        self.assertEqual(story.final_message, "Победа!\n[Кристалл]")
+        self.assertEqual(story.start_message, "Привет, [s]!\nВперёд.")
+        self.assertEqual(story.final_message, "Победа!\n[K]")
         self.assertTrue(story)
         self.assertFalse(story.is_empty)
         data = story.to_dict()
-        self.assertEqual(data["start_message"], "Привет, [Рыба]!\nВперёд.")
-        self.assertEqual(data["final_message"], "Победа!\n[Кристалл]")
+        self.assertEqual(data["start_message"], "Привет, [s]!\nВперёд.")
+        self.assertEqual(data["final_message"], "Победа!\n[K]")
         self.assertEqual(LevelSettings.from_data(data), story)
         empty_story = LevelSettings(start_message="  ", final_message=None)
         self.assertTrue(empty_story.is_empty)

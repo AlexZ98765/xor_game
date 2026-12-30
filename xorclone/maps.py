@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Iterable
 
 from . import config, level_data
+from .level_messages import normalize_message_macros
 
 TILE = 24
 GRID = 32
@@ -173,9 +174,11 @@ class LevelSettings:
     ``dense_fog``: ``(x, y)`` — клетки густого тумана (оверлей поверх любого
     объекта, не меняющий саму карту).
     ``messages``, ``start_message`` и ``final_message`` поддерживают
-    макросы-картинки вида ``[Рыба]``, встраиваемые прямо в текст сообщения;
-    ``start_message`` / ``final_message`` показываются перед стартом уровня
-    и после его завершения.
+    макросы-картинки; в конфигурации карты хранится только идентификатор
+    объекта вида ``[s]`` (старые макросы по имени вроде ``[Рыба]`` при
+    загрузке преобразуются в идентификатор).  ``start_message`` /
+    ``final_message`` показываются перед стартом уровня и после его
+    завершения.
     """
 
     messages: tuple[tuple[int, int, str], ...] = ()
@@ -188,7 +191,7 @@ class LevelSettings:
 
     def __post_init__(self) -> None:
         msgs = tuple(sorted(
-            (int(x), int(y), str(text).strip())
+            (int(x), int(y), normalize_message_macros(str(text).strip()))
             for x, y, text in self.messages if str(text).strip()
         ))
         mins = tuple(sorted(
@@ -211,10 +214,10 @@ class LevelSettings:
         fog = tuple(sorted({
             (int(x), int(y)) for x, y in self.dense_fog
         }))
-        start_message = ("" if self.start_message is None
-                         else str(self.start_message).strip())
-        final_message = ("" if self.final_message is None
-                         else str(self.final_message).strip())
+        start_message = ("" if self.start_message is None else
+                         normalize_message_macros(str(self.start_message).strip()))
+        final_message = ("" if self.final_message is None else
+                         normalize_message_macros(str(self.final_message).strip()))
         extras = tuple(sorted(
             (int(x), int(y), int(moves))
             for x, y, moves in self.extra_moves if int(moves) != 0

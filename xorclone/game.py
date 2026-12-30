@@ -53,6 +53,7 @@ from .engine import (
     GameState,
 )
 from .maps import LEVEL_COUNT, Level, show_all_levels
+from .objects import object_name, object_short_name
 from .overlay import Overlay
 from .storage import SaveData
 
@@ -347,7 +348,8 @@ class ShieldCard(QWidget):
             p.setFont(name_font)
             p.setPen(QColor(theme.TEXT if alive else theme.DIM))
             p.drawText(QRectF(tx, zr.y() + 12.0, tw, 20.0),
-                       AMP.AlignLeft | AMP.AlignVCenter, "Квестор" if idx == 0 else "Магус")
+                       AMP.AlignLeft | AMP.AlignVCenter,
+                       object_short_name("A" if idx == 0 else "B"))
             if not alive:
                 status, scol = "уничтожен", theme.RED
             elif active:
@@ -520,7 +522,7 @@ class RadarCard(QWidget):
             if sun:
                 p.drawText(QRectF(left_x, 130.0, left_w + 16.0, 20.0),
                            AMP.AlignLeft | AMP.AlignVCenter,
-                           "Солнышко сняло всю тьму.")
+                           f"{object_name('*')} сняло всю тьму.")
             else:
                 p.drawText(QRectF(left_x, 130.0, left_w + 16.0, 20.0),
                            AMP.AlignLeft | AMP.AlignVCenter,

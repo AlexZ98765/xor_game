@@ -64,9 +64,12 @@ from .levelkit import (
     validate_level,
     validate_rows,
 )
+from .level_messages import (display_message_macros, macro_insert_text,
+                             normalize_message_macros)
 from .maps import (LEVEL_COUNT, Level, LevelSettings, embedded_levels,
                    hard_levels, new_objects_visible, show_all_levels)
 from .menu import paint_backdrop
+from .objects import OBJECTS, object_choice_label, object_name, object_short_name
 
 AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
@@ -103,7 +106,13 @@ LIST_STYLE = (
 
 _UNSET = object()
 PALETTE_ORDER = (*TILE_ORDER, DENSE_FOG_CHAR)
-PALETTE_NAMES = {**TILE_NAMES, DENSE_FOG_CHAR: "Густой туман"}
+PALETTE_NAMES = {**TILE_NAMES, DENSE_FOG_CHAR: object_name(DENSE_FOG_CHAR)}
+
+
+def _populate_macro_combo(combo: QComboBox) -> None:
+    """Fill a macro dropdown from the central object registry."""
+    for obj in OBJECTS:
+        combo.addItem(object_choice_label(obj.id), obj.id)
 
 
 def _label(text: str, color: str = theme.MUTED, size: int = 12,
@@ -286,7 +295,7 @@ class ObjectSettingsDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
         lay.setSpacing(10)
-        title = QLabel(f"Клетка ({x + 1}, {y + 1})  ·  {TILE_NAMES.get(ch, ch)}")
+        title = QLabel(f"Клетка ({x + 1}, {y + 1})  ·  {object_name(ch, ch)}")
         title.setStyleSheet(f"color: {theme.TEXT}; font-size: 16px; font-weight: 800;")
         lay.addWidget(title)
 
@@ -327,8 +336,8 @@ class ObjectSettingsDialog(QDialog):
         if self.is_teleport:
             tid, only = settings.teleport_at(x, y)
             cap = QLabel(
-                "Телепорт: одинаковый числовой ID у двух площадок спаривает их. "
-                "0 — стандартная пара без идентификатора (две площадки)."
+                f"{object_name('P')}: одинаковый числовой ID у двух площадок "
+                "спаривает их. 0 — стандартная пара без идентификатора (две площадки)."
             )
             cap.setWordWrap(True)
             cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
@@ -353,11 +362,13 @@ class ObjectSettingsDialog(QDialog):
         lay.addWidget(msg_cap)
         self.edit_message = QPlainTextEdit()
         self.edit_message.setPlaceholderText(
-            "Пусто — без сообщения. Можно вставлять макросы вида [Рыба]; "
-            "переносы строк ставьте сами."
+            f"Пусто — без сообщения. Например: {macro_insert_text('s')}; "
+            "в конфигурации карты сохранится только идентификатор."
         )
         self.edit_message.setFixedHeight(78)
-        self.edit_message.setPlainText(settings.message_at(x, y) or "")
+        self.edit_message.setPlainText(
+            display_message_macros(settings.message_at(x, y) or "")
+        )
         lay.addWidget(self.edit_message)
 
         macro_row = QHBoxLayout()
@@ -366,8 +377,7 @@ class ObjectSettingsDialog(QDialog):
         macro_lbl.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 700;")
         self.combo_macro = QComboBox()
         self.combo_macro.setStyleSheet(COMBO_STYLE)
-        for ch in TILE_ORDER:
-            self.combo_macro.addItem(TILE_NAMES.get(ch, ch), ch)
+        _populate_macro_combo(self.combo_macro)
         self.btn_insert_macro = QPushButton("Вставить")
         self.btn_insert_macro.setProperty("kind", "ghost")
         self.btn_insert_macro.setFixedHeight(32)
@@ -399,12 +409,12 @@ class ObjectSettingsDialog(QDialog):
         lay.addWidget(box)
 
     def _insert_macro(self) -> None:
-        ch = self.combo_macro.currentData()
-        name = TILE_NAMES.get(str(ch), "")
-        if not name:
+        ident = str(self.combo_macro.currentData() or "")
+        text = macro_insert_text(ident)
+        if not text:
             return
         cursor = self.edit_message.textCursor()
-        cursor.insertText(f"[{name}]")
+        cursor.insertText(text)
         self.edit_message.setTextCursor(cursor)
         self.edit_message.setFocus()
 
@@ -431,7 +441,7 @@ class ObjectSettingsDialog(QDialog):
             )
 
     def values(self) -> tuple[str, int | None]:
-        message = self.edit_message.toPlainText().strip()
+        message = normalize_message_macros(self.edit_message.toPlainText().strip())
         count = int(self.spin_min_masks.value()) if self.spin_min_masks is not None else None
         return message, count
 
@@ -474,21 +484,24 @@ class LevelMessageDialog(QDialog):
             when = "Показывается перед стартом уровня; кнопка OK начинает игру."
         else:
             when = "Показывается после завершения уровня; кнопка OK продолжает."
+        examples = ", ".join(macro_insert_text(i) for i in ("s", "c", "b", "d", "K"))
         cap = QLabel(
             when + " Пусто — без сообщения.\n"
-            "Можно вставлять макросы-картинки вида [Рыба] — имя объекта как в "
-            "палитре редактора (например, [Курица], [Бомба], [Кукла], "
-            "[Кристалл]). Макросы встраиваются прямо в текст; перенос строки "
-            "ставьте сами."
+            f"Можно вставлять макросы-картинки вида {macro_insert_text('s')} — "
+            "идентификатор и имя объекта из реестра (например, "
+            f"{examples}). В конфигурации карты хранится только идентификатор: "
+            f"{macro_insert_text('s')} сохраняется как [s]. Макросы встраиваются "
+            "прямо в текст; перенос строки ставьте сами."
         )
         cap.setWordWrap(True)
         cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
         lay.addWidget(cap)
         self.edit_message = QPlainTextEdit()
         self.edit_message.setPlaceholderText(
-            "Пусто — без сообщения. Например: Привет! [Рыба] Не дай ей упасть..."
+            "Пусто — без сообщения. Например: Привет! "
+            f"{macro_insert_text('s')} Не дай ей упасть..."
         )
-        self.edit_message.setPlainText(text or "")
+        self.edit_message.setPlainText(display_message_macros(text or ""))
         lay.addWidget(self.edit_message, 1)
 
         macro_row = QHBoxLayout()
@@ -497,8 +510,7 @@ class LevelMessageDialog(QDialog):
         macro_lbl.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px; font-weight: 700;")
         self.combo_macro = QComboBox()
         self.combo_macro.setStyleSheet(COMBO_STYLE)
-        for ch in TILE_ORDER:
-            self.combo_macro.addItem(TILE_NAMES.get(ch, ch), ch)
+        _populate_macro_combo(self.combo_macro)
         self.btn_insert_macro = QPushButton("Вставить")
         self.btn_insert_macro.setProperty("kind", "ghost")
         self.btn_insert_macro.setFixedHeight(32)
@@ -529,17 +541,17 @@ class LevelMessageDialog(QDialog):
         lay.addWidget(box)
 
     def _insert_macro(self) -> None:
-        ch = self.combo_macro.currentData()
-        name = TILE_NAMES.get(str(ch), "")
-        if not name:
+        ident = str(self.combo_macro.currentData() or "")
+        text = macro_insert_text(ident)
+        if not text:
             return
         cursor = self.edit_message.textCursor()
-        cursor.insertText(f"[{name}]")
+        cursor.insertText(text)
         self.edit_message.setTextCursor(cursor)
         self.edit_message.setFocus()
 
     def text(self) -> str:
-        return self.edit_message.toPlainText().strip()
+        return normalize_message_macros(self.edit_message.toPlainText().strip())
 
 
 class EditorHelpDialog(QDialog):
@@ -582,13 +594,21 @@ class EditorHelpDialog(QDialog):
 
     @staticmethod
     def _html(visible_new_objects: bool) -> str:
-        extra_settings = (" и счётчик Сюрприза" if visible_new_objects else "")
+        def low(ident: str) -> str:
+            name = object_short_name(ident)
+            return name[:1].lower() + name[1:]
+
+        extra_settings = (f" и счётчик {object_short_name('X')}"
+                          if visible_new_objects else "")
         gravity = (
-            "рыба и бомба — снизу, курица и динамит — слева"
-            + (", ёж и реактив — справа, стриж и баллон — сверху"
+            f"{low('s')} и {low('b')} — снизу, {low('c')} и {low('p')} — слева"
+            + (f", {low('u')} и {low('q')} — справа, "
+               f"{low('r')} и {low('h')} — сверху"
                if visible_new_objects else "")
             + "."
         )
+        fog_name = object_name(DENSE_FOG_CHAR)
+        macro_example = macro_insert_text("s")
         parts = [
             "<h3 style='color:#eaf0ff'>Карта и кисти</h3><ul>"
             "<li><b>ЛКМ</b> — рисовать выбранной кистью, <b>ПКМ</b> — стирать в пол.</li>"
@@ -604,7 +624,8 @@ class EditorHelpDialog(QDialog):
             "<li>Кнопки <b>«Стартовое сообщение…»</b> и <b>«Финальное сообщение…»</b> "
             "задают текст перед стартом и после завершения уровня. В любых "
             "сообщениях, включая сообщения объектов, можно использовать "
-            "макросы-картинки вида <b>[Рыба]</b> — имя объекта как в палитре. "
+            f"макросы-картинки вида <b>{macro_example}</b> — идентификатор и имя "
+            "объекта из реестра; в конфигурации карты хранится только идентификатор. "
             "Макросы встраиваются в строку; перенос строки ставьте сами.</li>"
             "<li><b>Ctrl+Z / Ctrl+Y</b> — отменить / повторить изменение.</li>"
             "</ul>",
@@ -624,13 +645,13 @@ class EditorHelpDialog(QDialog):
         ]
         if visible_new_objects:
             parts.append(
-                "<p><b>Сюрприз:</b> двойной клик по нему открывает настройки счётчика "
-                "масок и изменения ходов. Отрицательное число ходов уменьшает оставшиеся "
-                "ходы при активации.</p>"
+                f"<p><b>{object_short_name('X')}:</b> двойной клик по нему открывает "
+                "настройки счётчика масок и изменения ходов. Отрицательное число "
+                "ходов уменьшает оставшиеся ходы при активации.</p>"
             )
             parts.append(
-                "<h3 style='color:#eaf0ff'>Густой туман</h3>"
-                "<p>Кисть «Густой туман» кладёт полупрозрачный слой поверх любой "
+                f"<h3 style='color:#eaf0ff'>{fog_name}</h3>"
+                f"<p>Кисть «{fog_name}» кладёт полупрозрачный слой поверх любой "
                 "клетки и объекта, не меняя саму карту. Галочка «Скрыть туман» "
                 "временно убирает оверлей с поля, чтобы удобнее редактировать "
                 "объекты; сами клетки тумана сохраняются. При выборе кисти тумана "
@@ -711,7 +732,7 @@ class TilePalette(QWidget):
         if idx != self._hover:
             self._hover = idx
             if idx >= 0:
-                self.setToolTip(PALETTE_NAMES[self._order[idx]])
+                self.setToolTip(object_name(self._order[idx], self._order[idx]))
             self.update()
         super().mouseMoveEvent(event)
 
@@ -1627,7 +1648,8 @@ DEFAULT_EDITOR_HINT = "32×32 · рамка заблокирована"
 EDITOR_MOUSE_HINT = (
     "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
     "перенести его (на занятую клетку — поменять местами). "
-    "Двойной клик по объекту — настроить сообщение или счётчик Сюрприза."
+    f"Двойной клик по объекту — настроить сообщение или счётчик "
+    f"{object_short_name('X')}."
 )
 EDITOR_MOUSE_HINT_LOCKED = (
     "ЛКМ — рисовать, ПКМ — стереть. Потяните объект мышью, чтобы "
@@ -1783,7 +1805,7 @@ class EditorPage(QWidget):
         self.palette = TilePalette("m")
         self.palette.tile_changed.connect(self._on_tile_changed)
         left.addWidget(self.palette)
-        self.lbl_tile = _label(f"Кисть: {TILE_NAMES['m']}", theme.CYAN, 12, 700)
+        self.lbl_tile = _label(f"Кисть: {object_name('m')}", theme.CYAN, 12, 700)
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
 
@@ -1965,11 +1987,12 @@ class EditorPage(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             insp.addWidget(btn)
+        macro_example = macro_insert_text("s")
         self.btn_start_msg.setToolTip(
-            "Текст перед стартом уровня (можно с макросами вида [Рыба])"
+            f"Текст перед стартом уровня (можно с макросами вида {macro_example})"
         )
         self.btn_final_msg.setToolTip(
-            "Текст после завершения уровня (можно с макросами вида [Рыба])"
+            f"Текст после завершения уровня (можно с макросами вида {macro_example})"
         )
         self.btn_start_msg.clicked.connect(self._on_edit_start_message)
         self.btn_final_msg.clicked.connect(self._on_edit_final_message)
@@ -2347,10 +2370,8 @@ class EditorPage(QWidget):
         if ch != SURPRISE_CHAR and ch not in MESSAGE_STATIC_CHARS:
             dialogs.show_warning(
                 self, "Настройки объекта",
-                "Сообщение можно привязать только к неподвижному объекту "
-                "(стена, забор, телепорт, маска, сюрприз и т. п.).\n"
-                "Курица, рыба, бомбы, кукла, петарда, истукан и щиты перемещаются — "
-                "для них сообщение недоступно.",
+                "Сообщение можно привязать только к неподвижному объекту.\n"
+                "Перемещаемые объекты и щиты для сообщения недоступны.",
             )
             return
         self.open_object_settings(x, y)
@@ -2889,7 +2910,7 @@ class EditorPage(QWidget):
         self.board.set_tile(ch)
         if ch == DENSE_FOG_CHAR and self.chk_hide_fog.isChecked():
             self.chk_hide_fog.setChecked(False)
-        self.lbl_tile.setText(f"Кисть: {PALETTE_NAMES.get(ch, ch)}")
+        self.lbl_tile.setText(f"Кисть: {object_name(ch, ch)}")
         self.audio.play("menu_click")
 
     def _completed_builtin_levels(self) -> list[Level]:
@@ -2950,7 +2971,7 @@ class EditorPage(QWidget):
         self.palette.set_order(order)
         tile = self.palette.tile
         self.board.set_tile(tile)
-        self.lbl_tile.setText(f"Кисть: {PALETTE_NAMES.get(tile, tile)}")
+        self.lbl_tile.setText(f"Кисть: {object_name(tile, tile)}")
         self._update_fog_checkbox_visibility()
         self._refresh_builtin_combo()
         if hasattr(self, "lbl_mouse_hint"):

@@ -171,9 +171,9 @@ class TestEmbeddedLevels(unittest.TestCase):
         self.assertEqual(loaded[0].settings.dense_fog, ((5, 5),))
         self.assertEqual(loaded[0].settings.messages, ((13, 15, "Hi"),))
         self.assertEqual(loaded[0].settings.start_message,
-                         "Перед стартом [Рыба]")
+                         "Перед стартом [s]")
         self.assertEqual(loaded[0].settings.final_message,
-                         "Финал [Кристалл]")
+                         "Финал [K]")
         self.assertTrue(loaded[1].settings.is_empty)
 
     def test_dictionary_is_in_sync_with_source_image(self):
