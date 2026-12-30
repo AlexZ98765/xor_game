@@ -357,6 +357,45 @@ class LevelSettings:
                              final_message=self.final_message,
                              extra_moves=extras)
 
+    def with_swapped_cells(self, a: tuple[int, int],
+                           b: tuple[int, int]) -> "LevelSettings":
+        """Swap per-cell object settings between two cells (not dense fog)."""
+        ax, ay = int(a[0]), int(a[1])
+        bx, by = int(b[0]), int(b[1])
+        a = (ax, ay)
+        b = (bx, by)
+
+        def swap_map(mapping: dict) -> None:
+            va = mapping.pop(a, None)
+            vb = mapping.pop(b, None)
+            if va is not None:
+                mapping[b] = va
+            if vb is not None:
+                mapping[a] = vb
+
+        messages = self.message_map()
+        min_masks = self.min_masks_map()
+        extra_moves = self.extra_moves_map()
+        teleports = {(x, y): (tid, only)
+                     for x, y, tid, only in self.teleports}
+        swap_map(messages)
+        swap_map(min_masks)
+        swap_map(extra_moves)
+        swap_map(teleports)
+        return LevelSettings(
+            messages=tuple((x, y, text)
+                           for (x, y), text in sorted(messages.items())),
+            min_masks=tuple((x, y, count)
+                            for (x, y), count in sorted(min_masks.items())),
+            extra_moves=tuple((x, y, moves)
+                              for (x, y), moves in sorted(extra_moves.items())),
+            teleports=tuple((x, y, tid, only)
+                            for (x, y), (tid, only) in sorted(teleports.items())),
+            dense_fog=self.dense_fog,
+            start_message=self.start_message,
+            final_message=self.final_message,
+        )
+
     def with_teleport(self, x: int, y: int, teleport_id: int = 0,
                       entry_only: bool = False) -> "LevelSettings":
         data = {(tx, ty): (tid, only)

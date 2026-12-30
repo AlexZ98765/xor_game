@@ -631,6 +631,70 @@ class GameState:
         self.events = [("undo",)]
         return True
 
+    def swap_map_cells(self, sx: int, sy: int, tx: int, ty: int) -> bool:
+        """Swap two interior cells of the live map (in-game drag editing)."""
+        if not (0 < sx < W - 1 and 0 < sy < H - 1
+                and 0 < tx < W - 1 and 0 < ty < H - 1):
+            return False
+        if (sx, sy) == (tx, ty):
+            return False
+        si = sy * W + sx
+        ti = ty * W + tx
+        src_icon = self.grid[si]
+        if src_icon == SPACE:
+            return False
+        dst_icon = self.grid[ti]
+        self.grid[si], self.grid[ti] = dst_icon, src_icon
+        self.settings = self.settings.with_swapped_cells((sx, sy), (tx, ty))
+
+        # A visible floor device travels with its cell; a device hidden under
+        # another object stays as floor terrain unless the top object is moved
+        # away (handled by the SPACE restore below).
+        src_dev = self._underlay.get(si, SPACE)
+        dst_dev = self._underlay.get(ti, SPACE)
+        src_is_dev = src_icon in DEVICE_ICONS and src_dev == src_icon
+        dst_is_dev = dst_icon in DEVICE_ICONS and dst_dev == dst_icon
+        if src_is_dev:
+            self._underlay.pop(si, None)
+        if dst_is_dev:
+            self._underlay.pop(ti, None)
+        if src_is_dev:
+            self._underlay[ti] = src_icon
+        if dst_is_dev:
+            self._underlay[si] = dst_icon
+        for idx in (si, ti):
+            if self.grid[idx] == SPACE and idx in self._underlay:
+                self.grid[idx] = self._underlay[idx]
+
+        for p, icon in ((0, PLAYER0), (1, PLAYER1)):
+            try:
+                idx = self.grid.index(icon)
+            except ValueError:
+                self.players[p] = None
+                continue
+            pos = (idx % W, idx // W)
+            self.players[p] = pos
+            pmv = self._pmv[p]
+            pmv.from_x = pmv.to_x = pos[0]
+            pmv.from_y = pmv.to_y = pos[1]
+
+        self.teleports = [
+            (idx % W, idx // W) for idx, icon in enumerate(self.grid)
+            if icon in (TELEPORT, CUSTOM_TELEPORT)
+        ]
+        self._build_teleport_links()
+
+        def moved(pos: tuple[int, int]) -> tuple[int, int]:
+            if pos == (sx, sy):
+                return tx, ty
+            if pos == (tx, ty):
+                return sx, sy
+            return pos
+
+        self.map_pieces = [moved(pos) for pos in self.map_pieces]
+        self._sync_open_gates()
+        return True
+
     # ------------------------------------------------------------------
     # Static floor devices (levers, plates, gates, turnstiles)
     # ------------------------------------------------------------------

@@ -42,6 +42,7 @@ from .engine import (
     PLAYER0,
     PLAYER1,
     RIGHT,
+    SPACE,
     STATUS_DEAD,
     STATUS_OUT_OF_MOVES,
     STATUS_PLAYING,
@@ -51,9 +52,11 @@ from .engine import (
     W,
     H,
     GameState,
+    grid_to_rows,
 )
 from .maps import LEVEL_COUNT, Level, show_all_levels
 from .objects import object_name, object_short_name
+from . import dialogs
 from .overlay import Overlay
 from .storage import SaveData
 
@@ -581,7 +584,7 @@ class GamePage(QWidget):
     levels_requested = Signal()
     menu_requested = Signal()
     help_requested = Signal()
-    editor_requested = Signal()
+    editor_requested = Signal(object)
 
     KEY_DIRS = {
         Qt.Key.Key_Left: LEFT,
@@ -705,6 +708,7 @@ class GamePage(QWidget):
         content.setSpacing(18)
         self.board = BoardView()
         self.board.slide_ended.connect(self._on_slide_ended)
+        self.board.cells_swapped.connect(self._on_board_cells_swapped)
         self.board.set_animations_enabled(self.save.animations_enabled())
         content.addWidget(self.board, 1)
 
@@ -769,6 +773,27 @@ class GamePage(QWidget):
         controls.addLayout(right_col)
         side.addLayout(controls)
 
+        self.btn_drag = QPushButton("✥  Перетаскивание объектов")
+        self.btn_drag.setCheckable(True)
+        self.btn_drag.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_drag.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_drag.setFixedHeight(36)
+        self.btn_drag.setStyleSheet(
+            "QPushButton { color: #9fe8ff; background: rgba(62,230,255,0.07); "
+            "border: 1px solid rgba(62,230,255,0.35); border-radius: 10px; "
+            "padding: 0px 10px; font-size: 12px; font-weight: 700; }"
+            "QPushButton:hover { background: rgba(62,230,255,0.16); }"
+            "QPushButton:checked { color: #04121c; background: qlineargradient("
+            "x1:0,y1:0,x2:1,y2:0, stop:0 #3ee6ff, stop:1 #7fb2ff); "
+            "border: 1px solid #d6fbff; }"
+        )
+        self.btn_drag.setToolTip(
+            "Включить/выключить быстрое перетаскивание объектов на игровом поле"
+        )
+        self.btn_drag.toggled.connect(self._set_drag_mode)
+        self.btn_drag.setVisible(False)
+        side.addWidget(self.btn_drag)
+
         hint = QLabel("Стрелки / WASD — ход  ·  Пробел — смена щита")
         hint.setAlignment(AMP.AlignHCenter)
         hint.setStyleSheet(f"color: {theme.DIM}; font-size: 11px;")
@@ -808,6 +833,9 @@ class GamePage(QWidget):
         self._unlock_notice = None
         self._unlock_notice_shown = False
         self._long_slides_pending = 0
+        self._drag_mode = False
+        self._edited_level_numbers: set[int] = set()
+        self._editor_orig_rows: dict[int, tuple[str, ...]] = {}
 
     def set_hard_levels(self, levels: dict[int, Level] | None) -> None:
         self.hard_levels = dict(levels or {})
@@ -832,6 +860,15 @@ class GamePage(QWidget):
             self.editor_return = self.from_editor
         else:
             self.editor_return = bool(editor_return) and bool(custom)
+        self._drag_mode = False
+        self._edited_level_numbers.clear()
+        self._editor_orig_rows = {}
+        if hasattr(self, "btn_drag"):
+            self.btn_drag.blockSignals(True)
+            self.btn_drag.setChecked(False)
+            self.btn_drag.blockSignals(False)
+        if hasattr(self, "board"):
+            self.board.set_drag_mode(False)
         self._sync_editor_button()
         self._quicksave = None
         self.state = None
@@ -844,14 +881,189 @@ class GamePage(QWidget):
 
     def _sync_editor_button(self) -> None:
         self.btn_editor.setVisible(bool(self.from_editor))
+        if hasattr(self, "btn_drag"):
+            if not self.from_editor:
+                if self.btn_drag.isChecked():
+                    self.btn_drag.blockSignals(True)
+                    self.btn_drag.setChecked(False)
+                    self.btn_drag.blockSignals(False)
+                if self._drag_mode:
+                    self._drag_mode = False
+                    self.board.set_drag_mode(False)
+            self.btn_drag.setVisible(bool(self.from_editor))
+
+    def _set_drag_mode(self, enabled: bool) -> None:
+        self._drag_mode = bool(enabled)
+        if hasattr(self, "board"):
+            self.board.set_drag_mode(self._drag_mode)
+        if self._drag_mode:
+            self._cancel_pending_move(rollback=True)
+            self._stop_autorepeat()
+            self._held_keys.clear()
+            self.audio.play("click")
+        self.setFocus()
+
+    def _on_board_cells_swapped(self, sx: int, sy: int,
+                                tx: int, ty: int) -> None:
+        st = self.state
+        lvl = self.level
+        if (not self.from_editor or st is None or lvl is None
+                or not self._drag_mode):
+            return
+        si = sy * W + sx
+        ti = ty * W + tx
+        src_icon = st.grid[si]
+        dst_icon = st.grid[ti]
+        if not st.swap_map_cells(sx, sy, tx, ty):
+            return
+        self._apply_drag_to_layout(sx, sy, tx, ty, src_icon, dst_icon,
+                                   st.settings)
+        self._edited_level_numbers.add(lvl.number)
+        self.board.refresh()
+        self.update_hud()
+        self.setFocus()
+
+    def _apply_drag_to_layout(self, sx: int, sy: int, tx: int, ty: int,
+                              src_icon: int, dst_icon: int,
+                              settings) -> None:
+        lvl = self.level
+        if lvl is None:
+            return
+        rows = [list(r) for r in lvl.rows]
+        shield_chars = {"A", "B"}
+        src_shield = ICON_TO_CHAR.get(src_icon) if src_icon in (PLAYER0, PLAYER1) else None
+        dst_shield = ICON_TO_CHAR.get(dst_icon) if dst_icon in (PLAYER0, PLAYER1) else None
+        if src_shield or dst_shield:
+            involved = {ch for ch in (src_shield, dst_shield) if ch}
+            for row in rows:
+                for x, ch in enumerate(row):
+                    if ch in involved:
+                        row[x] = "."
+            if src_shield and not dst_shield:
+                if dst_icon != SPACE:
+                    rows[sy][sx] = ICON_TO_CHAR.get(dst_icon, ".")
+                rows[ty][tx] = src_shield
+            elif dst_shield and not src_shield:
+                if src_icon != SPACE:
+                    rows[ty][tx] = ICON_TO_CHAR.get(src_icon, ".")
+                rows[sy][sx] = dst_shield
+            else:
+                rows[sy][sx] = dst_shield or "."
+                rows[ty][tx] = src_shield or "."
+        else:
+            rows[sy][sx], rows[ty][tx] = rows[ty][tx], rows[sy][sx]
+        new_lvl = Level(lvl.number, lvl.title,
+                        tuple("".join(r) for r in rows), settings)
+        self.level = new_lvl
+        if 0 <= lvl.number - 1 < len(self.levels):
+            self.levels[lvl.number - 1] = new_lvl
+
+    @staticmethod
+    def _find_char_pos(rows, ch: str) -> tuple[int, int] | None:
+        for y, row in enumerate(rows):
+            if isinstance(row, str):
+                x = row.find(ch)
+            else:
+                try:
+                    x = row.index(ch)
+                except ValueError:
+                    x = -1
+            if x >= 0:
+                return x, y
+        return None
+
+    def _rows_with_restored_shields(self, rows, original_rows) -> tuple[str, ...]:
+        grid = [list(r) for r in rows]
+        original_pos = {}
+        for ch in ("A", "B"):
+            pos = self._find_char_pos(original_rows, ch)
+            if pos is not None:
+                original_pos[ch] = pos
+        current_pos = {}
+        for y, row in enumerate(grid):
+            for x, ch in enumerate(row):
+                if ch in ("A", "B"):
+                    current_pos[ch] = (x, y)
+                    row[x] = "."
+        for ch, (ox, oy) in original_pos.items():
+            displaced = grid[oy][ox]
+            if displaced != "." and ch in current_pos:
+                cx, cy = current_pos[ch]
+                grid[cy][cx] = displaced
+            grid[oy][ox] = ch
+        for ch, (cx, cy) in current_pos.items():
+            if ch not in original_pos and grid[cy][cx] == ".":
+                grid[cy][cx] = ch
+        return tuple("".join(r) for r in grid)
+
+    def _rows_with_live_shields(self, rows, state) -> tuple[str, ...]:
+        grid = [list(r) for r in rows]
+        for idx, ch in ((0, "A"), (1, "B")):
+            pos = state.player_pos(idx)
+            if pos is None:
+                continue
+            old = self._find_char_pos(grid, ch)
+            if old == pos:
+                continue
+            lx, ly = pos
+            target_char = grid[ly][lx]
+            if old is not None:
+                ox, oy = old
+                grid[oy][ox] = target_char if target_char != "." else "."
+            grid[ly][lx] = ch
+        return tuple("".join(r) for r in grid)
+
+    def _ask_editor_save_choice(self) -> str | None:
+        return dialogs.ask_choice(
+            self,
+            "Вернуться в редактор?",
+            "В карте изменено расположение объектов. Что сделать с изменениями?",
+            [
+                ("Вернуться без сохранения",
+                 "discard", "ghost"),
+                ("Вернуть Щиты на место и сохранить новое расположение объектов",
+                 "restore_shields", "primary"),
+                ("Сохранить новое расположение объектов",
+                 "save", "secondary"),
+            ],
+            default_key="restore_shields",
+        )
+
+    def _build_editor_payload(self, choice: str) -> dict | None:
+        changes = []
+        current_number = self.level.number if self.level is not None else None
+        for number in sorted(self._edited_level_numbers):
+            if not (1 <= number <= len(self.levels)):
+                continue
+            lv = self.levels[number - 1]
+            rows = lv.rows
+            if choice == "restore_shields":
+                original = self._editor_orig_rows.get(number, lv.rows)
+                rows = self._rows_with_restored_shields(rows, original)
+            elif choice == "save" and number == current_number and self.state is not None:
+                rows = self._rows_with_live_shields(rows, self.state)
+            changes.append({
+                "level_number": number,
+                "rows": tuple(rows),
+                "settings": lv.settings,
+            })
+        return {"changes": changes} if changes else None
 
     def _go_editor(self) -> None:
+        payload = None
+        if self.from_editor and self._edited_level_numbers:
+            choice = self._ask_editor_save_choice()
+            if choice is None:
+                self.setFocus()
+                return
+            if choice != "discard":
+                payload = self._build_editor_payload(choice)
         self._cancel_pending_move(rollback=True)
         self._stop_autorepeat()
         self._overlay_token += 1
         self._overlay_primary = None
         self.overlay.hide()
-        self.editor_requested.emit()
+        self.editor_requested.emit(payload)
 
     def _make_button(self, text: str, kind: str, tooltip: str, w: int | None,
                      h: int, handler) -> QPushButton:
@@ -889,6 +1101,11 @@ class GamePage(QWidget):
                     and self.hard_levels.get(level_number) is not None
                     and (self.save.all_base_completed or show_all_levels()))
         self.hard = hard
+        if (self.from_editor and not hard
+                and level_number not in self._editor_orig_rows):
+            self._editor_orig_rows[level_number] = tuple(
+                self.levels[level_number - 1].rows
+            )
         self.level = (self.hard_levels[level_number] if hard
                       else self.levels[level_number - 1])
         self.state = GameState(self.level.rows, settings=self.level.settings)
@@ -908,6 +1125,11 @@ class GamePage(QWidget):
             self.lbl_title.setText(f"Уровень {level_number:02d}  ·  {self.level.title}")
         self._sync_header()
         self._sync_editor_button()
+        if hasattr(self, "btn_drag"):
+            self.btn_drag.blockSignals(True)
+            self.btn_drag.setChecked(bool(self._drag_mode and self.from_editor))
+            self.btn_drag.blockSignals(False)
+        self.board.set_drag_mode(bool(self._drag_mode and self.from_editor))
         self._sync_sound_button()
         self._sync_animation_button()
         self._sync_wall_button()

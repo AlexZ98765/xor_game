@@ -8,7 +8,7 @@ manually: Russian captions, kind-based button styles and a centred button row.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialogButtonBox, QMessageBox, QWidget
+from PySide6.QtWidgets import QDialogButtonBox, QMessageBox, QPushButton, QWidget
 
 from . import theme
 
@@ -72,6 +72,35 @@ def show_warning(parent: QWidget | None, title: str, text: str) -> None:
 
 def show_error(parent: QWidget | None, title: str, text: str) -> None:
     _show(parent, QMessageBox.Icon.Critical, title, text, "Закрыть")
+
+
+def ask_choice(parent: QWidget | None, title: str, text: str,
+               choices: list[tuple[str, str, str]], *,
+               default_key: str | None = None) -> str | None:
+    """Ask a question with several custom buttons.
+
+    ``choices`` is a list of ``(label, key, kind)`` tuples.  Returns the key
+    of the clicked button, or ``None`` if the dialog was closed without a
+    choice (e.g. via the window close button or Escape).
+    """
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(title)
+    box.setText(text)
+    button_keys: dict[QPushButton, str] = {}
+    default_button = None
+    for label, key, kind in choices:
+        btn = box.addButton(label, QMessageBox.ButtonRole.ActionRole)
+        btn.setProperty("kind", kind)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        button_keys[btn] = key
+        if default_key is not None and key == default_key:
+            default_button = btn
+    if default_button is not None:
+        box.setDefaultButton(default_button)
+    _prepare(box)
+    box.exec()
+    return button_keys.get(box.clickedButton())
 
 
 def ask_confirm(parent: QWidget | None, title: str, text: str, *,

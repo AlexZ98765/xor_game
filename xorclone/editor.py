@@ -3152,6 +3152,45 @@ class EditorPage(QWidget):
             self._commit_page_edit(snap)
         self._update_history_ui()
 
+    def apply_game_layouts(self, changes) -> bool:
+        """Apply object layouts edited in-game back to the editor (one undo step)."""
+        if not self.levels or not changes:
+            return False
+        snap = self._take_snapshot()
+        self._title_edit_open = False
+        updated = False
+        target_index = self.current
+        for change in changes:
+            try:
+                number = int(change.get("level_number", 0))
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if not (1 <= number <= len(self.levels)):
+                continue
+            idx = number - 1
+            lv = self.levels[idx]
+            raw_rows = change.get("rows", lv.rows)
+            rows = tuple(str(r) for r in raw_rows)
+            if len(rows) != H or any(len(r) != W for r in rows):
+                continue
+            rows = enforce_border_walls(rows)
+            settings = change.get("settings")
+            if not isinstance(settings, LevelSettings):
+                settings = lv.settings
+            new_lv = Level(lv.number, lv.title, rows, settings)
+            if new_lv != lv:
+                self.levels[idx] = new_lv
+                updated = True
+                target_index = idx
+        if not updated:
+            return False
+        self.current = target_index
+        self._refresh_list()
+        self._load_into_ui(self.current)
+        self._mark_dirty()
+        self._commit_page_edit(snap)
+        return True
+
     def current_level(self) -> Level:
         self._sync_current()
         return self.levels[self.current]

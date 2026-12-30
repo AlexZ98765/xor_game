@@ -157,9 +157,11 @@ class MainWindow(QMainWindow):
         self.editor.set_pack(levels, 0, source=Path(path).name,
                              file_path=path)
 
-    def _return_to_editor(self) -> None:
+    def _return_to_editor(self, payload=None) -> None:
         """Return to the editor after playing a map launched from it."""
         self._show_editor()
+        if payload:
+            self.editor.apply_game_layouts(payload.get("changes", ()))
         self.editor._refresh_validation()
         self.editor.setFocus()
 

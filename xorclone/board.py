@@ -17,8 +17,8 @@ from . import animations, config, level_messages, theme, tiles
 from .engine import (
     BALLOON, CHICKEN, CRYSTAL, CUSTOM_TELEPORT, DOLL, EXIT, FENCE, FIREWORK,
     FISH, GLASS, H_BOMB, H_FIELD, ICON_TO_CHAR, MASK, OBSIDIAN, PETARDA,
-    PLATE_GATE, PLAYER0, PLAYER1, RAM, RIGHT_BOMB, SWIFT, TELEPORT, UP_BOMB,
-    V_BOMB, V_FIELD, GameState, W, H,
+    PLATE_GATE, PLAYER0, PLAYER1, RAM, RIGHT_BOMB, SPACE, SWIFT, TELEPORT,
+    UP_BOMB, V_BOMB, V_FIELD, GameState, W, H,
 )
 from .fog import (
     FogOfWar, render_fog_main, render_fog_stars,
@@ -55,6 +55,7 @@ def _particles(seed: int, n: int, speed_lo: float, speed_hi: float,
 
 class BoardView(QWidget):
     slide_ended = Signal()
+    cells_swapped = Signal(int, int, int, int)
 
     ENABLE_PERFORMANCE_LOGGING = False
 
@@ -139,6 +140,11 @@ class BoardView(QWidget):
 
         self._shield_cache: QPixmap | None = None
         self._shield_cache_key = None
+        # In-game drag editing (only enabled from maps launched in the editor).
+        self._drag_mode = False
+        self._drag_source: tuple[int, int] | None = None
+        self._drag_hover: tuple[int, int] | None = None
+        self._drag_char: str | None = None
 
         self._glow_cache: QPixmap | None = None
         self._glow_cache_key = None
@@ -503,11 +509,43 @@ class BoardView(QWidget):
     def _cell_size(self, side: float) -> float:
         return side / self._zoom_cells if self._zoomed else side / W
 
+    def drag_mode(self) -> bool:
+        return self._drag_mode
+
+    def set_drag_mode(self, enabled: bool) -> None:
+        """Toggle in-game dragging of map objects."""
+        self._drag_mode = bool(enabled)
+        self._drag_source = None
+        self._drag_hover = None
+        self._drag_char = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor if self._drag_mode
+                       else Qt.CursorShape.ArrowCursor)
+        self.setMouseTracking(self._drag_mode)
+        self.update()
+
+    def cell_at_widget_pos(self, pos: QPointF) -> tuple[int, int] | None:
+        """Map a widget point to a 0-based map cell (respects zoom/camera)."""
+        rect = self.board_rect()
+        if not rect.contains(pos):
+            return None
+        cs = self._cell_size(rect.width())
+        if cs <= 0.0:
+            return None
+        cam_x, cam_y = self._camera_view()
+        gx = int((pos.x() - rect.x()) / cs + cam_x)
+        gy = int((pos.y() - rect.y()) / cs + cam_y)
+        if 0 <= gx < W and 0 <= gy < H:
+            return gx, gy
+        return None
+
     def set_state(self, state: GameState | None, reset: bool = False) -> None:
         self.state = state
         if state is not None:
             self._last_cur = state.cur
         if reset:
+            self._drag_source = None
+            self._drag_hover = None
+            self._drag_char = None
             self._effects.clear()
             self._popups.clear()
             self._animating_cells.clear()
@@ -1572,6 +1610,81 @@ class BoardView(QWidget):
         self._shield_cache_key = key
         return px
 
+    def _paint_drag_overlay(self, p: QPainter, board_path: QPainterPath,
+                            bx: float, by: float, cs: float,
+                            cam_x: float, cam_y: float) -> None:
+        if not self._drag_mode or self._drag_source is None:
+            return
+        p.save()
+        p.setClipPath(board_path)
+        sx, sy = self._drag_source
+        src = QRectF(bx + (sx - cam_x) * cs, by + (sy - cam_y) * cs, cs, cs)
+        p.setPen(QPen(QColor(255, 196, 86, 235), 2.0, Qt.PenStyle.DashLine))
+        p.setBrush(QColor(255, 196, 86, 32))
+        p.drawRect(src)
+        target = self._drag_hover
+        if (target is not None and target != self._drag_source
+                and 0 < target[0] < W - 1 and 0 < target[1] < H - 1):
+            tx, ty = target
+            dst = QRectF(bx + (tx - cam_x) * cs,
+                         by + (ty - cam_y) * cs, cs, cs)
+            p.setPen(QPen(QColor(125, 243, 255, 240), 2.0))
+            p.setBrush(QColor(62, 230, 255, 30))
+            p.drawRect(dst)
+            if self._drag_char and self._drag_char != ".":
+                p.save()
+                p.setOpacity(0.78)
+                tiles.draw_tile(p, dst.x(), dst.y(), cs, self._drag_char,
+                                t=self._tile_animation_time(), wall_vis=True,
+                                exit_open=False)
+                p.restore()
+        p.restore()
+
+    def mousePressEvent(self, event):
+        if (self._drag_mode and event.button() == Qt.MouseButton.LeftButton
+                and self.state is not None):
+            cell = self.cell_at_widget_pos(QPointF(event.position()))
+            if (cell is not None and 0 < cell[0] < W - 1
+                    and 0 < cell[1] < H - 1):
+                idx = cell[1] * W + cell[0]
+                icon = self.state.grid[idx]
+                if icon != SPACE:
+                    self._drag_source = cell
+                    self._drag_hover = cell
+                    self._drag_char = ICON_TO_CHAR.get(icon, ".")
+                    self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                    self.update()
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._drag_mode and self._drag_source is not None
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            self._drag_hover = self.cell_at_widget_pos(QPointF(event.position()))
+            self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if (self._drag_mode and self._drag_source is not None
+                and event.button() == Qt.MouseButton.LeftButton):
+            source = self._drag_source
+            target = self.cell_at_widget_pos(QPointF(event.position()))
+            self._drag_source = None
+            self._drag_hover = None
+            self._drag_char = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.update()
+            if (target is not None and target != source
+                    and 0 < target[0] < W - 1 and 0 < target[1] < H - 1):
+                self.cells_swapped.emit(source[0], source[1],
+                                        target[0], target[1])
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
     def paintEvent(self, event):
         if self.ENABLE_PERFORMANCE_LOGGING:
             frame_start = time.perf_counter()
@@ -1683,6 +1796,7 @@ class BoardView(QWidget):
         p.drawPixmap(QPointF(bx - 3, by - 3), self._border_cache)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["border"] += time.perf_counter() - t0
 
+        self._paint_drag_overlay(p, board_path, bx, by, cs, cam_x, cam_y)
         self._paint_popups(p, rect, cam_x, cam_y, cs)
         p.end()
 

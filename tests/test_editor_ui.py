@@ -3038,10 +3038,153 @@ class TestMainWindowCustomFlow(QtCase):
         _pump(60)
         self.assertFalse(win2.game.from_editor)
         self.assertFalse(win2.game.btn_editor.isVisible())
+        self.assertFalse(win2.game.btn_drag.isVisible())
         win2.game._show_pause()
         _pump(30)
         self.assertNotIn("Вернуться в редактор", _buttons(win2.game.overlay))
         win2.game._dismiss_overlay()
+
+    @staticmethod
+    def _game_cell_pos(board, gx: int, gy: int) -> QPoint:
+        rect = board.board_rect()
+        cs = board._cell_size(rect.width())
+        cam_x, cam_y = board._camera_view()
+        return QPoint(
+            int(rect.x() + (gx - cam_x + 0.5) * cs),
+            int(rect.y() + (gy - cam_y + 0.5) * cs),
+        )
+
+    def _drag_game_cell(self, board, sx: int, sy: int, tx: int, ty: int) -> None:
+        src = self._game_cell_pos(board, sx, sy)
+        dst = self._game_cell_pos(board, tx, ty)
+        QTest.mousePress(board, Qt.MouseButton.LeftButton, pos=src)
+        QTest.mouseMove(board, dst)
+        QTest.mouseRelease(board, Qt.MouseButton.LeftButton, pos=dst)
+        _pump(30)
+
+    def _editor_game_with_drag(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        win.editor.set_pack(_custom_pack(), 0)
+        win.editor._on_play()
+        _pump(80)
+        g = win.game
+        g.btn_drag.click()
+        _pump(20)
+        return win, g
+
+    def test_game_drag_mode_toggles_and_cancel_prompt_keeps_game(self):
+        win, g = self._editor_game_with_drag()
+        self.assertTrue(g.btn_drag.isVisible())
+        self.assertTrue(g.btn_drag.isCheckable())
+        self.assertTrue(g.btn_drag.isChecked())
+        self.assertIn(":checked", g.btn_drag.styleSheet())
+        self.assertTrue(g.board.drag_mode())
+        # Toggle off/on using the button.
+        g.btn_drag.click()
+        _pump(20)
+        self.assertFalse(g.board.drag_mode())
+        g.btn_drag.click()
+        _pump(20)
+        self.assertTrue(g.board.drag_mode())
+
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        rows = g.state.to_rows()
+        self.assertEqual(rows[5][5], ".")
+        self.assertEqual(rows[6][6], "m")
+        self.assertEqual(g.level.rows[6][6], "m")
+        self.assertIn(1, g._edited_level_numbers)
+
+        # Closing the question without a choice stays in the game.
+        with mock.patch("xorclone.game.dialogs.ask_choice", return_value=None) as ask:
+            g.btn_editor.click()
+            _pump(40)
+        self.assertEqual(ask.call_count, 1)
+        self.assertIs(win.stack.currentWidget(), g)
+
+    def test_game_drag_editor_return_discard_restore_and_save(self):
+        # 1. Return without saving keeps the editor map unchanged.
+        win, g = self._editor_game_with_drag()
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        with mock.patch("xorclone.game.dialogs.ask_choice",
+                        return_value="discard") as ask:
+            g.btn_editor.click()
+            _pump(60)
+        self.assertEqual(ask.call_count, 1)
+        labels = [c[0] for c in ask.call_args.args[3]]
+        self.assertIn("Вернуться без сохранения", labels)
+        self.assertTrue(any("Вернуть Щиты на место" in x for x in labels))
+        self.assertIn("Сохранить новое расположение объектов", labels)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+        ed_rows = win.editor.board.rows()
+        self.assertEqual(ed_rows[5][5], "m")
+        self.assertEqual(ed_rows[6][6], ".")
+
+        # 2. Restore shields and save the moved objects.
+        win, g = self._editor_game_with_drag()
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        _key(g, Qt.Key.Key_Right)  # move shield A away from its start cell
+        self.assertEqual(g.state.to_rows()[5][5], "A")
+        with mock.patch("xorclone.game.dialogs.ask_choice",
+                        return_value="restore_shields"):
+            g.btn_editor.click()
+            _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+        ed_rows = win.editor.board.rows()
+        self.assertEqual(ed_rows[6][6], "m")
+        self.assertEqual(ed_rows[5][5], ".")
+        self.assertEqual(ed_rows[5][4], "A")
+        self.assertEqual(ed_rows[7][4], "B")
+
+        # 3. Save the new object and shield arrangement as it is in the game.
+        win, g = self._editor_game_with_drag()
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        _key(g, Qt.Key.Key_Right)
+        with mock.patch("xorclone.game.dialogs.ask_choice",
+                        return_value="save"):
+            g.btn_editor.click()
+            _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+        ed_rows = win.editor.board.rows()
+        self.assertEqual(ed_rows[6][6], "m")
+        self.assertEqual(ed_rows[5][5], "A")
+        self.assertEqual(ed_rows[7][4], "B")
+        self.assertTrue(win.editor.dirty)
+
+    def test_game_drag_shield_choices_and_restart_keep_layout(self):
+        # Drag a shield: option 2 returns it home, option 3 saves its new cell.
+        win, g = self._editor_game_with_drag()
+        self._drag_game_cell(g.board, 4, 5, 6, 6)
+        self.assertEqual(g.state.to_rows()[6][6], "A")
+        self.assertEqual(g.level.rows[6][6], "A")
+        with mock.patch("xorclone.game.dialogs.ask_choice",
+                        return_value="restore_shields"):
+            g.btn_editor.click()
+            _pump(60)
+        ed_rows = win.editor.board.rows()
+        self.assertEqual(ed_rows[5][4], "A")
+        self.assertEqual(ed_rows[6][6], ".")
+
+        win, g = self._editor_game_with_drag()
+        self._drag_game_cell(g.board, 4, 5, 6, 6)
+        with mock.patch("xorclone.game.dialogs.ask_choice",
+                        return_value="save"):
+            g.btn_editor.click()
+            _pump(60)
+        ed_rows = win.editor.board.rows()
+        self.assertEqual(ed_rows[6][6], "A")
+        self.assertEqual(ed_rows[5][4], ".")
+
+        # Restarting the game keeps the quickly arranged object layout.
+        win, g = self._editor_game_with_drag()
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        _key(g, Qt.Key.Key_R)
+        self.assertEqual(g.state.moves_used, 0)
+        rows = g.state.to_rows()
+        self.assertEqual(rows[5][5], ".")
+        self.assertEqual(rows[6][6], "m")
+        self.assertIn(1, g._edited_level_numbers)
 
     def test_menu_has_open_button_for_saved_user_maps(self):
         win = self.make_window(self._micro_builtin())
