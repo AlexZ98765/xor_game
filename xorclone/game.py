@@ -1027,7 +1027,8 @@ class GamePage(QWidget):
                 ("Сохранить новое расположение объектов",
                  "save", "secondary"),
             ],
-            default_key="restore_shields",
+            default_key="discard",
+            accept_text="Вернуться в редактор",
         )
 
     def _build_editor_payload(self, choice: str) -> dict | None:

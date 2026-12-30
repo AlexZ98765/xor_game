@@ -3104,6 +3104,47 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertEqual(ask.call_count, 1)
         self.assertIs(win.stack.currentWidget(), g)
 
+    def test_drag_return_dialog_uses_radios_single_button_and_discard_default(self):
+        from PySide6.QtWidgets import QRadioButton
+        from xorclone import dialogs
+
+        seen: dict = {}
+
+        def inspect_and_choose_second():
+            dlg = QApplication.activeModalWidget()
+            if dlg is None:
+                return
+            radios = dlg.findChildren(QRadioButton)
+            buttons = dlg.findChildren(QPushButton)
+            seen["radios"] = [r.text() for r in radios]
+            seen["checked"] = [r.text() for r in radios if r.isChecked()]
+            seen["buttons"] = [b.text() for b in buttons]
+            if len(radios) >= 2 and buttons:
+                radios[1].setChecked(True)
+                buttons[0].click()
+
+        QTimer.singleShot(20, inspect_and_choose_second)
+        result = dialogs.ask_choice(
+            None, "Вернуться в редактор?",
+            "В карте изменено расположение объектов.",
+            [
+                ("Вернуться без сохранения", "discard", "ghost"),
+                ("Вернуть Щиты на место и сохранить новое расположение объектов",
+                 "restore_shields", "primary"),
+                ("Сохранить новое расположение объектов", "save", "secondary"),
+            ],
+            default_key="discard",
+            accept_text="Вернуться в редактор",
+        )
+        self.assertEqual(result, "restore_shields")
+        self.assertEqual(seen["radios"], [
+            "Вернуться без сохранения",
+            "Вернуть Щиты на место и сохранить новое расположение объектов",
+            "Сохранить новое расположение объектов",
+        ])
+        self.assertEqual(seen["checked"], ["Вернуться без сохранения"])
+        self.assertEqual(seen["buttons"], ["Вернуться в редактор"])
+
     def test_game_drag_editor_return_discard_restore_and_save(self):
         # 1. Return without saving keeps the editor map unchanged.
         win, g = self._editor_game_with_drag()
@@ -3117,6 +3158,7 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertIn("Вернуться без сохранения", labels)
         self.assertTrue(any("Вернуть Щиты на место" in x for x in labels))
         self.assertIn("Сохранить новое расположение объектов", labels)
+        self.assertEqual(ask.call_args.kwargs.get("default_key"), "discard")
         self.assertIs(win.stack.currentWidget(), win.editor)
         ed_rows = win.editor.board.rows()
         self.assertEqual(ed_rows[5][5], "m")
