@@ -29,7 +29,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("XOR — современный ремейк")
         self.setWindowIcon(make_app_icon())
         self.resize(1340, 900)
-        self.setMinimumSize(1180, 840)
+        self.setMinimumSize(1340, 900)
 
         self.builtin_levels = list(levels if levels is not None else load_levels())
         self.hard_levels = (dict(hard_levels) if hard_levels is not None
@@ -91,7 +91,23 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Navigation
     # ------------------------------------------------------------------
+    def _active_editor_has_unsaved_changes(self) -> bool:
+        page = self.stack.currentWidget()
+        if page is self.editor:
+            return bool(self.editor.dirty)
+        in_game = page is self.game or (
+            page is self.help_page and self._help_back == "game"
+        )
+        if in_game and self.game.from_editor:
+            return bool(self.editor.dirty or self.game._edited_level_numbers)
+        return False
+
     def closeEvent(self, event):
+        if self._active_editor_has_unsaved_changes():
+            if not self.editor.confirm_discard_changes(
+                    self, closing_app=True, force=True):
+                event.ignore()
+                return
         # Editor undo/redo history is session-only and never survives closing
         # the application (nor is it written into the encrypted save file).
         self.editor.clear_undo_history()

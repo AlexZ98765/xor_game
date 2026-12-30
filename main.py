@@ -7,6 +7,11 @@ needed next to the EXE):
     pyinstaller --windowed --onefile --name XOR^2 main.py --icon=add/xor.ico
 """
 
+from xorclone import config
+
+# Force development flags regardless of the values in xorclone/config.py.
+config.SHOW_NEW_OBJECTS = False
+config.SHOW_ALL_LEVELS = False
 from xorclone.app import main
 
 if __name__ == "__main__":

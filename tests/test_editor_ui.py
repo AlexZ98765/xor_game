@@ -100,10 +100,11 @@ class QtCase(unittest.TestCase):
         self.widgets = []
 
     def tearDown(self):
-        for widget in self.widgets:
-            widget.close()
-            widget.deleteLater()
-        _pump(30)
+        with mock.patch("xorclone.dialogs.ask_confirm", return_value=True):
+            for widget in self.widgets:
+                widget.close()
+                widget.deleteLater()
+            _pump(30)
         shutil.rmtree(self._case_dir, ignore_errors=True)
 
     def track(self, widget):
@@ -3186,6 +3187,117 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertEqual(rows[6][6], "m")
         self.assertIn(1, g._edited_level_numbers)
 
+    def test_close_editor_with_unsaved_changes_asks_before_quitting(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        ed = win.editor
+        self.assertTrue(ed.board.apply_cell(12, 12, "i"))
+        _pump(30)
+        self.assertTrue(ed.dirty)
+
+        # Cancelling the prompt keeps the editor and its changes open.
+        with mock.patch("xorclone.dialogs.ask_confirm",
+                        return_value=False) as ask:
+            win.close()
+            _pump(40)
+        self.assertEqual(ask.call_count, 1)
+        self.assertTrue(win.isVisible())
+        self.assertIs(win.stack.currentWidget(), ed)
+        self.assertTrue(ed.dirty)
+        self.assertTrue(ed._undo_stack)
+
+        # Confirming closes the application without saving.
+        with mock.patch("xorclone.dialogs.ask_confirm",
+                        return_value=True) as ask:
+            win.close()
+            _pump(40)
+        self.assertEqual(ask.call_count, 1)
+        self.assertFalse(win.isVisible())
+
+    def test_close_clean_editor_does_not_ask(self):
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        self.assertFalse(win.editor.dirty)
+        with mock.patch("xorclone.dialogs.ask_confirm") as ask:
+            win.close()
+            _pump(40)
+        ask.assert_not_called()
+        self.assertFalse(win.isVisible())
+
+    def test_close_game_from_editor_asks_for_drag_changes_and_dirty_editor(self):
+        # Unsaved drag edits made while playing a map launched from the editor.
+        win, g = self._editor_game_with_drag()
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        self.assertTrue(g._edited_level_numbers)
+        self.assertFalse(win.editor.dirty)
+        with mock.patch("xorclone.dialogs.ask_confirm",
+                        return_value=False) as ask:
+            win.close()
+            _pump(40)
+        self.assertEqual(ask.call_count, 1)
+        self.assertIn("приложение", ask.call_args.args[1].lower())
+        self.assertTrue(win.isVisible())
+        self.assertIs(win.stack.currentWidget(), g)
+        self.assertIn(1, g._edited_level_numbers)
+
+        with mock.patch("xorclone.dialogs.ask_confirm",
+                        return_value=True) as ask:
+            win.close()
+            _pump(40)
+        self.assertEqual(ask.call_count, 1)
+        self.assertFalse(win.isVisible())
+
+        # Editor dirty before launch, even without drag edits in the game.
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        ed = win.editor
+        ed.set_pack(_custom_pack(), 0)
+        _pump(20)
+        self.assertTrue(ed.board.apply_cell(12, 12, "i"))
+        _pump(20)
+        self.assertTrue(ed.dirty)
+        ed._on_play()
+        _pump(80)
+        g = win.game
+        self.assertIs(win.stack.currentWidget(), g)
+        self.assertTrue(g.from_editor)
+        self.assertFalse(g._edited_level_numbers)
+        with mock.patch("xorclone.dialogs.ask_confirm",
+                        return_value=False) as ask:
+            win.close()
+            _pump(40)
+        self.assertEqual(ask.call_count, 1)
+        self.assertTrue(win.isVisible())
+
+    def test_close_game_not_from_editor_and_help_from_game(self):
+        # Built-in gameplay never asks about editor changes.
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_play.click()
+        _pump(60)
+        g = win.game
+        self.assertFalse(g.from_editor)
+        with mock.patch("xorclone.dialogs.ask_confirm") as ask:
+            win.close()
+            _pump(40)
+        ask.assert_not_called()
+        self.assertFalse(win.isVisible())
+
+        # Help opened from a modified editor-launched game is still that session.
+        win, g = self._editor_game_with_drag()
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        g.help_requested.emit()
+        _pump(40)
+        self.assertIs(win.stack.currentWidget(), win.help_page)
+        with mock.patch("xorclone.dialogs.ask_confirm",
+                        return_value=False) as ask:
+            win.close()
+            _pump(40)
+        self.assertEqual(ask.call_count, 1)
+        self.assertTrue(win.isVisible())
+
     def test_menu_has_open_button_for_saved_user_maps(self):
         win = self.make_window(self._micro_builtin())
         win.resize(1180, 840)
@@ -3361,8 +3473,11 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertTrue(ed._undo_stack)
         self.assertTrue(ed.btn_undo.isEnabled())
 
-        win.close()
-        _pump(40)
+        with mock.patch("xorclone.dialogs.ask_confirm",
+                        return_value=True) as ask:
+            win.close()
+            _pump(40)
+        self.assertEqual(ask.call_count, 1)
         self.assertEqual(ed._undo_stack, [])
         self.assertEqual(ed._redo_stack, [])
         self.assertIsNone(ed._edit_snapshot)

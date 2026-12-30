@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
@@ -1847,11 +1848,12 @@ class EditorPage(QWidget):
         self.palette = TilePalette("m")
         self.palette.tile_changed.connect(self._on_tile_changed)
         left.addWidget(self.palette)
+        left.addSpacing(10)
         self.lbl_tile = _label(f"Кисть: {object_name('m')}", theme.CYAN, 12, 700)
         self.lbl_tile.setWordWrap(True)
         left.addWidget(self.lbl_tile)
 
-        left.addSpacing(4)
+        left.addSpacing(15)
         left.addWidget(_caps("ОТОБРАЖЕНИЕ"))
         self.chk_hide_fog = QCheckBox("Скрыть туман")
         self.chk_hide_fog.setToolTip(
@@ -1876,7 +1878,7 @@ class EditorPage(QWidget):
         self.chk_hide_fog.toggled.connect(self._on_hide_fog_toggled)
         left.addWidget(self.chk_hide_fog)
 
-        left.addSpacing(4)
+        left.addSpacing(15)
         left.addWidget(_caps("ВЫДЕЛЕНИЕ И БУФЕР"))
         compact_btn = (
             "padding: 6px 4px; font-size: 11px; border-radius: 8px;"
@@ -1923,7 +1925,7 @@ class EditorPage(QWidget):
         self.lbl_selection.setWordWrap(True)
         left.addWidget(self.lbl_selection)
 
-        left.addSpacing(4)
+        left.addSpacing(15)
         left.addWidget(_caps("ИСТОРИЯ ИЗМЕНЕНИЙ"))
         undo_row = QHBoxLayout()
         undo_row.setSpacing(6)
@@ -3282,7 +3284,9 @@ class EditorPage(QWidget):
         self.dirty = False
         self._set_file_path(dest)
         self._last_dir = str(Path(dest).parent)
-        self.lbl_sub.setText(f"Сохранено: {Path(dest).name}  ·  карт: {len(self.levels)}")
+        # self.lbl_sub.setText(f"Сохранено: {Path(dest).name}  ·  карт: {len(self.levels)}")
+        save_time = datetime.now().strftime("%d.%m.%Y %H:%M:%S")
+        self.lbl_file_path.setText(f"Открыт файл:  {path}     -     Сохранено: {Path(dest).name}  {save_time}   ·  карт: {len(self.levels)}")
         self.audio.play("click")
         return dest
 
@@ -3476,16 +3480,35 @@ class EditorPage(QWidget):
         self.audio.play("click")
         self._emit_play(0)
 
+    def confirm_discard_changes(self, parent=None, *,
+                                closing_app: bool = False,
+                                force: bool = False) -> bool:
+        """Ask before leaving unsaved editor changes; True means discard.
+
+        ``force`` asks even when the editor's own ``dirty`` flag is clear, e.g.
+        for unsaved drag edits made in a map launched from the editor.
+        """
+        if not self.dirty and not force:
+            return True
+        if closing_app:
+            title = "Закрыть приложение?"
+            text = ("В наборе есть несохранённые изменения.\n"
+                    "Закрыть приложение без сохранения?")
+            accept_text = "Закрыть без сохранения"
+        else:
+            title = "Выйти из редактора?"
+            text = ("В наборе есть несохранённые изменения.\n"
+                    "Выйти в меню без сохранения?")
+            accept_text = "Выйти без сохранения"
+        return dialogs.ask_confirm(
+            parent if parent is not None else self, title, text,
+            accept_text=accept_text, reject_text="Остаться",
+            accept_kind="danger",
+        )
+
     def _on_back(self) -> None:
-        if self.dirty:
-            leave = dialogs.ask_confirm(
-                self, "Выйти из редактора?",
-                "В наборе есть несохранённые изменения.\nВыйти в меню без сохранения?",
-                accept_text="Выйти без сохранения", reject_text="Остаться",
-                accept_kind="danger",
-            )
-            if not leave:
-                return
+        if self.dirty and not self.confirm_discard_changes():
+            return
         self.audio.play("click")
         self.back_requested.emit()
 
