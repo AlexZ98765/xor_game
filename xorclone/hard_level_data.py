@@ -24,7 +24,7 @@ HARD_LEVELS_JSON = r'''{
   "title": "Усложнённые варианты",
   "maps": [
     {
-      "title": "Dots and Waves",
+      "title": "Dots and Waves +",
       "version": 2,
       "rows": [
         "################################",
@@ -71,7 +71,7 @@ HARD_LEVELS_JSON = r'''{
       }
     },
     {
-      "title": "Something Fishy",
+      "title": "Something Fishy +",
       "version": 1,
       "rows": [
         "################################",
@@ -112,7 +112,7 @@ HARD_LEVELS_JSON = r'''{
       }
     },
     {
-      "title": "Chicken Supreme",
+      "title": "Chicken Supreme +",
       "version": 1,
       "rows": [
         "################################",
@@ -150,7 +150,7 @@ HARD_LEVELS_JSON = r'''{
       ]
     },
     {
-      "title": "Explosive Mixture",
+      "title": "Explosive Mixture +",
       "version": 1,
       "rows": [
         "################################",
@@ -189,7 +189,7 @@ HARD_LEVELS_JSON = r'''{
     },
     null,
     {
-      "title": "The Dolls' House",
+      "title": "The Dolls' House +",
       "version": 1,
       "rows": [
         "################################",
@@ -230,7 +230,7 @@ HARD_LEVELS_JSON = r'''{
       }
     },
     {
-      "title": "Dolly's Revenge",
+      "title": "Dolly's Revenge +",
       "version": 1,
       "rows": [
         "################################",
@@ -273,7 +273,7 @@ HARD_LEVELS_JSON = r'''{
     null,
     null,
     {
-      "title": "Patience Pending",
+      "title": "Patience Pending +",
       "version": 1,
       "rows": [
         "################################",
@@ -316,7 +316,7 @@ HARD_LEVELS_JSON = r'''{
     null,
     null,
     {
-      "title": "Deja Vu",
+      "title": "Deja Vu +",
       "version": 1,
       "rows": [
         "################################",
@@ -362,7 +362,7 @@ HARD_LEVELS_JSON = r'''{
       }
     },
     {
-      "title": "Penultimate",
+      "title": "Penultimate +",
       "version": 1,
       "rows": [
         "################################",
@@ -400,7 +400,7 @@ HARD_LEVELS_JSON = r'''{
       ]
     },
     {
-      "title": "The Decoder",
+      "title": "The Decoder +",
       "version": 1,
       "rows": [
         "################################",
