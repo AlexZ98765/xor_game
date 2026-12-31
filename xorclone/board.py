@@ -146,6 +146,7 @@ class BoardView(QWidget):
         self._drag_hover: tuple[int, int] | None = None
         self._drag_char: str | None = None
         self._fog_overlay_hidden = False
+        self._issue_cells: set[tuple[int, int]] = set()
 
         self._glow_cache: QPixmap | None = None
         self._glow_cache_key = None
@@ -521,6 +522,16 @@ class BoardView(QWidget):
         hidden = bool(hidden)
         if hidden != self._fog_overlay_hidden:
             self._fog_overlay_hidden = hidden
+            self.update()
+
+    def issue_cells(self) -> tuple[tuple[int, int], ...]:
+        return tuple(sorted(self._issue_cells))
+
+    def set_issue_cells(self, cells) -> None:
+        """Highlight cells with invalid gravity support while drag-editing."""
+        new = {(int(x), int(y)) for x, y in cells}
+        if new != self._issue_cells:
+            self._issue_cells = new
             self.update()
 
     def set_drag_mode(self, enabled: bool) -> None:
@@ -1672,6 +1683,24 @@ class BoardView(QWidget):
                 p.restore()
         p.restore()
 
+    def _paint_issue_overlay(self, p: QPainter, board_path: QPainterPath,
+                             bx: float, by: float, cs: float,
+                             cam_x: float, cam_y: float) -> None:
+        if not self._issue_cells:
+            return
+        p.save()
+        p.setClipPath(board_path)
+        for gx, gy in sorted(self._issue_cells):
+            if not (0 <= gx < W and 0 <= gy < H):
+                continue
+            cell = QRectF(bx + (gx - cam_x) * cs, by + (gy - cam_y) * cs,
+                          cs, cs)
+            p.fillRect(cell, QColor(255, 92, 122, 60))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(255, 92, 122, 235), 2.0))
+            p.drawRect(cell.adjusted(1.5, 1.5, -1.5, -1.5))
+        p.restore()
+
     def mousePressEvent(self, event):
         if (self._drag_mode and event.button() == Qt.MouseButton.LeftButton
                 and self.state is not None):
@@ -1842,6 +1871,7 @@ class BoardView(QWidget):
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["border"] += time.perf_counter() - t0
 
         self._paint_drag_overlay(p, board_path, bx, by, cs, cam_x, cam_y)
+        self._paint_issue_overlay(p, board_path, bx, by, cs, cam_x, cam_y)
         self._paint_popups(p, rect, cam_x, cam_y, cs)
         p.end()
 

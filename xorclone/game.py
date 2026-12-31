@@ -54,6 +54,7 @@ from .engine import (
     GameState,
     grid_to_rows,
 )
+from .levelkit import gravity_support_problems
 from .maps import LEVEL_COUNT, Level, show_all_levels
 from .objects import object_name, object_short_name
 from . import dialogs
@@ -815,6 +816,25 @@ class GamePage(QWidget):
         self.btn_hide_fog.setVisible(False)
         side.addWidget(self.btn_hide_fog)
 
+        self.btn_reset_from_editor = QPushButton("Сброс к изначальному состоянию")
+        self.btn_reset_from_editor.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_from_editor.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_reset_from_editor.setFixedHeight(36)
+        self.btn_reset_from_editor.setStyleSheet(
+            "QPushButton { color: #ffd0d8; background: rgba(255,92,122,0.08); "
+            "border: 1px solid rgba(255,92,122,0.38); border-radius: 10px; "
+            "padding: 0px 10px; font-size: 12px; font-weight: 700; }"
+            "QPushButton:hover { background: rgba(255,92,122,0.18); }"
+            "QPushButton:pressed { background: rgba(255,92,122,0.28); }"
+        )
+        self.btn_reset_from_editor.setToolTip(
+            "Безусловно откатить все изменения перетаскиванием и вернуть "
+            "исходное состояние карты из редактора"
+        )
+        self.btn_reset_from_editor.clicked.connect(self._reset_from_editor)
+        self.btn_reset_from_editor.setVisible(False)
+        side.addWidget(self.btn_reset_from_editor)
+
         hint = QLabel("Стрелки / WASD — ход\nПробел — смена щита\n\nF5 - быстрое сохранение\nF9 - загрузка быстрого сохранения")
         hint.setAlignment(AMP.AlignHCenter)
         hint.setStyleSheet(f"color: {theme.DIM}; font-size: 11px;")
@@ -858,6 +878,7 @@ class GamePage(QWidget):
         self._hide_fog = False
         self._edited_level_numbers: set[int] = set()
         self._editor_orig_rows: dict[int, tuple[str, ...]] = {}
+        self._editor_orig_levels: dict[int, Level] = {}
 
     def set_hard_levels(self, levels: dict[int, Level] | None) -> None:
         self.hard_levels = dict(levels or {})
@@ -886,6 +907,7 @@ class GamePage(QWidget):
         self._hide_fog = False
         self._edited_level_numbers.clear()
         self._editor_orig_rows = {}
+        self._editor_orig_levels = {}
         if hasattr(self, "btn_drag"):
             self.btn_drag.blockSignals(True)
             self.btn_drag.setChecked(False)
@@ -906,6 +928,7 @@ class GamePage(QWidget):
         self.overlay.hide()
         self.lbl_save.setVisible(False)
         self.board.set_state(None, reset=True)
+        self._refresh_drag_validation()
 
     def _sync_editor_button(self) -> None:
         self.btn_editor.setVisible(bool(self.from_editor))
@@ -918,6 +941,11 @@ class GamePage(QWidget):
                 if self._drag_mode:
                     self._drag_mode = False
                     self.board.set_drag_mode(False)
+                if hasattr(self, "board"):
+                    self.board.set_issue_cells([])
+                self.btn_drag.setToolTip(
+                    "Включить/выключить быстрое перетаскивание объектов на игровом поле"
+                )
             self.btn_drag.setVisible(bool(self.from_editor))
         if hasattr(self, "btn_hide_fog"):
             if not self.from_editor:
@@ -928,6 +956,27 @@ class GamePage(QWidget):
             self.btn_hide_fog.setVisible(bool(self.from_editor))
             if hasattr(self, "board"):
                 self.board.set_fog_hidden(bool(self._hide_fog and self.from_editor))
+        if hasattr(self, "btn_reset_from_editor"):
+            self.btn_reset_from_editor.setVisible(bool(self.from_editor))
+
+    def _reset_from_editor(self) -> None:
+        """Unconditionally roll back all in-game drag edits to the original map."""
+        if not self.from_editor:
+            return
+        for number in list(self._edited_level_numbers):
+            original = self._editor_orig_levels.get(number)
+            if original is not None and 1 <= number <= len(self.levels):
+                self.levels[number - 1] = original
+        self._edited_level_numbers.clear()
+        self._quicksave = None
+        self.lbl_save.setVisible(False)
+        self.audio.play("click")
+        if self.level is not None:
+            self.start_level(self.level.number, hard=self.hard)
+        else:
+            self.board.refresh()
+            self.update_hud()
+            self.setFocus()
 
     def _set_fog_hidden(self, hidden: bool) -> None:
         self._hide_fog = bool(hidden) and self.from_editor
@@ -937,15 +986,59 @@ class GamePage(QWidget):
             self.audio.play("click")
         self.setFocus()
 
+    def _drag_gravity_problems(self) -> list[tuple[int, int, str]]:
+        st = self.state
+        if st is None:
+            return []
+        return gravity_support_problems(grid_to_rows(st.grid))
+
+    def _refresh_drag_validation(self) -> list[tuple[int, int, str]]:
+        if not self.from_editor or self.state is None:
+            problems: list[tuple[int, int, str]] = []
+        else:
+            problems = self._drag_gravity_problems()
+        if hasattr(self, "board"):
+            self.board.set_issue_cells([(x, y) for x, y, _msg in problems])
+        if hasattr(self, "btn_drag"):
+            if problems:
+                first = problems[0][2]
+                extra = (f" (и ещё {len(problems) - 1})"
+                         if len(problems) > 1 else "")
+                self.btn_drag.setToolTip(
+                    "Нельзя выключить перетаскивание, пока опоры неверны: "
+                    + first + extra
+                )
+            else:
+                self.btn_drag.setToolTip(
+                    "Включить/выключить быстрое перетаскивание объектов на игровом поле"
+                )
+        return problems
+
     def _set_drag_mode(self, enabled: bool) -> None:
-        self._drag_mode = bool(enabled)
+        if not enabled and self._drag_mode and self.from_editor:
+            problems = self._refresh_drag_validation()
+            if problems:
+                if hasattr(self, "btn_drag"):
+                    self.btn_drag.blockSignals(True)
+                    self.btn_drag.setChecked(True)
+                    self.btn_drag.blockSignals(False)
+                self.audio.play("blocked")
+                self.setFocus()
+                return
+        self._drag_mode = bool(enabled) and self.from_editor
         if hasattr(self, "board"):
             self.board.set_drag_mode(self._drag_mode)
+        if hasattr(self, "btn_drag"):
+            self.btn_drag.blockSignals(True)
+            self.btn_drag.setChecked(self._drag_mode)
+            self.btn_drag.blockSignals(False)
         if self._drag_mode:
             self._cancel_pending_move(rollback=True)
             self._stop_autorepeat()
             self._held_keys.clear()
             self.audio.play("click")
+        self._refresh_drag_validation()
+        self.update_hud()
         self.setFocus()
 
     def _on_board_cells_swapped(self, sx: int, sy: int,
@@ -964,6 +1057,7 @@ class GamePage(QWidget):
         self._apply_drag_to_layout(sx, sy, tx, ty, src_icon, dst_icon,
                                    st.settings)
         self._edited_level_numbers.add(lvl.number)
+        self._refresh_drag_validation()
         self.board.refresh()
         self.update_hud()
         self.setFocus()
@@ -1149,10 +1243,10 @@ class GamePage(QWidget):
                     and (self.save.all_base_completed or show_all_levels()))
         self.hard = hard
         if (self.from_editor and not hard
-                and level_number not in self._editor_orig_rows):
-            self._editor_orig_rows[level_number] = tuple(
-                self.levels[level_number - 1].rows
-            )
+                and level_number not in self._editor_orig_levels):
+            original = self.levels[level_number - 1]
+            self._editor_orig_levels[level_number] = original
+            self._editor_orig_rows[level_number] = tuple(original.rows)
         self.level = (self.hard_levels[level_number] if hard
                       else self.levels[level_number - 1])
         self.state = GameState(self.level.rows, settings=self.level.settings)
@@ -1177,6 +1271,7 @@ class GamePage(QWidget):
             self.btn_drag.setChecked(bool(self._drag_mode and self.from_editor))
             self.btn_drag.blockSignals(False)
         self.board.set_drag_mode(bool(self._drag_mode and self.from_editor))
+        self._refresh_drag_validation()
         self._sync_sound_button()
         self._sync_animation_button()
         self._sync_wall_button()
@@ -1264,11 +1359,12 @@ class GamePage(QWidget):
         self.radar_card.set_state(st)
         self.moves_card.set_state(st)
         playing = bool(st is not None and st.status == STATUS_PLAYING)
-        self.btn_undo.setEnabled(bool(st is not None and st.can_undo))
+        blocked = bool(self._drag_mode and self.from_editor)
+        self.btn_undo.setEnabled(bool(st is not None and st.can_undo and not blocked))
         self._sync_wall_button()
         self._sync_zoom_button()
         for b in (self.btn_up, self.btn_down, self.btn_left, self.btn_right, self.btn_swap):
-            b.setEnabled(playing)
+            b.setEnabled(playing and not blocked)
         self._sync_header()
 
     def _sync_wall_button(self) -> None:
@@ -1330,6 +1426,8 @@ class GamePage(QWidget):
             self.board.pan_to_map_cell(int(gx), int(gy))
 
     def _try_move(self, direction: int) -> bool:
+        if self._drag_mode and self.from_editor:
+            return False
         st = self.state
         if st is None or st.status != STATUS_PLAYING or self.overlay.isVisible():
             return False
@@ -1518,6 +1616,8 @@ class GamePage(QWidget):
 
     def _try_swap(self) -> None:
         self._stop_autorepeat()
+        if self._drag_mode and self.from_editor:
+            return
         st = self.state
         if (st is None or st.status != STATUS_PLAYING
                 or self.overlay.isVisible() or self._pending_move is not None):
@@ -1636,6 +1736,7 @@ class GamePage(QWidget):
         self.board.set_state(self.state, reset=True)
         self.board.restore_fog_snapshot(saved_fog)
         self.board.refresh()
+        self._refresh_drag_validation()
         self.audio.play("click")
         self.update_hud()
         self._sync_save_badge()
@@ -1818,6 +1919,8 @@ class GamePage(QWidget):
             self._dismiss_overlay()
 
     def undo(self) -> None:
+        if self._drag_mode and self.from_editor:
+            return
         if self._pending_move is not None:
             self._cancel_pending_move(rollback=True)
             self.setFocus()
@@ -2026,6 +2129,12 @@ class GamePage(QWidget):
             self._escape()
             event.accept()
             return
+        if self._drag_mode and self.from_editor:
+            if key in self.KEY_DIRS or key in (
+                    Qt.Key.Key_Space, Qt.Key.Key_Tab, Qt.Key.Key_Backtab,
+                    Qt.Key.Key_Z, Qt.Key.Key_Backspace):
+                event.accept()
+                return
         if st is not None and st.status == STATUS_WON:
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 self._show_win_message_or_overlay(self._overlay_token, st)

@@ -3096,6 +3096,7 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertFalse(win2.game.btn_editor.isVisible())
         self.assertFalse(win2.game.btn_drag.isVisible())
         self.assertFalse(win2.game.btn_hide_fog.isVisible())
+        self.assertFalse(win2.game.btn_reset_from_editor.isVisible())
         win2.game._show_pause()
         _pump(30)
         self.assertNotIn("Вернуться в редактор", _buttons(win2.game.overlay))
@@ -3130,6 +3131,149 @@ class TestMainWindowCustomFlow(QtCase):
         g.btn_drag.click()
         _pump(20)
         return win, g
+
+    def test_game_drag_mode_blocks_gameplay_actions(self):
+        from xorclone.engine import RIGHT
+
+        win, g = self._editor_game_with_drag()
+        # Leave drag mode, make one move and return to drag mode.
+        g.btn_drag.click()
+        _pump(20)
+        _key(g, Qt.Key.Key_Right)
+        self.assertEqual(g.state.moves_used, 1)
+        self.assertEqual(g.state.masks_collected, 1)
+        self.assertTrue(g.btn_undo.isEnabled())
+        before = (g.state.to_rows(), g.state.moves_used,
+                  g.state.cur, g.state.masks_collected)
+
+        g.btn_drag.click()
+        _pump(20)
+        self.assertTrue(g._drag_mode)
+        for btn in (g.btn_up, g.btn_down, g.btn_left, g.btn_right,
+                    g.btn_swap, g.btn_undo):
+            self.assertFalse(btn.isEnabled())
+
+        for key in (Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_Space,
+                    Qt.Key.Key_Z, Qt.Key.Key_Backspace):
+            _key(g, key)
+        g.btn_right.click()
+        g.btn_swap.click()
+        g.btn_undo.click()
+        _pump(20)
+        self.assertFalse(g._try_move(RIGHT))
+        after = (g.state.to_rows(), g.state.moves_used,
+                 g.state.cur, g.state.masks_collected)
+        self.assertEqual(after, before)
+
+        # After closing the drag mode the game controls work again.
+        g.btn_drag.click()
+        _pump(20)
+        self.assertTrue(g.btn_right.isEnabled())
+        _key(g, Qt.Key.Key_Down)
+        self.assertEqual(g.state.moves_used, 2)
+
+    def test_game_editor_drag_checks_gravity_support_before_closing_mode(self):
+        rows = room((4, 4, 10, 10), {
+            (4, 5): "A", (5, 5): "s", (5, 6): "#",
+            (7, 5): "m", (8, 5): "G", (4, 7): "B",
+        })
+        win = self.make_window(self._micro_builtin())
+        win.menu.btn_editor.click()
+        _pump(40)
+        win.editor.set_pack([Level(1, "Gravity", rows)], 0)
+        win.editor._on_play()
+        _pump(80)
+        g = win.game
+        g.btn_drag.click()
+        _pump(20)
+        self.assertEqual(g.board.issue_cells(), ())
+
+        # Move the fish off its support: the cell is highlighted and the
+        # drag mode cannot be closed yet.
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        self.assertEqual(g.board.issue_cells(), ((6, 6),))
+        g.btn_drag.click()
+        _pump(30)
+        self.assertTrue(g.btn_drag.isChecked())
+        self.assertTrue(g._drag_mode)
+        self.assertTrue(g.board.drag_mode())
+        self.assertIn("опоры", g.btn_drag.toolTip().lower())
+
+        # Fix the support by moving the wall under the fish; now the mode
+        # can be closed.
+        self._drag_game_cell(g.board, 5, 6, 6, 7)
+        self.assertEqual(g.board.issue_cells(), ())
+        g.btn_drag.click()
+        _pump(30)
+        self.assertFalse(g.btn_drag.isChecked())
+        self.assertFalse(g._drag_mode)
+        self.assertFalse(g.board.drag_mode())
+
+        # The reset button also clears validation and restores a valid map.
+        g.btn_reset_from_editor.click()
+        _pump(60)
+        self.assertEqual(g.board.issue_cells(), ())
+        g.btn_drag.click()
+        _pump(20)
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        self.assertEqual(g.board.issue_cells(), ((6, 6),))
+        g.btn_reset_from_editor.click()
+        _pump(60)
+        self.assertEqual(g.board.issue_cells(), ())
+        self.assertTrue(g.btn_drag.isChecked())
+
+    def test_game_editor_reset_rolls_back_all_drag_changes(self):
+        win, g = self._editor_game_with_drag()
+        btn = g.btn_reset_from_editor
+        self.assertTrue(btn.isVisible())
+        self.assertEqual(btn.text(), "Сброс к изначальному состоянию")
+        original_rows = g.level.rows
+
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        g.btn_drag.click()
+        _pump(20)
+        _key(g, Qt.Key.Key_Right)
+        g.btn_drag.click()
+        _pump(20)
+        self.assertIn(1, g._edited_level_numbers)
+        self.assertEqual(g.state.to_rows()[6][6], "m")
+        self.assertGreater(g.state.moves_used, 0)
+
+        btn.click()
+        _pump(60)
+        self.assertEqual(g._edited_level_numbers, set())
+        self.assertEqual(g.level.rows, original_rows)
+        self.assertEqual(g.levels[0].rows, original_rows)
+        self.assertEqual(tuple(g.state.to_rows()), original_rows)
+        self.assertEqual(g.state.moves_used, 0)
+        self.assertEqual(g.state.masks_collected, 0)
+
+        # After a reset the editor is unchanged and no save prompt appears.
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        btn.click()
+        _pump(60)
+        with mock.patch("xorclone.game.dialogs.ask_choice") as ask:
+            g.btn_editor.click()
+            _pump(60)
+        ask.assert_not_called()
+        ed_rows = win.editor.board.rows()
+        self.assertEqual(ed_rows[5][5], "m")
+        self.assertEqual(ed_rows[6][6], ".")
+
+        # Dragging again after a reset still tracks the new change normally.
+        win.editor._on_play()
+        _pump(80)
+        g = win.game
+        g.btn_drag.click()
+        _pump(20)
+        self._drag_game_cell(g.board, 5, 5, 6, 6)
+        self.assertIn(1, g._edited_level_numbers)
+        with mock.patch("xorclone.game.dialogs.ask_choice",
+                        return_value="save") as ask:
+            g.btn_editor.click()
+            _pump(60)
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(win.editor.board.rows()[6][6], "m")
 
     def test_game_editor_hide_fog_button_only_hides_overlay(self):
         win, g = self._editor_game_with_drag()
