@@ -2089,7 +2089,7 @@ class EditorPage(QWidget):
         insp.addWidget(self.lbl_notes)
 
         insp.addSpacing(6)
-        self.btn_play = QPushButton("▶  Играть карту")
+        self.btn_play = QPushButton("▶  Запустить карту")
         self.btn_play.setProperty("kind", "primary")
         self.btn_play.setFixedHeight(46)
         self.btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
