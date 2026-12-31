@@ -794,7 +794,7 @@ class GamePage(QWidget):
         self.btn_drag.setVisible(False)
         side.addWidget(self.btn_drag)
 
-        hint = QLabel("Стрелки / WASD — ход  ·  Пробел — смена щита")
+        hint = QLabel("Стрелки / WASD — ход\nПробел — смена щита\n\nF5 - быстрое сохранение\nF9 - загрузка быстрого сохранения")
         hint.setAlignment(AMP.AlignHCenter)
         hint.setStyleSheet(f"color: {theme.DIM}; font-size: 11px;")
         side.addWidget(hint)
