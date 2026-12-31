@@ -331,11 +331,11 @@ HARD_LEVELS_JSON = r'''{
         "message": [
           {
             "obj_coords": [9,23],
-            "message_text": "<Барьер открыт, пока стоишь на платформе"
+            "message_text": "<Барьер открыт, пока ты жмёшь на выключатель"
           },
           {
             "obj_coords": [10,23],
-            "message_text": "Барьер открыт, пока стоишь на платформе"
+            "message_text": "Барьер открыт, пока жмёшь на выключатель"
           },
           {
             "obj_coords": [16,22],
@@ -347,7 +347,7 @@ HARD_LEVELS_JSON = r'''{
           },
           {
             "obj_coords": [27,13],
-            "message_text": "Нажми на платформу"
+            "message_text": "Нажми на выключатель"
           }
         ],
         "min_mask_count": [

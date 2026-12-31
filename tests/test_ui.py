@@ -377,6 +377,10 @@ class TestGameplayScreen(UITestCase):
         destroyed = bursts()[0]
         self.assertEqual((destroyed["label"], destroyed["color"]),
                          ("-1", theme.RED))
+        self.assertGreater(destroyed.get("label_scale", 1.0), 1.0)
+        self.assertTrue(destroyed.get("label_outline"))
+        self.assertGreater(destroyed.get("dur", 0.0), 0.75)
+        self.assertFalse(g.board.grab().isNull())
 
     def test_sound_toggle_persists(self):
         win, g = self._game()

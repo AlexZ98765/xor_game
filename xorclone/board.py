@@ -865,8 +865,9 @@ class BoardView(QWidget):
                 _, x, y = ev
                 self._effects.append({"kind": "ring", "t0": t0, "dur": 0.3, "x": x, "y": y, "color": "#ff9a4d", "max_cells": 0.7, "width": 0.09})
                 self._effects.append({
-                    "kind": "burst", "t0": t0, "dur": 0.75, "x": x, "y": y,
+                    "kind": "burst", "t0": t0, "dur": 1.0, "x": x, "y": y,
                     "color": theme.RED, "label": "-1",
+                    "label_scale": 1.65, "label_outline": True,
                     "particles": _particles(
                         seed, 14, 0.7, 2.5, 1.3, 3.2,
                         ["#ffd6de", theme.RED, "#ff8f6b"],
@@ -1777,11 +1778,23 @@ class BoardView(QWidget):
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["shield"] += time.perf_counter() - t0
 
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
+        active_effects = []
         for eff in self._effects:
-            if eff["kind"] == "slide": continue
+            if eff["kind"] == "slide":
+                continue
             age = t - eff["t0"]
-            if age < 0.0 or (k := age / eff["dur"]) > 1.25 or not self._effect_visible(eff): continue
-            self._paint_effect(p, eff, min(1.0, k), bx, by, cs, cam_x, cam_y)
+            if age < 0.0 or (k := age / eff["dur"]) > 1.25 or not self._effect_visible(eff):
+                continue
+            active_effects.append((eff, min(1.0, k)))
+        # Floating burst labels (numbers / DONE) stay on top of explosions so
+        # they do not get visually lost among the other effects.
+        for eff, k in active_effects:
+            if eff["kind"] == "burst" and eff.get("label"):
+                continue
+            self._paint_effect(p, eff, k, bx, by, cs, cam_x, cam_y)
+        for eff, k in active_effects:
+            if eff["kind"] == "burst" and eff.get("label"):
+                self._paint_effect(p, eff, k, bx, by, cs, cam_x, cam_y)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["effects"] += time.perf_counter() - t0
 
         # The veil of darkness is the topmost board layer: moving objects,
@@ -1887,12 +1900,24 @@ class BoardView(QWidget):
                 p.setBrush(_c(col, min(1.0, 0.95 * (0.35 + 0.65 * fade))))
                 p.drawEllipse(QPointF(px, py), r, r)
             if (label := eff.get("label")):
-                p.setFont(theme.ui_font(max(11, int(cs * 0.62)), QFont.Weight.Black))
+                label_scale = max(0.5, float(eff.get("label_scale", 1.0)))
+                p.setFont(theme.ui_font(
+                    max(11, int(cs * 0.62 * label_scale)), QFont.Weight.Black
+                ))
                 ly = cy - cs * 0.5 - cs * 0.95 * _ease_out(k) * (0.55 if label == "MAP" else 1.0)
+                half_w = cs * 2.0 * max(1.0, label_scale)
+                text_rect = QRectF(cx - half_w, ly - cs * 0.55 * label_scale,
+                                   cs * 4.0 * max(1.0, label_scale),
+                                   cs * 1.2 * label_scale)
+                if eff.get("label_outline"):
+                    p.setPen(_c("#1a0308", 0.9 * fade))
+                    for dx, dy in ((-1.8, 0.0), (1.8, 0.0), (0.0, -1.8), (0.0, 1.8),
+                                   (1.5, 1.5), (-1.5, 1.5), (1.5, -1.5), (-1.5, -1.5)):
+                        p.drawText(text_rect.translated(dx, dy), AMP.AlignCenter, label)
                 p.setPen(_c("#03101d", 0.65 * fade))
-                p.drawText(QRectF(cx - cs * 2.0 + 1.0, ly - cs * 0.55 + 1.2, cs * 4.0, cs * 1.2), AMP.AlignCenter, label)
+                p.drawText(text_rect.translated(1.0, 1.2), AMP.AlignCenter, label)
                 p.setPen(_c(eff["color"] if label != "+1" else "#ffe08a", fade))
-                p.drawText(QRectF(cx - cs * 2.0, ly - cs * 0.55, cs * 4.0, cs * 1.2), AMP.AlignCenter, label)
+                p.drawText(text_rect, AMP.AlignCenter, label)
             return
 
         if kind == "beam":

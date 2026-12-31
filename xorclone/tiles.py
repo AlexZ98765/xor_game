@@ -1920,9 +1920,9 @@ def _draw_crystal(p: QPainter, t: float) -> None:
     # Три золотистых блика на рёбрах кристалла: центр лежит на ребре,
     # а лучи расходятся и внутрь, и наружу. Размер и частота мигания разные.
     for sx, sy, base_r, speed, phase in (
-        (7.8, 7.1, 3.40, 3.4, 0.4),
-        (16.2, 7.1, 1.90, 7.0, 2.1),
-        (16.2, 16.9, 2.50, 5.1, 4.2),
+        (7.8, 7.1, 4.80, 3.4, 0.4),
+        (16.2, 7.1, 2.80, 7.0, 2.1),
+        (16.2, 16.9, 3.60, 5.1, 4.2),
     ):
         tw = 0.5 + 0.5 * math.sin(tt * speed + phase)
         a = 0.10 + 0.90 * tw
@@ -2000,44 +2000,46 @@ def _draw_obsidian(p: QPainter, t: float) -> None:
     p.setBrush(QBrush(core))
     p.drawEllipse(QPointF(12.0, 12.0), 4.2, 4.2)
 
+    # Тёмный блик как у стекла: диагональная полоса пробегает по обсидиану,
+    # пересекая по очереди пары его сторон.
+    diamond = QPainterPath()
+    diamond.addPolygon(QPolygonF([QPointF(*pt)
+                                  for pt in (top, right, bottom, left)]))
+    diamond.closeSubpath()
+    cycle = (tt / 2.4) % 1.0
+    x_center = -12.0 + cycle * 48.0
+    skew = (21.8 - 12.0) * (4.6 / 3.8)
+    x_bot = x_center - skew
+    x_top = x_center + skew
+    dx_line, dy_line = x_top - x_bot, 2.2 - 21.8
+    length = math.hypot(dx_line, dy_line)
+    nx, ny = -dy_line / length, dx_line / length
+    p.save()
+    p.setClipPath(diamond)
+    p.setPen(NO_PEN)
+    for half, color, alpha in (
+        (2.6, "#05020c", 0.30 + 0.10 * pulse),
+        (0.75, "#000000", 0.52 + 0.12 * pulse),
+    ):
+        band = QPolygonF([
+            QPointF(x_bot - nx * half, 21.8 - ny * half),
+            QPointF(x_bot + nx * half, 21.8 + ny * half),
+            QPointF(x_top + nx * half, 2.2 + ny * half),
+            QPointF(x_top - nx * half, 2.2 - ny * half),
+        ])
+        g = QLinearGradient(x_center - nx * half, 12.0 - ny * half,
+                            x_center + nx * half, 12.0 + ny * half)
+        g.setColorAt(0.0, _c(color, 0.0))
+        g.setColorAt(0.5, _c(color, alpha))
+        g.setColorAt(1.0, _c(color, 0.0))
+        p.setBrush(QBrush(g))
+        p.drawPolygon(band)
+    p.restore()
+
     p.setPen(_pen("#d4c8ff", 1.0, 0.9))
     p.setBrush(NO_BRUSH)
     p.drawPolygon(QPolygonF([QPointF(*pt)
                              for pt in (top, right, bottom, left)]))
-
-    # Три холодных блика на рёбрах — в отличие от золотых искр обычного
-    # кристалла, у обсидиана они приглушённые сиреневые.
-    for sx, sy, base_r, speed, phase in (
-        (7.8, 7.1, 2.90, 3.0, 0.7),
-        (16.2, 7.1, 1.70, 6.2, 2.4),
-        (16.2, 16.9, 2.20, 4.7, 4.0),
-    ):
-        tw = 0.5 + 0.5 * math.sin(tt * speed + phase)
-        a = 0.08 + 0.82 * tw
-        r = base_r * (0.84 + 0.16 * tw)
-        _glow(p, sx, sy, r * 1.30, "#b794ff", 0.30 * a)
-        spark = QPainterPath()
-        w = max(0.18, r * 0.088)
-        for dx, dy in ((1.0, 0.0), (-1.0, 0.0),
-                       (0.0, 1.0), (0.0, -1.0)):
-            px, py = -dy, dx
-            spark.moveTo(sx + dx * r, sy + dy * r)
-            spark.lineTo(sx + px * w, sy + py * w)
-            spark.lineTo(sx - px * w, sy - py * w)
-            spark.closeSubpath()
-        spark.setFillRule(Qt.FillRule.WindingFill)
-        grad = QRadialGradient(QPointF(sx, sy), r)
-        grad.setColorAt(0.0, _c("#ffffff", a))
-        grad.setColorAt(0.16, _c("#eee8ff", 0.96 * a))
-        grad.setColorAt(0.42, _c("#c9b4ff", 0.74 * a))
-        grad.setColorAt(0.74, _c("#8b5cf6", 0.32 * a))
-        grad.setColorAt(1.0, _c("#6d4bd6", 0.0))
-        p.setPen(NO_PEN)
-        p.setBrush(QBrush(grad))
-        p.drawPath(spark)
-        p.setBrush(_c("#f3eeff", 0.92 * a))
-        core = max(0.26, r * 0.15)
-        p.drawEllipse(QPointF(sx, sy), core, core)
 
 
 def _draw_ram(p: QPainter, t: float) -> None:
