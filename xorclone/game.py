@@ -794,6 +794,27 @@ class GamePage(QWidget):
         self.btn_drag.setVisible(False)
         side.addWidget(self.btn_drag)
 
+        self.btn_hide_fog = QPushButton("Скрыть вуаль тьмы")
+        self.btn_hide_fog.setCheckable(True)
+        self.btn_hide_fog.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_hide_fog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_hide_fog.setFixedHeight(36)
+        self.btn_hide_fog.setStyleSheet(
+            "QPushButton { color: #9fe8ff; background: rgba(62,230,255,0.07); "
+            "border: 1px solid rgba(62,230,255,0.35); border-radius: 10px; "
+            "padding: 0px 10px; font-size: 12px; font-weight: 700; }"
+            "QPushButton:hover { background: rgba(62,230,255,0.16); }"
+            "QPushButton:checked { color: #04121c; background: qlineargradient("
+            "x1:0,y1:0,x2:1,y2:0, stop:0 #3ee6ff, stop:1 #7fb2ff); "
+            "border: 1px solid #d6fbff; }"
+        )
+        self.btn_hide_fog.setToolTip(
+            "Скрыть отображение вуали тьмы на поле (сам туман и его логика сохраняются)"
+        )
+        self.btn_hide_fog.toggled.connect(self._set_fog_hidden)
+        self.btn_hide_fog.setVisible(False)
+        side.addWidget(self.btn_hide_fog)
+
         hint = QLabel("Стрелки / WASD — ход\nПробел — смена щита\n\nF5 - быстрое сохранение\nF9 - загрузка быстрого сохранения")
         hint.setAlignment(AMP.AlignHCenter)
         hint.setStyleSheet(f"color: {theme.DIM}; font-size: 11px;")
@@ -834,6 +855,7 @@ class GamePage(QWidget):
         self._unlock_notice_shown = False
         self._long_slides_pending = 0
         self._drag_mode = False
+        self._hide_fog = False
         self._edited_level_numbers: set[int] = set()
         self._editor_orig_rows: dict[int, tuple[str, ...]] = {}
 
@@ -861,14 +883,20 @@ class GamePage(QWidget):
         else:
             self.editor_return = bool(editor_return) and bool(custom)
         self._drag_mode = False
+        self._hide_fog = False
         self._edited_level_numbers.clear()
         self._editor_orig_rows = {}
         if hasattr(self, "btn_drag"):
             self.btn_drag.blockSignals(True)
             self.btn_drag.setChecked(False)
             self.btn_drag.blockSignals(False)
+        if hasattr(self, "btn_hide_fog"):
+            self.btn_hide_fog.blockSignals(True)
+            self.btn_hide_fog.setChecked(False)
+            self.btn_hide_fog.blockSignals(False)
         if hasattr(self, "board"):
             self.board.set_drag_mode(False)
+            self.board.set_fog_hidden(False)
         self._sync_editor_button()
         self._quicksave = None
         self.state = None
@@ -891,6 +919,23 @@ class GamePage(QWidget):
                     self._drag_mode = False
                     self.board.set_drag_mode(False)
             self.btn_drag.setVisible(bool(self.from_editor))
+        if hasattr(self, "btn_hide_fog"):
+            if not self.from_editor:
+                self._hide_fog = False
+            self.btn_hide_fog.blockSignals(True)
+            self.btn_hide_fog.setChecked(bool(self._hide_fog and self.from_editor))
+            self.btn_hide_fog.blockSignals(False)
+            self.btn_hide_fog.setVisible(bool(self.from_editor))
+            if hasattr(self, "board"):
+                self.board.set_fog_hidden(bool(self._hide_fog and self.from_editor))
+
+    def _set_fog_hidden(self, hidden: bool) -> None:
+        self._hide_fog = bool(hidden) and self.from_editor
+        if hasattr(self, "board"):
+            self.board.set_fog_hidden(self._hide_fog)
+        if self._hide_fog:
+            self.audio.play("click")
+        self.setFocus()
 
     def _set_drag_mode(self, enabled: bool) -> None:
         self._drag_mode = bool(enabled)

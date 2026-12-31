@@ -145,6 +145,7 @@ class BoardView(QWidget):
         self._drag_source: tuple[int, int] | None = None
         self._drag_hover: tuple[int, int] | None = None
         self._drag_char: str | None = None
+        self._fog_overlay_hidden = False
 
         self._glow_cache: QPixmap | None = None
         self._glow_cache_key = None
@@ -511,6 +512,16 @@ class BoardView(QWidget):
 
     def drag_mode(self) -> bool:
         return self._drag_mode
+
+    def fog_hidden(self) -> bool:
+        return self._fog_overlay_hidden
+
+    def set_fog_hidden(self, hidden: bool) -> None:
+        """Hide only the fog-of-war overlay; fog state stays intact."""
+        hidden = bool(hidden)
+        if hidden != self._fog_overlay_hidden:
+            self._fog_overlay_hidden = hidden
+            self.update()
 
     def set_drag_mode(self, enabled: bool) -> None:
         """Toggle in-game dragging of map objects."""
@@ -1801,9 +1812,10 @@ class BoardView(QWidget):
         # shields and effects are drawn underneath it and stay hidden while
         # they cross unexplored cells.
         if self.ENABLE_PERFORMANCE_LOGGING: t0 = time.perf_counter()
-        fog_main, fog_stars = self._render_fog(side, dpr)
-        if fog_main is not None: p.drawPixmap(QPointF(bx, by), fog_main)
-        if fog_stars is not None: p.drawPixmap(QPointF(bx, by), fog_stars)
+        if not self._fog_overlay_hidden:
+            fog_main, fog_stars = self._render_fog(side, dpr)
+            if fog_main is not None: p.drawPixmap(QPointF(bx, by), fog_main)
+            if fog_stars is not None: p.drawPixmap(QPointF(bx, by), fog_stars)
         if self.ENABLE_PERFORMANCE_LOGGING: self._perf_totals["fog"] += time.perf_counter() - t0
 
         p.restore()

@@ -3095,6 +3095,7 @@ class TestMainWindowCustomFlow(QtCase):
         self.assertFalse(win2.game.from_editor)
         self.assertFalse(win2.game.btn_editor.isVisible())
         self.assertFalse(win2.game.btn_drag.isVisible())
+        self.assertFalse(win2.game.btn_hide_fog.isVisible())
         win2.game._show_pause()
         _pump(30)
         self.assertNotIn("Вернуться в редактор", _buttons(win2.game.overlay))
@@ -3129,6 +3130,55 @@ class TestMainWindowCustomFlow(QtCase):
         g.btn_drag.click()
         _pump(20)
         return win, g
+
+    def test_game_editor_hide_fog_button_only_hides_overlay(self):
+        win, g = self._editor_game_with_drag()
+        btn = g.btn_hide_fog
+        self.assertTrue(btn.isVisible())
+        self.assertTrue(btn.isCheckable())
+        self.assertFalse(btn.isChecked())
+        self.assertEqual(btn.text(), "Скрыть вуаль тьмы")
+        self.assertIn(":checked", btn.styleSheet())
+        self.assertFalse(g.board.fog_hidden())
+
+        before = g.board.fog_bytes()
+        with mock.patch.object(g.board, "_render_fog",
+                               wraps=g.board._render_fog) as render_fog:
+            g.board.grab()
+        self.assertGreater(render_fog.call_count, 0)
+
+        btn.click()
+        _pump(30)
+        self.assertTrue(btn.isChecked())
+        self.assertTrue(g.board.fog_hidden())
+        # Fog state itself is untouched: only the visual overlay is skipped.
+        self.assertEqual(g.board.fog_bytes(), before)
+        with mock.patch.object(g.board, "_render_fog",
+                               wraps=g.board._render_fog) as render_fog:
+            self.assertFalse(g.board.grab().isNull())
+        self.assertEqual(render_fog.call_count, 0)
+
+        # The choice persists across restart, but resets on a new editor launch.
+        _key(g, Qt.Key.Key_R)
+        self.assertTrue(btn.isChecked())
+        self.assertTrue(g.board.fog_hidden())
+        btn.click()
+        _pump(30)
+        self.assertFalse(btn.isChecked())
+        self.assertFalse(g.board.fog_hidden())
+        self.assertEqual(g.board.fog_bytes(), before)
+
+        btn.click()
+        _pump(20)
+        with mock.patch("xorclone.game.dialogs.ask_choice",
+                        return_value="discard"):
+            g.btn_editor.click()
+            _pump(60)
+        self.assertIs(win.stack.currentWidget(), win.editor)
+        win.editor._on_play()
+        _pump(80)
+        self.assertFalse(g.btn_hide_fog.isChecked())
+        self.assertFalse(g.board.fog_hidden())
 
     def test_game_drag_mode_toggles_and_cancel_prompt_keeps_game(self):
         win, g = self._editor_game_with_drag()
