@@ -3075,6 +3075,12 @@ class EditorPage(QWidget):
         return [lv for lv in embedded_levels()
                 if self.save.is_completed(lv.number)]
 
+    def _completed_hard_levels(self) -> list[Level]:
+        if self.save is None:
+            return []
+        return [lv for number, lv in sorted(hard_levels().items())
+                if self.save.is_hard_completed(number)]
+
     def _builtin_add_levels(self) -> list[tuple[Level, bool]]:
         """Return ``(level, hard)`` entries available in the add picker."""
         if show_all_levels():
@@ -3086,7 +3092,9 @@ class EditorPage(QWidget):
                 if hard_lv is not None:
                     available.append((hard_lv, True))
             return available
-        return [(lv, False) for lv in self._completed_builtin_levels()]
+        available = [(lv, False) for lv in self._completed_builtin_levels()]
+        available.extend((lv, True) for lv in self._completed_hard_levels())
+        return available
 
     def _refresh_builtin_combo(self) -> None:
         if not hasattr(self, "combo_builtin"):
@@ -3335,7 +3343,9 @@ class EditorPage(QWidget):
         """Append a copy of an available embedded level and select it."""
         number = max(1, min(LEVEL_COUNT, int(number)))
         if hard:
-            if not show_all_levels():
+            if not show_all_levels() and (
+                    self.save is None
+                    or not self.save.is_hard_completed(number)):
                 return None
             src = hard_levels().get(number)
             if src is None:

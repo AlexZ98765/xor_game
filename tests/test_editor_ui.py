@@ -1700,6 +1700,39 @@ class TestEditorPage(QtCase):
                          [embedded_levels()[0].rows,
                           embedded_levels()[1].rows])
 
+    def test_completed_hard_levels_are_available_in_builtin_picker(self):
+        editor = self.make_editor(unlocked=False)
+        editor.save.completed = {
+            n: {"moves": n, "score": n} for n in range(1, LEVEL_COUNT + 1)
+        }
+        # Hard variants may be passed in any order, not only left to right.
+        editor.save.hard_completed = {
+            13: {"moves": 130, "score": 130},
+            2: {"moves": 20, "score": 20},
+        }
+        editor.refresh_visibility()
+        hard = hard_levels()
+        labels = [editor.combo_builtin.itemText(i)
+                  for i in range(1, editor.combo_builtin.count())]
+        self.assertEqual(len(labels), LEVEL_COUNT + 2)
+        self.assertTrue(any("02 ·" in x and "★ усложнённый" in x for x in labels))
+        self.assertTrue(any("13 ·" in x and "★ усложнённый" in x for x in labels))
+        # Only completed hard variants are offered; the rest remain hidden.
+        self.assertFalse(any(x.startswith("06 ·") and "усложнённый" in x
+                             for x in labels))
+        added = editor.load_builtin(13, hard=True)
+        self.assertIsNotNone(added)
+        self.assertEqual(added.rows, hard[13].rows)
+        self.assertEqual(added.settings, hard[13].settings)
+        self.assertEqual(added.title, f"{hard[13].title} · копия")
+        self.assertIsNone(editor.load_builtin(6, hard=True))
+
+        editor.save.hard_completed = {}
+        editor.refresh_visibility()
+        labels = [editor.combo_builtin.itemText(i)
+                  for i in range(1, editor.combo_builtin.count())]
+        self.assertEqual(len(labels), LEVEL_COUNT)
+
     def test_show_all_levels_lists_all_builtin_and_hard_variants(self):
         with mock.patch.object(config, "SHOW_ALL_LEVELS", True):
             editor = self.make_editor(unlocked=False)
