@@ -2000,14 +2000,14 @@ def _draw_obsidian(p: QPainter, t: float) -> None:
     p.setBrush(QBrush(core))
     p.drawEllipse(QPointF(12.0, 12.0), 4.2, 4.2)
 
-    # Тёмный блик как у стекла: диагональная полоса пробегает по обсидиану,
-    # пересекая по очереди пары его сторон.
-    diamond = QPainterPath()
-    diamond.addPolygon(QPolygonF([QPointF(*pt)
-                                  for pt in (top, right, bottom, left)]))
-    diamond.closeSubpath()
-    cycle = (tt / 2.4) % 1.0
-    x_center = -12.0 + cycle * 48.0
+    # Тёмный блик как у стекла, но пробегает только по двум верхним граням
+    # обсидиана (верхне-левой и верхне-правой), а не по всему кристаллу.
+    upper_faces = QPainterPath()
+    upper_faces.addPolygon(QPolygonF([QPointF(*pt)
+                                      for pt in (left, top, right)]))
+    upper_faces.closeSubpath()
+    cycle = (tt / 2.0) % 1.0
+    x_center = cycle * 24.0
     skew = (21.8 - 12.0) * (4.6 / 3.8)
     x_bot = x_center - skew
     x_top = x_center + skew
@@ -2015,7 +2015,7 @@ def _draw_obsidian(p: QPainter, t: float) -> None:
     length = math.hypot(dx_line, dy_line)
     nx, ny = -dy_line / length, dx_line / length
     p.save()
-    p.setClipPath(diamond)
+    p.setClipPath(upper_faces)
     p.setPen(NO_PEN)
     for half, color, alpha in (
         (2.6, "#05020c", 0.30 + 0.10 * pulse),
