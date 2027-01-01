@@ -276,7 +276,7 @@ HARD_LEVELS_JSON = r'''{
       }
     },
     {
-      "title": "Dolly's Revenge +",
+      "title": "Dolly's Revenge ++",
       "version": 1,
       "rows": [
         "################################",
