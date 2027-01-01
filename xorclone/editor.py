@@ -658,7 +658,7 @@ class EditorHelpDialog(QDialog):
             parts.append(
                 f"<h3 style='color:#eaf0ff'>{fog_name}</h3>"
                 f"<p>Кисть «{fog_name}» кладёт полупрозрачный слой поверх любой "
-                "клетки и объекта, не меняя саму карту. Галочка «Скрыть туман» "
+                "клетки и объекта, не меняя саму карту. Галочка «Скрыть густой туман» "
                 "временно убирает оверлей с поля, чтобы удобнее редактировать "
                 "объекты; сами клетки тумана сохраняются. При выборе кисти тумана "
                 "галочка снимается автоматически.</p>"
@@ -1927,7 +1927,7 @@ class EditorPage(QWidget):
 
         left.addSpacing(15)
         left.addWidget(_caps("ОТОБРАЖЕНИЕ"))
-        self.chk_hide_fog = QCheckBox("Скрыть туман")
+        self.chk_hide_fog = QCheckBox("Скрыть густой туман")
         self.chk_hide_fog.setToolTip(
             "Скрыть полупрозрачный слой густого тумана на поле редактора, "
             "чтобы удобнее редактировать объекты под ним. Сами клетки тумана "
@@ -3144,7 +3144,7 @@ class EditorPage(QWidget):
             )
 
     def _update_fog_checkbox_visibility(self) -> None:
-        """Hide «Скрыть туман» with locked new objects, unless this map has fog."""
+        """Hide «Скрыть густой туман» with locked new objects, unless this map has fog."""
         if not hasattr(self, "chk_hide_fog"):
             return
         allowed = new_objects_visible(self.save)
