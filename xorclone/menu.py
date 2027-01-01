@@ -613,6 +613,15 @@ class LevelCard(QWidget):
             p.setPen(color)
             p.drawText(badge, AMP.AlignCenter, glyph)
 
+    def _number_color(self) -> QColor:
+        if self.locked:
+            return QColor(theme.DIM)
+        if self.hard_completed:
+            return QColor(theme.AMBER)
+        if self.completed:
+            return QColor(theme.GREEN)
+        return QColor(theme.CYAN)
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -667,12 +676,7 @@ class LevelCard(QWidget):
         caption = "CUSTOM MAP" if self.custom else "LEVEL"
         p.drawText(QRectF(22.0, 16.0, 120.0, 16.0), AMP.AlignLeft | AMP.AlignVCenter, caption)
         p.setFont(theme.mono_font(34, QFont.Weight.Bold))
-        if self.locked:
-            p.setPen(QColor(theme.DIM))
-        elif self.completed:
-            p.setPen(QColor(theme.AMBER))
-        else:
-            p.setPen(QColor(theme.CYAN))
+        p.setPen(self._number_color())
         p.drawText(QRectF(21.0, 28.0, 120.0, 42.0),
                    AMP.AlignLeft | AMP.AlignVCenter, f"{n:02d}")
 

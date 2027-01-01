@@ -1864,6 +1864,30 @@ class TestLevelCard(UITestCase):
         self.assertEqual([(int(v[0]), bool(v[1]))
                           for v in _spy_values(plain_spy)], [(15, False)])
 
+    def test_level_number_color_green_after_base_and_gold_after_hard(self):
+        from xorclone import theme
+
+        save = SaveData(self._case_dir / "number_color.json")
+        card = LevelCard(Level(1, "Color", MICRO_ROWS))
+        card.hard_level = Level(1, "Hard Color", MICRO_ROWS)
+        card.refresh(save)
+        self.assertEqual(card._number_color().name(), theme.CYAN)
+
+        save.record_completion(1, 10)
+        card.refresh(save)
+        self.assertTrue(card.completed)
+        self.assertFalse(card.hard_completed)
+        self.assertEqual(card._number_color().name(), theme.GREEN)
+
+        save.completed = {
+            n: {"moves": 1, "score": 1} for n in range(1, LEVEL_COUNT + 1)
+        }
+        save.record_hard_completion(1, 20)
+        card.refresh(save)
+        self.assertTrue(card.completed)
+        self.assertTrue(card.hard_completed)
+        self.assertEqual(card._number_color().name(), theme.AMBER)
+
     def test_hard_variant_flow_unlock_play_and_gold_check(self):
         hard = {1: Level(1, "Hard Micro", MICRO_ROWS)}
         win = self.make_window(_micro_levels(), hard_levels=hard)
