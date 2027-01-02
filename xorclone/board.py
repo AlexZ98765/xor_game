@@ -1350,8 +1350,7 @@ class BoardView(QWidget):
         cam = self._camera_view() if self._zoomed else (0.0, 0.0)
         surface = (round(side, 2), round(dpr, 3), self._zoomed)
         expected_px = max(1, int(round(side * dpr)))
-        gate_sig = ((bool(st.lever_on), bool(st._any_plate_pressed()))
-                    if st is not None else (False, False))
+        gate_sig = (st._device_signature() if st is not None else (False, False))
 
         key = (round(side, 2), round(dpr, 3), grid_bytes, wall_vis, exit_open,
                gate_sig, self._zoom_cells, cam, self._zoomed)
@@ -1435,7 +1434,7 @@ class BoardView(QWidget):
                         p, tx, ty, cs, ch, t=0.0, wall_vis=wall_vis,
                         exit_open=exit_open,
                         open_=(st.gate_open_at(gx, gy) if ch in ("n", "N") else False),
-                        lever_on=(bool(st.lever_on) if ch == "L" else False),
+                        lever_on=(st.lever_state_at(gx, gy) if ch == "L" else False),
                     )
         p.end()
         self._base = px
@@ -1494,7 +1493,8 @@ class BoardView(QWidget):
                     exit_open=exit_open,
                     open_=(st.gate_open_at(gx, gy)
                            if st is not None and ch in ("n", "N") else False),
-                    lever_on=(bool(st is not None and st.lever_on
+                    lever_on=(bool(st is not None
+                                  and st.lever_state_at(gx, gy)
                                   and ch == "L")),
                 )
 

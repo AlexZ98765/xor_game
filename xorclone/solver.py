@@ -91,7 +91,8 @@ def _state_key(st: GameState) -> bytes:
     data.append(st.cur)
     data.append(min(255, st.masks_collected))
     data += int(getattr(st, "mask_goal", st.mask_total)).to_bytes(2, "little")
-    data.append(1 if st.lever_on else 0)
+    data += repr(sorted(st._lever_groups.items())).encode("ascii")
+    data.append(0)
     for idx, icon in sorted(st._underlay.items()):
         data += idx.to_bytes(2, "little")
         data.append(icon)

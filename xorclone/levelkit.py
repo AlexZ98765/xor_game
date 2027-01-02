@@ -46,6 +46,8 @@ NEW_OBJECT_CHARS = (frozenset(TILE_NAMES) - ORIGINAL_TILE_CHARS) | {DENSE_FOG_CH
 MOVING_OBJECT_CHARS = frozenset("scbprhuqediABF")
 # Classic teleport T is intentionally non-configurable (no message dialog).
 MESSAGE_STATIC_CHARS = frozenset(TILE_NAMES) - MOVING_OBJECT_CHARS - {".", "T"}
+# Objects that accept a numeric identifier linking lever/gate and plate/barrier.
+DEVICE_ID_CHARS = frozenset("LonN")
 
 # World rule for resting gravity objects (editor/generator authoring rule;
 # embedded maps from the original game are validated without it by default):
@@ -334,6 +336,21 @@ def validate_level(level: Level, *, check_gravity: bool = False) -> Validation:
                     f"Дополнительные ходы в ({x + 1}, {y + 1}) привязаны к клетке "
                     f"«{ch}», а не к объекту {object_name(SURPRISE_CHAR)} "
                     f"({SURPRISE_CHAR})"
+                )
+
+        for x, y, did in level.settings.device_ids:
+            if not (0 <= x < W and 0 <= y < H):
+                v.errors.append(f"Идентификатор объекта в ({x}, {y}) вне карты")
+                continue
+            if rows[y][x] not in DEVICE_ID_CHARS:
+                v.errors.append(
+                    f"Идентификатор объекта в ({x + 1}, {y + 1}) привязан к клетке "
+                    f"«{rows[y][x]}», а не к рычагу, воротам, выключателю или барьеру"
+                )
+            elif did <= 0:
+                v.errors.append(
+                    f"Идентификатор объекта в ({x + 1}, {y + 1}) должен быть "
+                    "положительным числом"
                 )
 
         for x, y in level.settings.dense_fog:

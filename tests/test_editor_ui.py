@@ -753,6 +753,97 @@ class TestEditorPage(QtCase):
         self.assertTrue(any("не имеет пары" in w
                             for w in editor.validation_of(0).warnings))
 
+    def test_device_identifier_dialog_copy_paste_prune_and_roundtrip(self):
+        editor = self.make_editor()
+        base = [list(r) for r in template_level("Devices").rows]
+        base[10][10] = "L"
+        base[10][12] = "n"
+        base[10][14] = "o"
+        base[10][16] = "N"
+        rows = tuple("".join(r) for r in base)
+        editor.set_pack([Level(1, "Devices", rows)], 0)
+
+        # IDs can be set only on L/n/o/N cells.
+        self.assertFalse(editor.edit_object_settings(10, 11, device_id=5))
+        self.assertFalse(editor.edit_object_settings(1, 1, device_id=5))
+
+        # The dialog opens for each device type and shows the stored ID.
+        dlg = editor.open_object_settings(10, 10)
+        self.assertIsNotNone(dlg)
+        self.assertTrue(dlg.is_device)
+        self.assertIsNotNone(dlg.spin_device_id)
+        dlg.spin_device_id.setValue(7)
+        dlg.accept()
+        _pump(40)
+        settings = editor.current_level().settings
+        self.assertEqual(settings.device_id_at(10, 10), 7)
+        self.assertEqual(settings.device_ids, ((10, 10, 7),))
+
+        self.assertTrue(editor.edit_object_settings(12, 10, device_id=7))
+        self.assertTrue(editor.edit_object_settings(14, 10, device_id=7))
+        self.assertTrue(editor.edit_object_settings(16, 10, device_id=7))
+        self.assertEqual(editor.current_level().settings.device_ids, (
+            (10, 10, 7), (12, 10, 7), (14, 10, 7), (16, 10, 7),
+        ))
+        self.assertTrue(editor.validation_of(0).ok, editor.validation_of(0).errors)
+        dlg = editor.open_object_settings(12, 10)
+        self.assertEqual(dlg.spin_device_id.value(), 7)
+        dlg.reject()
+        _pump(20)
+
+        # Zero clears the identifier.
+        self.assertTrue(editor.edit_object_settings(10, 10, device_id=0))
+        self.assertEqual(editor.current_level().settings.device_id_at(10, 10), 0)
+        self.assertTrue(editor.edit_object_settings(10, 10, device_id=7))
+
+        # Undo/redo keeps the identifier edits.
+        self.assertTrue(editor.edit_object_settings(10, 10, device_id=8))
+        self.assertTrue(editor.undo())
+        self.assertEqual(editor.current_level().settings.device_id_at(10, 10), 7)
+        self.assertTrue(editor.redo())
+        self.assertEqual(editor.current_level().settings.device_id_at(10, 10), 8)
+        self.assertTrue(editor.edit_object_settings(10, 10, device_id=7))
+
+        # Swapping cells follows device identifiers.
+        swapped = editor._swap_cell_settings(
+            editor.current_level().settings, (10, 10), (12, 10))
+        self.assertEqual(swapped.device_id_at(10, 10), 7)
+        self.assertEqual(swapped.device_id_at(12, 10), 7)
+        swapped = editor._swap_cell_settings(
+            swapped, (10, 10), (11, 10))
+        self.assertEqual(swapped.device_id_at(10, 10), 0)
+        self.assertEqual(swapped.device_id_at(11, 10), 7)
+
+        # Save/load persists identifiers in the settings block.
+        expected = editor.current_level().settings
+        path = self._case_dir / "devices.json"
+        editor.save_pack(path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        ids = {tuple(item["obj_coords"]): item["id"]
+               for item in payload["maps"][0]["settings"]["device_ids"]}
+        self.assertEqual(ids, {(10, 10): 7, (12, 10): 7,
+                               (14, 10): 7, (16, 10): 7})
+        editor.set_pack([template_level("Other")], 0)
+        loaded = editor.load_pack(path)
+        self.assertEqual(loaded[0].settings, expected)
+
+        # Clipboard copies the identifier and prunes it when erased.
+        editor.set_pack([Level(1, "Devices", rows, expected)], 0)
+        editor.board.set_selection((10, 10, 10, 10))
+        _pump(10)
+        self.assertTrue(editor.copy_selection())
+        self.assertEqual(editor.clipboard_settings["device_ids"], {(0, 0): 7})
+        editor.board.set_selection((20, 20, 20, 20))
+        _pump(10)
+        self.assertTrue(editor.paste_clipboard())
+        _pump(20)
+        self.assertEqual(editor.board.rows()[20][20], "L")
+        self.assertEqual(editor.current_level().settings.device_id_at(20, 20), 7)
+        self.assertTrue(editor.board.apply_cell(20, 20, "."))
+        _pump(20)
+        self.assertEqual(editor.current_level().settings.device_id_at(20, 20), 0)
+        self.assertEqual(editor.current_level().settings.device_id_at(10, 10), 7)
+
     def test_classic_teleport_is_not_configurable_and_limited_to_pair(self):
         editor = self.make_editor()
         rows = [list(r) for r in template_level("Classic T").rows]

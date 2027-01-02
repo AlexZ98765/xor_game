@@ -1104,6 +1104,86 @@ class TestExtendedObjects(unittest.TestCase):
         self.assertFalse(st.gate_open_at(7, 5))
         self.assertEqual(st.moves_used, 6)
 
+    def test_lever_and_gate_device_ids_form_independent_groups(self):
+        rows = room((1, 1, 15, 15), {
+            (4, 5): "A", (5, 5): "L", (6, 5): "L",
+            (7, 5): "n", (7, 6): "n", (7, 7): "n",
+            (2, 12): "B",
+        })
+        settings = LevelSettings(device_ids=(
+            (5, 5, 1), (6, 5, 1),
+            (7, 6, 1), (7, 7, 2),
+        ))
+        st = GameState(rows, settings=settings)
+        self.assertFalse(st.lever_on)
+        for x, y in ((7, 5), (7, 6), (7, 7)):
+            self.assertFalse(st.gate_open_at(x, y))
+
+        # Colliding with ID 1 opens its gate but not ID 0 or ID 2.
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (5, 5))
+        self.assertFalse(st.lever_on)
+        self.assertTrue(st.lever_state_at(5, 5))
+        self.assertTrue(st.lever_state_at(6, 5))
+        self.assertTrue(st.gate_open_at(7, 6))
+        self.assertFalse(st.gate_open_at(7, 5))
+        self.assertFalse(st.gate_open_at(7, 7))
+        self.assertIn(("lever", 5, 5, True), st.events)
+
+        cp = st.clone()
+        self.assertTrue(cp.lever_state_at(5, 5))
+        self.assertTrue(cp.gate_open_at(7, 6))
+        self.assertFalse(cp.gate_open_at(7, 0))
+
+        # Undo restores the ID 1 group independently.
+        self.assertTrue(st.undo())
+        self.assertFalse(st.lever_state_at(5, 5))
+        self.assertFalse(st.gate_open_at(7, 6))
+
+        # Two levers sharing ID 1 toggle the same group on and off.
+        st.do_move(RIGHT)
+        self.assertTrue(st.gate_open_at(7, 6))
+        st.do_move(RIGHT)
+        self.assertEqual(st.active_pos(), (6, 5))
+        self.assertFalse(st.lever_state_at(5, 5))
+        self.assertFalse(st.gate_open_at(7, 6))
+        self.assertTrue(st.undo())
+        self.assertTrue(st.gate_open_at(7, 6))
+
+    def test_plate_and_barrier_device_ids_form_independent_groups(self):
+        rows = room((1, 1, 15, 15), {
+            (4, 5): "A", (4, 6): "B",
+            (5, 5): "o", (5, 6): "o",
+            (7, 5): "N", (7, 6): "N", (7, 7): "N",
+        })
+        settings = LevelSettings(device_ids=(
+            (5, 5, 1), (5, 6, 1),
+            (7, 5, 1), (7, 7, 2),
+        ))
+        st = GameState(rows, settings=settings)
+        st.do_move(RIGHT)  # A steps onto the ID 1 plate
+        self.assertTrue(st.gate_open_at(7, 5))
+        self.assertFalse(st.gate_open_at(7, 6))
+        self.assertFalse(st.gate_open_at(7, 7))
+        self.assertTrue(st._any_plate_pressed())
+
+        # B holds a second plate with the same ID open after A leaves.
+        st.swap()
+        st.do_move(RIGHT)
+        self.assertTrue(st.gate_open_at(7, 5))
+        st.swap()
+        st.do_move(LEFT)
+        self.assertTrue(st.gate_open_at(7, 5))
+        self.assertTrue(st._plate_pressed(1))
+        self.assertFalse(st._plate_pressed(0))
+
+        # Undo keeps the multi-plate state consistent, then B leaves.
+        st.swap()
+        st.do_move(LEFT)
+        self.assertFalse(st.gate_open_at(7, 5))
+        self.assertFalse(st.gate_open_at(7, 7))
+        self.assertFalse(st._any_plate_pressed())
+
     def test_turnstiles_pass_only_their_arrow_direction(self):
         room_rows = (1, 1, 15, 15)
         cases = [

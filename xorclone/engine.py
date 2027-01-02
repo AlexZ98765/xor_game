@@ -401,7 +401,7 @@ class GameState:
         self.teleport_entry_only: dict[tuple[int, int], bool] = {}
         self.map_pieces: list[tuple[int, int]] = []
         self._underlay: dict[int, int] = {}
-        self.lever_on = False
+        self._lever_groups: dict[int, bool] = {}
         self._open_gates: set[int] = set()
         self._pending_open_gates: list[int] = []
         for idx, icon in enumerate(grid):
@@ -457,7 +457,7 @@ class GameState:
         other.initial_rows = self.initial_rows
         other.grid = bytearray(self.grid)
         other._underlay = dict(self._underlay)
-        other.lever_on = self.lever_on
+        other._lever_groups = dict(self._lever_groups)
         other._open_gates = set(self._open_gates)
         other._pending_open_gates = []
         other.max_moves = self.max_moves
@@ -570,11 +570,11 @@ class GameState:
             self.have_map,
             self.status,
             dict(self._underlay),
-            self.lever_on,
             self.sun_found,
             self.mask_goal,
             tuple(sorted(self._triggered_messages)),
             tuple(sorted(self.dense_fog)),
+            dict(self._lever_groups),
         )
 
     def _restore(self, snap: tuple) -> None:
@@ -590,16 +590,19 @@ class GameState:
             self.have_map,
             self.status,
             underlay,
-            lever_on,
             sun_found,
             mask_goal,
             triggered_messages,
             dense_fog,
+            lever_groups,
         ) = snap
         self.max_moves = int(max_moves)
         self.grid = bytearray(grid_bytes)
         self._underlay = dict(underlay)
-        self.lever_on = lever_on
+        self._lever_groups = {
+            int(k): bool(v) for k, v in dict(lever_groups).items()
+        }
+        self._normalize_lever_groups()
         self.mask_goal = int(mask_goal)
         self.mask_count = self.mask_goal
         self._triggered_messages = set(triggered_messages)
@@ -698,6 +701,30 @@ class GameState:
     # ------------------------------------------------------------------
     # Static floor devices (levers, plates, gates, turnstiles)
     # ------------------------------------------------------------------
+    def _normalize_lever_groups(self) -> None:
+        for did in [k for k, v in self._lever_groups.items() if not v]:
+            self._lever_groups.pop(did, None)
+
+    @property
+    def lever_on(self) -> bool:
+        """Backward-compatible state of the default (ID 0) lever group."""
+        return bool(self._lever_groups.get(0, False))
+
+    @lever_on.setter
+    def lever_on(self, value: bool) -> None:
+        self._lever_groups.pop(0, None)
+        if value:
+            self._lever_groups[0] = True
+
+    def _device_id_at(self, x: int, y: int) -> int:
+        return int(self.settings.device_id_at(x, y))
+
+    def lever_state_at(self, x: int, y: int) -> bool:
+        """True when the lever group matching cell ``(x, y)`` is on."""
+        if not (0 <= x < W and 0 <= y < H):
+            return False
+        return bool(self._lever_groups.get(self._device_id_at(x, y), False))
+
     def _vacate_cell(self, x: int, y: int) -> None:
         """Clear an occupied cell, restoring a floor device underneath it."""
         idx = y * W + x
@@ -707,8 +734,20 @@ class GameState:
         """React to any actor/object entering a cell (lever toggle)."""
         idx = y * W + x
         if self._underlay.get(idx) == LEVER:
-            self.lever_on = not self.lever_on
-            self.events.append(("lever", x, y, self.lever_on))
+            did = self._device_id_at(x, y)
+            state = not self._lever_groups.get(did, False)
+            self._lever_groups.pop(did, None)
+            if state:
+                self._lever_groups[did] = True
+            self.events.append(("lever", x, y, state))
+
+    def _plate_pressed(self, device_id: int = 0) -> bool:
+        for idx, icon in self._underlay.items():
+            if icon != PLATE or self.grid[idx] == PLATE:
+                continue
+            if self._device_id_at(idx % W, idx // W) == int(device_id):
+                return True
+        return False
 
     def _any_plate_pressed(self) -> bool:
         for idx, icon in self._underlay.items():
@@ -716,11 +755,11 @@ class GameState:
                 return True
         return False
 
-    def _gate_open(self, icon: int) -> bool:
+    def _gate_open(self, icon: int, device_id: int = 0) -> bool:
         if icon == LEVER_GATE:
-            return bool(self.lever_on)
+            return bool(self._lever_groups.get(int(device_id), False))
         if icon == PLATE_GATE:
-            return self._any_plate_pressed()
+            return self._plate_pressed(int(device_id))
         return False
 
     def _destroy_device(self, idx: int) -> None:
@@ -736,14 +775,29 @@ class GameState:
             return False
         dev = self._underlay.get(y * W + x, SPACE)
         if dev in (LEVER_GATE, PLATE_GATE):
-            return self._gate_open(dev)
+            return self._gate_open(dev, self._device_id_at(x, y))
         return False
 
     def _collect_open_gates(self) -> set[int]:
         return {
             idx for idx, icon in self._underlay.items()
-            if icon in (LEVER_GATE, PLATE_GATE) and self._gate_open(icon)
+            if icon in (LEVER_GATE, PLATE_GATE)
+            and self._gate_open(icon, self._device_id_at(idx % W, idx // W))
         }
+
+    def _device_signature(self) -> tuple:
+        """Dynamic device state used by render caches.
+
+        Maps without custom identifiers keep the historical
+        ``(lever_on, any_plate_pressed)`` shape; maps with IDs include every
+        lever group and open gate so one group's change repaints all of it.
+        """
+        if not any(int(did) != 0 for _x, _y, did in self.settings.device_ids):
+            return (bool(self.lever_on), bool(self._plate_pressed(0)))
+        return (
+            tuple(sorted(self._lever_groups.items())),
+            tuple(sorted(self._collect_open_gates())),
+        )
 
     def _sync_open_gates(self) -> None:
         current = self._collect_open_gates()
@@ -851,7 +905,9 @@ class GameState:
         if to in (LEVER, PLATE):
             return CT_PASS
         if to in (LEVER_GATE, PLATE_GATE):
-            return CT_PASS if self._gate_open(to) else CT_BLOCK
+            return (CT_PASS if self._gate_open(
+                to, self._device_id_at(mv.to_x, mv.to_y)
+            ) else CT_BLOCK)
         # The stone idol smashes force fields just like the self-moving
         # gravity objects do (in any direction of its slide).
         if from_obj == RAM and to in (H_FIELD, V_FIELD):

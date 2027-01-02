@@ -46,6 +46,7 @@ from .audio import SoundEngine
 from .engine import H, W
 from .levelkit import (
     DENSE_FOG_CHAR,
+    DEVICE_ID_CHARS,
     NEW_OBJECT_CHARS,
     MAX_MAP_PIECES,
     MAX_SURPRISES,
@@ -284,8 +285,10 @@ class ObjectSettingsDialog(QDialog):
         self.setModal(True)
         self.is_teleport = (ch == "P")
         self.is_surprise = (ch == SURPRISE_CHAR)
+        self.is_device = (ch in DEVICE_ID_CHARS)
         self.resize(460, 452 if self.is_teleport
-                    else (492 if self.is_surprise else 342))
+                    else (492 if self.is_surprise
+                          else (444 if self.is_device else 342)))
         self.setStyleSheet(
             f"QDialog {{ background-color: {theme.BG}; color: {theme.TEXT}; }}"
             f"QLabel {{ color: {theme.TEXT}; font-size: 12px; }}"
@@ -305,6 +308,7 @@ class ObjectSettingsDialog(QDialog):
         self.spin_min_masks = None
         self.spin_extra_moves = None
         self.spin_teleport_id = None
+        self.spin_device_id = None
         self.chk_entry_only = None
         if self.is_surprise:
             cap = QLabel(
@@ -336,6 +340,20 @@ class ObjectSettingsDialog(QDialog):
                 int(settings.extra_moves_at(x, y) or 0)
             )
             lay.addWidget(self.spin_extra_moves)
+        if self.is_device:
+            cap = QLabel(
+                "Числовой идентификатор объекта. Одинаковый ID связывает рычаг "
+                "с воротами (L/n) или выключатель с барьером (o/N); один ID "
+                "может быть у нескольких объектов. 0 — без ID (по умолчанию)."
+            )
+            cap.setWordWrap(True)
+            cap.setStyleSheet(f"color: {theme.MUTED}; font-size: 11px;")
+            lay.addWidget(cap)
+            self.spin_device_id = QSpinBox()
+            self.spin_device_id.setRange(0, 9999)
+            self.spin_device_id.setSpecialValueText("без ID (0)")
+            self.spin_device_id.setValue(int(settings.device_id_at(x, y)))
+            lay.addWidget(self.spin_device_id)
         if self.is_teleport:
             tid, only = settings.teleport_at(x, y)
             cap = QLabel(
@@ -456,6 +474,10 @@ class ObjectSettingsDialog(QDialog):
         tid = int(self.spin_teleport_id.value()) if self.spin_teleport_id is not None else 0
         only = bool(self.chk_entry_only.isChecked()) if self.chk_entry_only is not None else False
         return tid, only
+
+    def device_id_value(self) -> int:
+        return (int(self.spin_device_id.value())
+                if self.spin_device_id is not None else 0)
 
 
 class LevelMessageDialog(QDialog):
@@ -2410,6 +2432,7 @@ class EditorPage(QWidget):
         extra_moves = settings.extra_moves_map()
         teleports = {(x, y): (tid, only)
                      for x, y, tid, only in settings.teleports}
+        device_ids = settings.device_id_map()
         fog = settings.dense_fog_set()
 
         def swap(mapping: dict) -> None:
@@ -2424,6 +2447,7 @@ class EditorPage(QWidget):
         swap(min_masks)
         swap(extra_moves)
         swap(teleports)
+        swap(device_ids)
         a_fog = a in fog
         b_fog = b in fog
         if a_fog != b_fog:
@@ -2442,6 +2466,8 @@ class EditorPage(QWidget):
                               for (x, y), moves in sorted(extra_moves.items())),
             teleports=tuple((x, y, tid, only)
                             for (x, y), (tid, only) in sorted(teleports.items())),
+            device_ids=tuple((x, y, did)
+                             for (x, y), did in sorted(device_ids.items())),
             dense_fog=tuple(sorted(fog)),
             start_message=settings.start_message,
             final_message=settings.final_message,
@@ -2490,6 +2516,10 @@ class EditorPage(QWidget):
             ch = rows[y][x] if 0 <= x < W and 0 <= y < H else "."
             if ch != "P":
                 settings = settings.with_teleport(x, y, 0, False)
+        for x, y, _did in settings.device_ids:
+            ch = rows[y][x] if 0 <= x < W and 0 <= y < H else "."
+            if ch not in DEVICE_ID_CHARS:
+                settings = settings.with_device_id(x, y, 0)
         if settings != lv.settings:
             self.levels[self.current] = Level(
                 lv.number, lv.title, lv.rows, settings, lv.version
@@ -2636,12 +2666,16 @@ class EditorPage(QWidget):
             tid, only = dlg.teleport_values()
             self.edit_object_settings(dlg.x, dlg.y, message=message,
                                       teleport_id=tid, entry_only=only)
+        elif dlg.char in DEVICE_ID_CHARS:
+            self.edit_object_settings(dlg.x, dlg.y, message=message,
+                                      device_id=dlg.device_id_value())
         else:
             self.edit_object_settings(dlg.x, dlg.y, message=message)
 
     def edit_object_settings(self, x: int, y: int, *, message=_UNSET,
                              min_masks=_UNSET, extra_moves=_UNSET,
-                             teleport_id=_UNSET, entry_only=_UNSET) -> bool:
+                             teleport_id=_UNSET, entry_only=_UNSET,
+                             device_id=_UNSET) -> bool:
         """Set/clear a cell's popup message and/or Surprise settings.
 
         Implemented as one undo step.  Returns False when nothing changed or
@@ -2696,6 +2730,15 @@ class EditorPage(QWidget):
                         if otid == new_id and oonly:
                             return False
             settings = settings.with_teleport(x, y, new_id, new_only)
+        if device_id is not _UNSET:
+            try:
+                new_did = max(0, int(device_id or 0))
+            except (TypeError, ValueError):
+                new_did = 0
+            if new_did > 0 and ch not in DEVICE_ID_CHARS:
+                return False
+            if ch in DEVICE_ID_CHARS:
+                settings = settings.with_device_id(x, y, new_did)
         if settings == lv.settings:
             return False
         self.levels[self.current] = Level(lv.number, lv.title, lv.rows,
@@ -2772,6 +2815,7 @@ class EditorPage(QWidget):
         min_masks: dict[tuple[int, int], int] = {}
         extra_moves: dict[tuple[int, int], int] = {}
         teleports: dict[tuple[int, int], tuple[int, bool]] = {}
+        device_ids: dict[tuple[int, int], int] = {}
         dense_fog: set[tuple[int, int]] = set()
         for x, y, text in settings.messages:
             if cls._rect_contains(rect, x, y):
@@ -2785,6 +2829,9 @@ class EditorPage(QWidget):
         for x, y, tid, only in settings.teleports:
             if cls._rect_contains(rect, x, y):
                 teleports[(x - x0, y - y0)] = (tid, only)
+        for x, y, did in settings.device_ids:
+            if cls._rect_contains(rect, x, y):
+                device_ids[(x - x0, y - y0)] = did
         for x, y in settings.dense_fog:
             if cls._rect_contains(rect, x, y):
                 dense_fog.add((x - x0, y - y0))
@@ -2793,6 +2840,7 @@ class EditorPage(QWidget):
             "min_masks": min_masks,
             "extra_moves": extra_moves,
             "teleports": teleports,
+            "device_ids": device_ids,
             "dense_fog": dense_fog,
         }
 
@@ -2810,6 +2858,9 @@ class EditorPage(QWidget):
             teleports=tuple((x, y, tid, only)
                             for x, y, tid, only in settings.teleports
                             if outside(x, y)),
+            device_ids=tuple((x, y, did)
+                             for x, y, did in settings.device_ids
+                             if outside(x, y)),
             dense_fog=tuple((x, y) for x, y in settings.dense_fog
                             if outside(x, y)),
             start_message=settings.start_message,
@@ -2824,11 +2875,13 @@ class EditorPage(QWidget):
         extra_moves = settings.extra_moves_map()
         teleports = {(x, y): (tid, only)
                      for x, y, tid, only in settings.teleports}
+        device_ids = settings.device_id_map()
         dense_fog = settings.dense_fog_set()
         clip_messages = clip.get("messages", {})
         clip_min_masks = clip.get("min_masks", {})
         clip_extra_moves = clip.get("extra_moves", {})
         clip_teleports = clip.get("teleports", {})
+        clip_device_ids = clip.get("device_ids", {})
         clip_fog = clip.get("dense_fog", set())
         for tx, ty, dx, dy, _ch in accepted:
             dest = (tx, ty)
@@ -2837,6 +2890,7 @@ class EditorPage(QWidget):
             min_masks.pop(dest, None)
             extra_moves.pop(dest, None)
             teleports.pop(dest, None)
+            device_ids.pop(dest, None)
             dense_fog.discard(dest)
             if src in clip_messages:
                 messages[dest] = clip_messages[src]
@@ -2846,6 +2900,8 @@ class EditorPage(QWidget):
                 extra_moves[dest] = clip_extra_moves[src]
             if src in clip_teleports:
                 teleports[dest] = clip_teleports[src]
+            if src in clip_device_ids:
+                device_ids[dest] = clip_device_ids[src]
             if src in clip_fog:
                 dense_fog.add(dest)
         return LevelSettings(
@@ -2855,6 +2911,8 @@ class EditorPage(QWidget):
                               for (x, y), moves in sorted(extra_moves.items())),
             teleports=tuple((x, y, tid, only)
                             for (x, y), (tid, only) in sorted(teleports.items())),
+            device_ids=tuple((x, y, did)
+                             for (x, y), did in sorted(device_ids.items())),
             dense_fog=tuple(sorted(dense_fog)),
             start_message=settings.start_message,
             final_message=settings.final_message,
@@ -2913,7 +2971,7 @@ class EditorPage(QWidget):
         x0, y0 = self.board._clamp_interior(x0, y0)
         clip = self.clipboard_settings or {
             "messages": {}, "min_masks": {}, "extra_moves": {},
-            "teleports": {}, "dense_fog": set(),
+            "teleports": {}, "device_ids": {}, "dense_fog": set(),
         }
         snap = self._take_snapshot()
         self._title_edit_open = False

@@ -126,5 +126,37 @@ class TestSolver(unittest.TestCase):
         self.assertFalse(solve(closed_rows).solved)
 
 
+    def test_solver_uses_matching_device_id_groups(self):
+        from xorclone.maps import LevelSettings
+        from xorclone.solver import _state_key
+
+        rows = room((2, 5, 8, 5), {
+            (2, 5): "A", (3, 5): "L", (5, 5): "n",
+            (6, 5): "m", (7, 5): "G", (8, 5): "B",
+        })
+        settings = LevelSettings(device_ids=((3, 5, 3), (5, 5, 3)))
+        start = GameState(rows, settings=settings)
+        res = solve(start)
+        self.assertTrue(res.solved)
+        self.assertEqual(res.min_moves, 5)
+        final = start.clone()
+        for action in res.solution:
+            if action == SWAP:
+                final.swap()
+            else:
+                final.do_move(action)
+        self.assertEqual(final.status, STATUS_WON)
+        self.assertFalse(final.lever_on)
+        self.assertTrue(final.lever_state_at(3, 5))
+
+        before = _state_key(start)
+        start.do_move(RIGHT)
+        self.assertNotEqual(_state_key(start), before)
+
+        # A gate with default ID 0 stays shut for the ID 3 lever.
+        mismatched = LevelSettings(device_ids=((3, 5, 3),))
+        self.assertFalse(solve(GameState(rows, settings=mismatched)).solved)
+
+
 if __name__ == "__main__":
     unittest.main()

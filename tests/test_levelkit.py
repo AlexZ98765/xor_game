@@ -477,6 +477,74 @@ class TestValidate(unittest.TestCase):
         )
         self.assertEqual(negative.with_extra_moves(15, 15, 0).extra_moves, ())
 
+    def test_device_identifiers_roundtrip_and_validation(self):
+        rows = [list(r) for r in template_level().rows]
+        rows[10][10] = "L"
+        rows[10][11] = "n"
+        rows[10][12] = "o"
+        rows[10][13] = "N"
+        rows = tuple("".join(r) for r in rows)
+        settings = LevelSettings(device_ids=(
+            (10, 10, 2), (11, 10, 2), (12, 10, 5), (13, 10, 5),
+        ))
+        lv = Level(1, "Devices", rows, settings)
+        self.assertTrue(validate_level(lv).ok, validate_level(lv).errors)
+        self.assertEqual(settings.device_id_at(10, 10), 2)
+        self.assertEqual(settings.object_id_at(12, 10), 5)
+        self.assertEqual(settings.identifier_at(10, 99), 0)
+        self.assertEqual(settings.device_id_map(),
+                         {(10, 10): 2, (11, 10): 2,
+                          (12, 10): 5, (13, 10): 5})
+        self.assertTrue(settings)
+        self.assertFalse(settings.is_empty)
+        self.assertIn((10, 10), settings.configured_cells())
+
+        data = settings.to_dict()
+        self.assertEqual(data["device_ids"], [
+            {"obj_coords": [10, 10], "id": 2},
+            {"obj_coords": [11, 10], "id": 2},
+            {"obj_coords": [12, 10], "id": 5},
+            {"obj_coords": [13, 10], "id": 5},
+        ])
+        self.assertEqual(LevelSettings.from_data(data), settings)
+        parsed = LevelSettings.from_data({
+            "object_ids": [
+                {"obj_coords": [10, 10], "identifier": 7},
+                {"coords": [11, 10], "device_id": 0},
+            ],
+        })
+        self.assertEqual(parsed.device_ids, ((10, 10, 7),))
+        with self.assertRaises(ValueError):
+            LevelSettings.from_data({
+                "device_ids": [{"obj_coords": [10, 10], "id": -1}],
+            })
+        with self.assertRaises(ValueError):
+            LevelSettings.from_data({"device_ids": [{"coords": [1]}]})
+
+        updated = settings.with_device_id(10, 10, 0)
+        self.assertEqual(updated.device_id_at(10, 10), 0)
+        self.assertEqual(updated.device_id_at(11, 10), 2)
+        self.assertEqual(updated.with_object_id(10, 10, 9).device_id_at(10, 10), 9)
+        self.assertEqual(updated.with_identifier(10, 10, 9).device_id_at(10, 10), 9)
+        swapped = settings.with_swapped_cells((10, 10), (12, 10))
+        self.assertEqual(swapped.device_id_at(10, 10), 5)
+        self.assertEqual(swapped.device_id_at(12, 10), 2)
+        kept = settings.with_message(10, 10, "x")
+        self.assertEqual(kept.device_ids, settings.device_ids)
+
+        wrong_cell = Level(
+            1, "WrongDevice", rows,
+            LevelSettings(device_ids=((14, 10, 1),)),
+        )
+        v = validate_level(wrong_cell)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("Идентификатор" in e for e in v.errors))
+        outside = Level(
+            1, "OutsideDevice", rows,
+            LevelSettings(device_ids=((99, 99, 1),)),
+        )
+        self.assertFalse(validate_level(outside).ok)
+
     def test_extended_objects_validate_and_obey_support_rules(self):
         from tests.helpers import make_rows
 

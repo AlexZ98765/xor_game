@@ -172,6 +172,11 @@ class LevelSettings:
     ``teleports``: ``(x, y, teleport_id, entry_only)`` — настройки новых
     телепортов ``P``: идентификатор пары (0 — стандартная пара без ID)
     и флаг «только вход».
+    ``device_ids``: ``(x, y, device_id)`` — числовые идентификаторы объектов
+    «Рычаг» ``L``, «Ворота» ``n``, «Выключатель» ``o`` и «Барьер» ``N``
+    (0/отсутствие — идентификатор по умолчанию).  Одинаковый ID связывает
+    рычаги с воротами, а выключатели — с барьером; один ID может быть у
+    любого количества объектов.
     ``dense_fog``: ``(x, y)`` — клетки густого тумана (оверлей поверх любого
     объекта, не меняющий саму карту).
     ``messages``, ``start_message`` и ``final_message`` поддерживают
@@ -189,6 +194,7 @@ class LevelSettings:
     start_message: str = ""
     final_message: str = ""
     extra_moves: tuple[tuple[int, int, int], ...] = ()
+    device_ids: tuple[tuple[int, int, int], ...] = ()
 
     def __post_init__(self) -> None:
         msgs = tuple(sorted(
@@ -223,6 +229,18 @@ class LevelSettings:
             (int(x), int(y), int(moves))
             for x, y, moves in self.extra_moves if int(moves) != 0
         ))
+        device_map: dict[tuple[int, int], int] = {}
+        for x, y, did in self.device_ids:
+            x, y = int(x), int(y)
+            did = max(0, int(did))
+            if did > 0:
+                device_map[(x, y)] = did
+            else:
+                device_map.pop((x, y), None)
+        devices = tuple(
+            (x, y, did)
+            for (x, y), did in sorted(device_map.items())
+        )
         object.__setattr__(self, "messages", msgs)
         object.__setattr__(self, "min_masks", mins)
         object.__setattr__(self, "teleports", teleports)
@@ -230,17 +248,18 @@ class LevelSettings:
         object.__setattr__(self, "start_message", start_message)
         object.__setattr__(self, "final_message", final_message)
         object.__setattr__(self, "extra_moves", extras)
+        object.__setattr__(self, "device_ids", devices)
 
     def __bool__(self) -> bool:
         return bool(self.messages or self.min_masks or self.extra_moves
                     or self.teleports or self.dense_fog or self.start_message
-                    or self.final_message)
+                    or self.final_message or self.device_ids)
 
     @property
     def is_empty(self) -> bool:
         return not (self.messages or self.min_masks or self.extra_moves
                     or self.teleports or self.dense_fog or self.start_message
-                    or self.final_message)
+                    or self.final_message or self.device_ids)
 
     def message_at(self, x: int, y: int) -> str | None:
         for mx, my, text in self.messages:
@@ -266,6 +285,7 @@ class LevelSettings:
         cells.update((x, y) for x, y, _count in self.min_masks)
         cells.update((x, y) for x, y, _moves in self.extra_moves)
         cells.update((x, y) for x, y, _tid, _only in self.teleports)
+        cells.update((x, y) for x, y, _did in self.device_ids)
         return cells
 
     def message_map(self) -> dict[tuple[int, int], str]:
@@ -284,6 +304,23 @@ class LevelSettings:
                 return tid, only
         return 0, False
 
+    def device_id_at(self, x: int, y: int) -> int:
+        """Return the object identifier for a cell (default 0)."""
+        for dx, dy, did in self.device_ids:
+            if dx == x and dy == y:
+                return did
+        return 0
+
+    # Aliases with more explicit names for callers.
+    def object_id_at(self, x: int, y: int) -> int:
+        return self.device_id_at(x, y)
+
+    def identifier_at(self, x: int, y: int) -> int:
+        return self.device_id_at(x, y)
+
+    def device_id_map(self) -> dict[tuple[int, int], int]:
+        return {(x, y): did for x, y, did in self.device_ids}
+
     def dense_fog_set(self) -> set[tuple[int, int]]:
         return {(x, y) for x, y in self.dense_fog}
 
@@ -300,7 +337,8 @@ class LevelSettings:
                              teleports=self.teleports, dense_fog=fog,
                              start_message=self.start_message,
                              final_message=self.final_message,
-                             extra_moves=self.extra_moves)
+                             extra_moves=self.extra_moves,
+                             device_ids=self.device_ids)
 
     def with_message(self, x: int, y: int, text: str | None) -> "LevelSettings":
         data = self.message_map()
@@ -316,7 +354,8 @@ class LevelSettings:
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
                              final_message=self.final_message,
-                             extra_moves=self.extra_moves)
+                             extra_moves=self.extra_moves,
+                             device_ids=self.device_ids)
 
     def with_min_masks(self, x: int, y: int, count: int | None) -> "LevelSettings":
         data = self.min_masks_map()
@@ -335,7 +374,8 @@ class LevelSettings:
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
                              final_message=self.final_message,
-                             extra_moves=self.extra_moves)
+                             extra_moves=self.extra_moves,
+                             device_ids=self.device_ids)
 
     def with_extra_moves(self, x: int, y: int,
                          moves: int | None) -> "LevelSettings":
@@ -356,7 +396,8 @@ class LevelSettings:
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
                              final_message=self.final_message,
-                             extra_moves=extras)
+                             extra_moves=extras,
+                             device_ids=self.device_ids)
 
     def with_swapped_cells(self, a: tuple[int, int],
                            b: tuple[int, int]) -> "LevelSettings":
@@ -379,10 +420,12 @@ class LevelSettings:
         extra_moves = self.extra_moves_map()
         teleports = {(x, y): (tid, only)
                      for x, y, tid, only in self.teleports}
+        device_ids = self.device_id_map()
         swap_map(messages)
         swap_map(min_masks)
         swap_map(extra_moves)
         swap_map(teleports)
+        swap_map(device_ids)
         return LevelSettings(
             messages=tuple((x, y, text)
                            for (x, y), text in sorted(messages.items())),
@@ -392,6 +435,8 @@ class LevelSettings:
                               for (x, y), moves in sorted(extra_moves.items())),
             teleports=tuple((x, y, tid, only)
                             for (x, y), (tid, only) in sorted(teleports.items())),
+            device_ids=tuple((x, y, did)
+                             for (x, y), did in sorted(device_ids.items())),
             dense_fog=self.dense_fog,
             start_message=self.start_message,
             final_message=self.final_message,
@@ -418,7 +463,39 @@ class LevelSettings:
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
                              final_message=self.final_message,
-                             extra_moves=self.extra_moves)
+                             extra_moves=self.extra_moves,
+                             device_ids=self.device_ids)
+
+    def with_device_id(self, x: int, y: int,
+                       device_id: int = 0) -> "LevelSettings":
+        data = self.device_id_map()
+        x, y = int(x), int(y)
+        try:
+            did = max(0, int(device_id or 0))
+        except (TypeError, ValueError):
+            did = 0
+        if did > 0:
+            data[(x, y)] = did
+        else:
+            data.pop((x, y), None)
+        devices = tuple((dx, dy, did_value)
+                        for (dx, dy), did_value in sorted(data.items()))
+        return LevelSettings(messages=self.messages,
+                             min_masks=self.min_masks,
+                             teleports=self.teleports,
+                             dense_fog=self.dense_fog,
+                             start_message=self.start_message,
+                             final_message=self.final_message,
+                             extra_moves=self.extra_moves,
+                             device_ids=devices)
+
+    def with_object_id(self, x: int, y: int,
+                       device_id: int = 0) -> "LevelSettings":
+        return self.with_device_id(x, y, device_id)
+
+    def with_identifier(self, x: int, y: int,
+                        device_id: int = 0) -> "LevelSettings":
+        return self.with_device_id(x, y, device_id)
 
     def with_start_message(self, text: str | None) -> "LevelSettings":
         text = "" if text is None else str(text).strip()
@@ -427,7 +504,8 @@ class LevelSettings:
                              dense_fog=self.dense_fog,
                              start_message=text,
                              final_message=self.final_message,
-                             extra_moves=self.extra_moves)
+                             extra_moves=self.extra_moves,
+                             device_ids=self.device_ids)
 
     def with_final_message(self, text: str | None) -> "LevelSettings":
         text = "" if text is None else str(text).strip()
@@ -436,7 +514,8 @@ class LevelSettings:
                              dense_fog=self.dense_fog,
                              start_message=self.start_message,
                              final_message=text,
-                             extra_moves=self.extra_moves)
+                             extra_moves=self.extra_moves,
+                             device_ids=self.device_ids)
 
     def to_dict(self) -> dict:
         """Сериализация в отдельный блок ``settings`` карты."""
@@ -464,6 +543,11 @@ class LevelSettings:
             out["teleport"] = [
                 {"obj_coords": [x, y], "id": tid, "entry_only": only}
                 for x, y, tid, only in self.teleports
+            ]
+        if self.device_ids:
+            out["device_ids"] = [
+                {"obj_coords": [x, y], "id": did}
+                for x, y, did in self.device_ids
             ]
         if self.dense_fog:
             out["dense_fog"] = [[x, y] for x, y in self.dense_fog]
@@ -574,6 +658,31 @@ class LevelSettings:
             else:
                 teleports.pop((x, y), None)
 
+        device_ids: dict[tuple[int, int], int] = {}
+        dev_raw = data.get(
+            "device_ids", data.get("device_id",
+            data.get("object_ids", data.get("object_id",
+            data.get("identifiers", data.get("ids")))))
+        )
+        for entry in _entries(dev_raw):
+            if not isinstance(entry, dict):
+                raise ValueError("Запись device_ids должна быть объектом")
+            x, y = _coords(entry.get("obj_coords", entry.get("coords")))
+            raw_id = entry.get(
+                "id", entry.get("device_id", entry.get("object_id",
+                entry.get("identifier", 0)))
+            )
+            try:
+                did = int(raw_id or 0)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("id объекта должен быть целым числом") from exc
+            if did < 0:
+                raise ValueError("id объекта не может быть отрицательным")
+            if did > 0:
+                device_ids[(x, y)] = did
+            else:
+                device_ids.pop((x, y), None)
+
         fog: set[tuple[int, int]] = set()
         fog_raw = data.get("dense_fog", data.get("dense_fog_cells"))
         for entry in _entries(fog_raw):
@@ -602,6 +711,8 @@ class LevelSettings:
             final_message=final_message,
             extra_moves=tuple((x, y, moves)
                               for (x, y), moves in sorted(extras.items())),
+            device_ids=tuple((x, y, did)
+                             for (x, y), did in sorted(device_ids.items())),
         )
 
 
