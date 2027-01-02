@@ -967,10 +967,20 @@ class BoardView(QWidget):
             for s in reversed(slides):
                 if s["icon"] == icon and s["tx"] == fx and s["ty"] == fy:
                     s["tx"], s["ty"] = tx, ty
+                    path = s["path"]
+                    target = (tx, ty)
+                    if path[-1] != target:
+                        if (len(path) >= 2
+                                and (path[-2][0] == path[-1][0] == tx
+                                     or path[-2][1] == path[-1][1] == ty)):
+                            path[-1] = target
+                        else:
+                            path.append(target)
                     break
             else:
                 slides.append({"icon": icon, "fx": fx, "fy": fy,
-                               "tx": tx, "ty": ty})
+                               "tx": tx, "ty": ty,
+                               "path": [(fx, fy), (tx, ty)]})
 
         for s in slides:
             dist = abs(s["tx"] - s["fx"]) + abs(s["ty"] - s["fy"])
@@ -1881,6 +1891,45 @@ class BoardView(QWidget):
             if self._perf_frame_count >= 60:
                 self._print_perf_stats()
 
+    def _slide_position(self, eff: dict, k: float) -> tuple[float, float]:
+        """Return the slide's animated cell position at progress ``k``.
+
+        Multi-step paths are walked segment by segment, so a pushed object
+        finishes moving onto the cell it falls from before starting the fall
+        instead of cutting diagonally across the corner.
+        """
+        k = max(0.0, min(1.0, float(k)))
+        path = eff.get("path")
+        if not path or len(path) < 2:
+            eo = _ease_out(k)
+            return (
+                eff["fx"] + (eff["tx"] - eff["fx"]) * eo,
+                eff["fy"] + (eff["ty"] - eff["fy"]) * eo,
+            )
+        lengths = [
+            abs(path[i + 1][0] - path[i][0]) + abs(path[i + 1][1] - path[i][1])
+            for i in range(len(path) - 1)
+        ]
+        total = sum(lengths)
+        if total <= 0:
+            return float(path[-1][0]), float(path[-1][1])
+        budget = k * total
+        travelled = 0.0
+        for i, length in enumerate(lengths):
+            if length <= 0:
+                continue
+            if budget <= travelled + length:
+                local = (budget - travelled) / length
+                eo = _ease_out(local)
+                x0, y0 = path[i]
+                x1, y1 = path[i + 1]
+                return (
+                    x0 + (x1 - x0) * eo,
+                    y0 + (y1 - y0) * eo,
+                )
+            travelled += length
+        return float(path[-1][0]), float(path[-1][1])
+
     def _paint_effect(self, p: QPainter, eff: dict, k: float, bx: float, by: float, cs: float, cam_x: int = 0, cam_y: int = 0) -> None:
         def sx(gx: float) -> float: return bx + (gx - cam_x) * cs
         def sy(gy: float) -> float: return by + (gy - cam_y) * cs
@@ -2032,9 +2081,7 @@ class BoardView(QWidget):
             return
 
         if kind == "slide":
-            eo = _ease_out(k)
-            x = eff["fx"] + (eff["tx"] - eff["fx"]) * eo
-            y = eff["fy"] + (eff["ty"] - eff["fy"]) * eo
+            x, y = self._slide_position(eff, k)
             cx, cy = sx(x), sy(y)
             icon = eff["icon"]
             if icon in (PLAYER0, PLAYER1):

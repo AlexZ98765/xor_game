@@ -808,6 +808,41 @@ class BoardResizeTestCase(unittest.TestCase):
         self.assertLess(order.index("anim"), order.index("fog"))
         self.assertLess(order.index("effect"), order.index("fog"))
 
+    def test_slide_finishes_horizontal_push_before_starting_fall(self):
+        from xorclone.engine import FISH
+
+        board = self.make_board(MICRO_ROWS)
+        board.clear_effects()
+        slides = board.notify_events([
+            ("move", FISH, 5, 5, 6, 5),
+            ("move", FISH, 6, 5, 6, 6),
+            ("move", FISH, 6, 6, 6, 9),
+        ])
+        self.assertEqual(len(slides), 1)
+        slide = slides[0]
+        self.assertEqual(
+            (slide["fx"], slide["fy"], slide["tx"], slide["ty"]),
+            (5, 5, 6, 9),
+        )
+        self.assertEqual(slide["path"], [(5, 5), (6, 5), (6, 9)])
+        effect = next(e for e in board._effects
+                      if e["kind"] == "slide" and e["icon"] == FISH)
+
+        # Horizontal push: only x changes, y stays on the support row.
+        x_mid, y_mid = board._slide_position(effect, 0.1)
+        self.assertEqual(y_mid, 5.0)
+        self.assertGreater(x_mid, 5.0)
+        self.assertLess(x_mid, 6.0)
+        # The corner cell is reached before any downward movement starts.
+        x_corner, y_corner = board._slide_position(effect, 0.2)
+        self.assertAlmostEqual(x_corner, 6.0)
+        self.assertAlmostEqual(y_corner, 5.0)
+        x_fall, y_fall = board._slide_position(effect, 0.22)
+        self.assertAlmostEqual(x_fall, 6.0)
+        self.assertGreater(y_fall, 5.0)
+        self.assertLess(y_fall, 6.0)
+        self.assertEqual(board._slide_position(effect, 1.0), (6.0, 9.0))
+
     def test_long_fish_fall_does_not_hide_chickens(self):
         from xorclone.engine import CHICKEN, FISH, RIGHT, GameState
 
