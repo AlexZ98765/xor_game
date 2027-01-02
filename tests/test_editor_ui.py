@@ -24,7 +24,12 @@ from tests.helpers import room  # noqa: E402
 from xorclone import config  # noqa: E402
 from xorclone.app import MainWindow, _extract_option  # noqa: E402
 from xorclone.audio import SoundEngine  # noqa: E402
-from xorclone.editor import EditorBoard, EditorPage  # noqa: E402
+from xorclone.editor import (  # noqa: E402
+    MAP_DIRTY_ROLE,
+    MAP_ERROR_ROLE,
+    EditorBoard,
+    EditorPage,
+)
 from xorclone.generator_ui import GeneratorPage  # noqa: E402
 from xorclone.levelkit import (  # noqa: E402
     MapFileError,
@@ -443,6 +448,61 @@ class TestEditorPage(QtCase):
         self.assertTrue(editor.validation_of(0).ok)
         self.assertTrue(editor.btn_play.isEnabled())
         self.assertIn("Кисть", editor.lbl_tile.text())
+
+    def test_map_list_status_stars_for_unsaved_changes_and_errors(self):
+        editor = self.make_editor()
+        good = template_level("Good")
+        bad = template_level("Bad")
+        bad_rows = tuple(r.replace("A", ".") for r in bad.rows)
+        editor.set_pack([
+            good,
+            Level(2, "Bad", bad_rows),
+        ], 0)
+
+        def item(i: int):
+            return editor.list_maps.item(i)
+
+        self.assertFalse(item(0).data(MAP_DIRTY_ROLE))
+        self.assertFalse(item(0).data(MAP_ERROR_ROLE))
+        self.assertNotIn("★", item(0).text())
+        self.assertFalse(item(1).data(MAP_DIRTY_ROLE))
+        self.assertTrue(item(1).data(MAP_ERROR_ROLE))
+        self.assertTrue(item(1).text().startswith("★ 02"))
+
+        # Editing only the first map stars only that map blue.
+        editor.board.apply_cell(11, 11, "m")
+        _pump(20)
+        self.assertTrue(item(0).data(MAP_DIRTY_ROLE))
+        self.assertFalse(item(0).data(MAP_ERROR_ROLE))
+        self.assertTrue(item(0).text().startswith("★ 01"))
+        self.assertFalse(item(1).data(MAP_DIRTY_ROLE))
+        self.assertTrue(item(1).data(MAP_ERROR_ROLE))
+        self.assertEqual(item(1).text().count("★"), 1)
+
+        # Saving clears the unsaved star but keeps the red error star.
+        path = self._case_dir / "status_stars.json"
+        editor.save_pack(path)
+        self.assertFalse(item(0).data(MAP_DIRTY_ROLE))
+        self.assertFalse(item(0).data(MAP_ERROR_ROLE))
+        self.assertNotIn("★", item(0).text())
+        self.assertTrue(item(1).data(MAP_ERROR_ROLE))
+        self.assertTrue(item(1).text().startswith("★ 02"))
+
+        # Fixing the error removes the red star; the edit still gets a blue one.
+        editor.list_maps.setCurrentRow(1)
+        _pump(20)
+        editor.board.apply_cell(10, 10, "A")
+        _pump(20)
+        self.assertTrue(editor.validation_of(1).ok)
+        self.assertFalse(item(1).data(MAP_ERROR_ROLE))
+        self.assertTrue(item(1).data(MAP_DIRTY_ROLE))
+        self.assertTrue(item(1).text().startswith("★ 02"))
+        self.assertEqual(item(1).text().count("★"), 1)
+
+        editor.save_pack(path)
+        self.assertFalse(item(1).data(MAP_DIRTY_ROLE))
+        self.assertFalse(item(1).data(MAP_ERROR_ROLE))
+        self.assertNotIn("★", item(1).text())
 
     def test_painting_updates_model_title_and_list(self):
         editor = self.make_editor()

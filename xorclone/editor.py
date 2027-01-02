@@ -36,6 +36,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -78,6 +81,9 @@ from .objects import OBJECTS, object_choice_label, object_name, object_short_nam
 AMP = Qt.AlignmentFlag
 NO_PEN = Qt.PenStyle.NoPen
 BUILTIN_HARD_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+MAP_DIRTY_ROLE = int(Qt.ItemDataRole.UserRole) + 2
+MAP_ERROR_ROLE = int(Qt.ItemDataRole.UserRole) + 3
+MAP_STAR_PREFIX = "★ "
 CARD_STYLE = (
     "QFrame#panel { background: rgba(13, 20, 38, 0.88); "
     "border: 1px solid rgba(48, 66, 110, 0.85); border-radius: 16px; }"
@@ -133,6 +139,48 @@ def _caps(text: str, color: str = theme.MUTED) -> QLabel:
     return _label(text, color, 10, 700, 1.4)
 
 
+class MapListDelegate(QStyledItemDelegate):
+    """Paint colored status stars before a map's number in the pack list."""
+
+    def paint(self, painter, option, index):
+        dirty = bool(index.data(MAP_DIRTY_ROLE))
+        error = bool(index.data(MAP_ERROR_ROLE))
+        if not dirty and not error:
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text = opt.text or ""
+        for _ in range(int(dirty) + int(error)):
+            if text.startswith(MAP_STAR_PREFIX):
+                text = text[len(MAP_STAR_PREFIX):]
+        opt.text = ""
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem,
+                          opt, painter, widget)
+        rect = opt.rect.adjusted(9, 0, -8, 0)
+        if rect.width() <= 0:
+            return
+        metrics = QFontMetrics(opt.font)
+        x = float(rect.left())
+        y = rect.center().y() + (metrics.ascent() - metrics.descent()) / 2.0
+        painter.save()
+        painter.setClipRect(opt.rect)
+        painter.setFont(opt.font)
+        if dirty:
+            painter.setPen(QColor(theme.SKY))
+            painter.drawText(QPointF(x, y), "★")
+            x += metrics.horizontalAdvance(MAP_STAR_PREFIX)
+        if error:
+            painter.setPen(QColor(theme.RED))
+            painter.drawText(QPointF(x, y), "★")
+            x += metrics.horizontalAdvance(MAP_STAR_PREFIX)
+        painter.setPen(QColor(theme.TEXT))
+        painter.drawText(QPointF(x, y), text)
+        painter.restore()
+
+
 class MapListWidget(QListWidget):
     """Map-pack list whose rows can be reordered by dragging them.
 
@@ -150,6 +198,7 @@ class MapListWidget(QListWidget):
         self._drag_row: int | None = None
         self._drop_slot: int | None = None
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setItemDelegate(MapListDelegate(self))
         self.viewport().setMouseTracking(True)
 
     def _slot_for_pos(self, pos: QPointF) -> int:
@@ -1795,7 +1844,8 @@ class EditorPage(QWidget):
         self.save = save
         self.levels: list[Level] = [template_level()]
         self.current = 0
-        self.dirty = False
+        self._dirty = False
+        self._dirty_maps: set[int] = set()
         self.file_path: Path | None = None
         self._syncing = False
         # Clipboard belongs to the editor page, not to a map, so it survives
@@ -2216,6 +2266,7 @@ class EditorPage(QWidget):
                        for lv in self.levels],
             "current": self.current,
             "dirty": self.dirty,
+            "dirty_maps": set(self._dirty_maps),
         }
 
     @staticmethod
@@ -2264,6 +2315,7 @@ class EditorPage(QWidget):
             self.levels = [template_level()]
         self.current = max(0, min(len(self.levels) - 1, int(snap["current"])))
         self.dirty = bool(snap["dirty"])
+        self._dirty_maps = set(snap.get("dirty_maps", ()))
         self._refresh_list()
         self._syncing = False
         self._load_into_ui(self.current)
@@ -2359,23 +2411,58 @@ class EditorPage(QWidget):
         self._refresh_validation()
         self._refresh_level_message_buttons()
 
+    def _refresh_list_item(self, index: int, *, title: str | None = None,
+                           error: bool | None = None) -> None:
+        item = self.list_maps.item(index)
+        if item is None or not (0 <= index < len(self.levels)):
+            return
+        dirty = index in self._dirty_maps
+        if error is None:
+            error = bool(item.data(MAP_ERROR_ROLE))
+        if title is None:
+            title = self.levels[index].title
+        item.setData(MAP_DIRTY_ROLE, dirty)
+        item.setData(MAP_ERROR_ROLE, bool(error))
+        stars = MAP_STAR_PREFIX * (int(dirty) + int(bool(error)))
+        item.setText(f"{stars}{index + 1:02d} · {title}")
+
+    def _refresh_list_statuses(self) -> None:
+        for i in range(min(self.list_maps.count(), len(self.levels))):
+            self._refresh_list_item(i)
+
+    @property
+    def dirty(self) -> bool:
+        return self._dirty
+
+    @dirty.setter
+    def dirty(self, value: bool) -> None:
+        self._dirty = bool(value)
+        if not self._dirty:
+            self._dirty_maps.clear()
+            if hasattr(self, "list_maps"):
+                self._refresh_list_statuses()
+
     def _refresh_list(self) -> None:
         self._syncing = True
-        self.list_maps.clear()
-        for i, lv in enumerate(self.levels):
-            item = QListWidgetItem(f"{i + 1:02d} · {lv.title}")
-            item.setFlags(item.flags()
-                           | Qt.ItemFlag.ItemIsDragEnabled
-                           | Qt.ItemFlag.ItemIsDropEnabled)
-            self.list_maps.addItem(item)
-        if self.levels:
-            self.list_maps.setCurrentRow(min(self.current, len(self.levels) - 1))
-        self._syncing = False
+        try:
+            self.list_maps.clear()
+            for i, lv in enumerate(self.levels):
+                item = QListWidgetItem()
+                item.setFlags(item.flags()
+                               | Qt.ItemFlag.ItemIsDragEnabled
+                               | Qt.ItemFlag.ItemIsDropEnabled)
+                self.list_maps.addItem(item)
+                error = not validate_level(lv, check_gravity=True).ok
+                self._refresh_list_item(i, title=lv.title, error=error)
+            if self.levels:
+                self.list_maps.setCurrentRow(
+                    min(self.current, len(self.levels) - 1)
+                )
+        finally:
+            self._syncing = False
 
     def _update_list_item(self) -> None:
-        item = self.list_maps.item(self.current)
-        if item is not None:
-            item.setText(f"{self.current + 1:02d} · {self._current_title()}")
+        self._refresh_list_item(self.current, title=self._current_title())
 
     def _on_list_reorder(self, source: int, target: int) -> None:
         if self.move_level(source, target):
@@ -2389,9 +2476,8 @@ class EditorPage(QWidget):
             if item is not None:
                 self.list_maps.insertItem(target, item)
             for i in range(self.list_maps.count()):
-                it = self.list_maps.item(i)
-                if it is not None and i < len(self.levels):
-                    it.setText(f"{i + 1:02d} · {self.levels[i].title}")
+                if i < len(self.levels):
+                    self._refresh_list_item(i, title=self.levels[i].title)
             if self.list_maps.count():
                 self.list_maps.setCurrentRow(
                     max(0, min(self.list_maps.count() - 1, self.current))
@@ -2400,7 +2486,10 @@ class EditorPage(QWidget):
             self._syncing = False
 
     def _mark_dirty(self) -> None:
-        self.dirty = True
+        self._dirty = True
+        if self.levels and 0 <= self.current < len(self.levels):
+            self._dirty_maps.add(self.current)
+            self._refresh_list_item(self.current, title=self._current_title())
 
     def _on_board_changed(self, _x: int, _y: int, _ch: str) -> None:
         if self._syncing:
@@ -2422,6 +2511,7 @@ class EditorPage(QWidget):
                                           settings, lv.version)
         self._mark_dirty()
         self._update_fog_checkbox_visibility()
+        self._refresh_validation()
 
     @staticmethod
     def _swap_cell_settings(settings: LevelSettings,
@@ -2483,6 +2573,7 @@ class EditorPage(QWidget):
             self.levels[self.current] = Level(lv.number, lv.title, lv.rows,
                                               settings, lv.version)
         self._mark_dirty()
+        self._refresh_validation()
 
     def _on_board_content_changed(self) -> None:
         if self._syncing:
@@ -3225,6 +3316,8 @@ class EditorPage(QWidget):
         self.board.set_issue_cells([(x, y) for x, y, _msg in problems])
         self.board.set_setting_cells(lv.settings.configured_cells())
         v: Validation = validate_level(lv, check_gravity=True)
+        self._refresh_list_item(self.current, title=self._current_title(),
+                                error=not v.ok)
         c = v.counts
         if v.ok:
             self.lbl_status.setText("✓ Карта корректна — можно играть")
@@ -3306,7 +3399,8 @@ class EditorPage(QWidget):
             lvls[0] = Level(1, lvls[0].title, enforce_border_walls(lvls[0].rows))
         self.levels = lvls
         self.current = max(0, min(len(lvls) - 1, int(index)))
-        self.dirty = False
+        self._dirty = False
+        self._dirty_maps.clear()
         self._set_file_path(file_path)
         self._refresh_list()
         self._load_into_ui(self.current)
@@ -3347,14 +3441,15 @@ class EditorPage(QWidget):
             new_lv = Level(lv.number, lv.title, rows, settings, lv.version)
             if new_lv != lv:
                 self.levels[idx] = new_lv
+                self._dirty_maps.add(idx)
                 updated = True
                 target_index = idx
         if not updated:
             return False
         self.current = target_index
+        self._dirty = True
         self._refresh_list()
         self._load_into_ui(self.current)
-        self._mark_dirty()
         self._commit_page_edit(snap)
         return True
 
@@ -3380,6 +3475,17 @@ class EditorPage(QWidget):
         moving = self.levels.pop(source)
         self.levels.insert(target, moving)
         self.levels = renumber(self.levels)
+
+        def moved(i: int) -> int:
+            if i == source:
+                return target
+            if source < i <= target:
+                return i - 1
+            if target <= i < source:
+                return i + 1
+            return i
+
+        self._dirty_maps = {moved(i) for i in self._dirty_maps}
         if old_current == source:
             cur = target
         elif source < old_current <= target:
@@ -3393,7 +3499,9 @@ class EditorPage(QWidget):
         self._sync_list_order(source, target)
         changed = self._commit_page_edit(snap)
         if not changed:
-            self.dirty = bool(snap["dirty"])
+            self._dirty = bool(snap["dirty"])
+            self._dirty_maps = set(snap.get("dirty_maps", ()))
+            self._refresh_list_statuses()
         self._refresh_validation()
         return True
 
@@ -3441,7 +3549,9 @@ class EditorPage(QWidget):
         self._sync_current()
         target = Path(path)
         dest = save_map_file(target, self.levels, title=target.stem)
-        self.dirty = False
+        self._dirty = False
+        self._dirty_maps.clear()
+        self._refresh_list_statuses()
         self._set_file_path(dest)
         self._last_dir = str(Path(dest).parent)
         # self.lbl_sub.setText(f"Сохранено: {Path(dest).name}  ·  карт: {len(self.levels)}")
@@ -3504,7 +3614,10 @@ class EditorPage(QWidget):
         copy = Level(number=len(self.levels) + 1, title=f"{src.title} (копия)",
                      rows=src.rows, settings=src.settings,
                      version=src.version)
-        self.levels.insert(self.current + 1, copy)
+        insert_at = self.current + 1
+        self.levels.insert(insert_at, copy)
+        self._dirty_maps = {i + 1 if i >= insert_at else i
+                            for i in self._dirty_maps}
         self._refresh_list()
         self._load_into_ui(self.current + 1)
         self._mark_dirty()
@@ -3524,10 +3637,12 @@ class EditorPage(QWidget):
             return
         idx = self.current
         del self.levels[idx]
+        self._dirty_maps = {i - 1 if i > idx else i
+                            for i in self._dirty_maps if i != idx}
         self.current = min(idx, len(self.levels) - 1)
         self._refresh_list()
         self._load_into_ui(self.current)
-        self._mark_dirty()
+        self._dirty = True
         self._commit_page_edit(snap)
         self.audio.play("click")
 
